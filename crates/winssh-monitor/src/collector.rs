@@ -43,6 +43,8 @@ pub struct MonitorCollector {
     cpu_history: VecDeque<f32>,
     /// 最近 [`HISTORY_LEN`] 个点的内存占用百分比，喂给 RAM 卡片里的面积图。
     mem_history: VecDeque<f32>,
+    /// 最近 [`HISTORY_LEN`] 个点的往返时延（毫秒），喂给 RTT 卡片里的面积图。
+    latency_history: VecDeque<u32>,
     /// 最近一个算得出来的 CPU 占用。第一次轻量采集拿不到（没有可比的前一次），
     /// 那时候显示上一个值而不是 0 —— 0 是"闲着"，不是"不知道"。
     last_cpu: f32,
@@ -57,6 +59,7 @@ impl MonitorCollector {
             previous: None,
             cpu_history: VecDeque::with_capacity(HISTORY_LEN),
             mem_history: VecDeque::with_capacity(HISTORY_LEN),
+            latency_history: VecDeque::with_capacity(HISTORY_LEN),
             last_cpu: 0.,
             last_cores: Vec::new(),
         }
@@ -74,6 +77,7 @@ impl MonitorCollector {
             self.previous = None;
             self.cpu_history.clear();
             self.mem_history.clear();
+            self.latency_history.clear();
         }
 
         let cpu_percent = self.cpu_percent(&sample);
@@ -87,6 +91,7 @@ impl MonitorCollector {
             0.
         };
         push_history(&mut self.mem_history, mem_percent);
+        push_history(&mut self.latency_history, latency_ms);
 
         self.previous = Some(Previous {
             uptime_secs: sample.uptime_secs,
@@ -113,6 +118,7 @@ impl MonitorCollector {
             uptime: SharedString::from(format_uptime(sample.uptime_secs)),
             load_avg: sample.load,
             latency_ms,
+            latency_history: self.latency_history.iter().copied().collect(),
             processes: sample.processes,
             process_total: sample.process_total,
         }
@@ -188,8 +194,8 @@ impl MonitorCollector {
 }
 
 /// 往一条 sparkline 历史里追加点，超过 [`HISTORY_LEN`] 就把最老的挤出去。
-/// CPU 与内存两条曲线共用这一份淘汰逻辑。
-fn push_history(history: &mut VecDeque<f32>, value: f32) {
+/// CPU、内存与 RTT 三条曲线共用这一份淘汰逻辑。
+fn push_history<T>(history: &mut VecDeque<T>, value: T) {
     if history.len() >= HISTORY_LEN {
         history.pop_front();
     }

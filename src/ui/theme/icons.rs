@@ -63,6 +63,9 @@ pub enum AppIcon {
     FolderPlus,
     /// 带同步箭头的文件夹：SFTP 传输。
     FolderSync,
+    /// 指针仪表盘：监控面板 RTT 往返时延卡片。组件库默认图标集没带这一枚
+    /// （`Gauge` 只在全量目录里，默认不内嵌，取不到字节），所以自带一份。
+    Gauge,
     /// 逆时针箭头绕着一只钟：命令历史。组件库那一套里没有钟。
     History,
     /// 屋顶加门：远端家目录。组件库没有 home 那个图标。
@@ -154,6 +157,7 @@ impl IconNamed for AppIcon {
             Self::FilePlus => "icons/file-plus.svg",
             Self::FolderPlus => "icons/folder-plus.svg",
             Self::FolderSync => "icons/folder-sync.svg",
+            Self::Gauge => "icons/gauge.svg",
             Self::History => "icons/history.svg",
             Self::Home => "icons/home.svg",
             Self::Key => "icons/key.svg",

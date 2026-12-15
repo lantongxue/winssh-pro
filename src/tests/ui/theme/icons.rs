@@ -24,6 +24,7 @@
             AppIcon::FilePlus.path(),
             AppIcon::FolderPlus.path(),
             AppIcon::FolderSync.path(),
+            AppIcon::Gauge.path(),
             AppIcon::History.path(),
             AppIcon::Home.path(),
             AppIcon::Key.path(),

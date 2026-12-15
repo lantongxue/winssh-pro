@@ -77,6 +77,10 @@ pub struct MonitorTelemetry {
     pub load_avg: [f32; 3],
     /// 这次采集的往返耗时，毫秒。状态栏的 RTT 用它。
     pub latency_ms: u32,
+    /// 最近 [`collector::HISTORY_LEN`] 个点的往返时延历史，单位毫秒，喂给 RTT 卡片里的
+    /// [`AreaChart`](gpui_kit::component::chart::AreaChart)。与内存一样每次采集都有读数，
+    /// 每个轮询周期长一格。
+    pub latency_history: Vec<u32>,
     pub processes: Vec<ProcessItem>,
     /// 主机上真正的进程总数。`processes` 常被截断，标签上的计数要用这个而不是
     /// `processes.len()`。轻量采集没有，是 `None`。
@@ -96,6 +100,27 @@ impl MonitorTelemetry {
             return 0.;
         }
         self.disk_used_gb / self.disk_total_gb * 100.
+    }
+
+    /// 历史窗口内 RTT 的摘要：`(最小, 平均, 最大)`，单位毫秒。
+    ///
+    /// 按 [`Self::latency_history`] 计算，平均值四舍五入到整毫秒；如果历史为空
+    /// （如测试手工构造的读数），退回当前这一拍的 [`Self::latency_ms`]，避免除以零。
+    pub fn latency_summary(&self) -> (u32, u32, u32) {
+        if self.latency_history.is_empty() {
+            return (self.latency_ms, self.latency_ms, self.latency_ms);
+        }
+        let mut min = u32::MAX;
+        let mut max = 0u32;
+        let mut sum = 0u64;
+        for &ms in &self.latency_history {
+            min = min.min(ms);
+            max = max.max(ms);
+            sum += u64::from(ms);
+        }
+        let count = self.latency_history.len() as u64;
+        let avg = ((sum + count / 2) / count) as u32;
+        (min, avg, max)
     }
 }
 

@@ -18,7 +18,7 @@
 //! 而它一直看得见；进程列表只在真的显示着的时候才采。
 //!
 //! **这一栏每帧都重画，而且没法靠缓存躲开。** 它是这条标签页里最重的一块：
-//! Metrics 页一帧要建两百多个元素（五张卡片、两条图表、十行高负载进程），
+//! Metrics 页一帧要建两百多个元素（六张卡片、三条图表），
 //! 而 120fps 一帧的预算只有 8.3ms。GPUI 每帧从根视图重建整棵元素树，终端一
 //! 刷屏就是每帧一次 `cx.notify()`，脏视图沿派发树往上标会把 `TerminalPanel`
 //! 也标脏 —— 而 Dock 恰好把整个面板挂成一块带缓存的子视图
@@ -78,6 +78,9 @@ const PROCESS_ROW_HEIGHT: Pixels = px(28.);
 
 /// CPU 总占用卡里那条历史面积图的高度。
 const CPU_HISTORY_HEIGHT: Pixels = px(88.);
+
+/// RAM 与 RTT 卡片里紧凑历史面积图的高度。
+const COMPACT_HISTORY_HEIGHT: Pixels = px(40.);
 
 /// 每核环形进度条的直径。44px 是"环心写得下 `100%`"的下限：环 stroke 占 5px，
 /// 里面净空 34px，11px 等宽字的四个字符正好 26px 出头。核多的机器靠换行铺开，
@@ -826,12 +829,11 @@ impl MonitorPanel {
             }))
     }
 
-    /// Metrics 页：五张卡片 + 高负载进程预览。
+    /// Metrics 页：六张指标卡片（CPU / 每核 / RAM / Disk / Network / RTT）。
     ///
     /// 内容直接长在传进来的那一列上（[`Render`] 那边给的是外层滚动容器），中间
     /// 不夹自己的 `v_flex` —— **内容尺寸的 flex 容器会让它下面整棵子树多排一遍
-    /// 版**，而这一页是两百来个元素，那一遍就是毫秒级。同一个道理下面还用了两次
-    /// （五张卡片不再套一层、十行预览不再套一层）。量法与当时的数见
+    /// 版**，而这一页是两百来个元素，那一遍就是毫秒级。量法与当时的数见
     /// [`tests::frame_cost`]。
     fn render_metrics<E: ParentElement + Styled>(
         &self,
@@ -850,6 +852,7 @@ impl MonitorPanel {
             .child(self.render_ram_card(telemetry, mem_percent, cx))
             .child(self.render_disk_card(telemetry, disk_percent, cx))
             .child(self.render_network_card(telemetry, cx))
+            .child(self.render_rtt_card(telemetry, cx))
     }
 
     /// CPU 总占用卡：一条负载历史的面积图。
@@ -878,7 +881,7 @@ impl MonitorPanel {
             .child(
                 // 图标、标题、读数一排三个，读数靠 `ml_auto` 顶到右边 —— 与
                 // 「标题分一组 + justify_between」画出来一样，但少一层容器。
-                // 卡片头这么写的五张都是同一个理由，见 [`Self::render_metrics`]。
+                // 卡片头这么写的各张都是同一个理由，见 [`Self::render_metrics`]。
                 h_flex()
                     .gap_1()
                     .items_center()
@@ -1041,8 +1044,8 @@ impl MonitorPanel {
                     ),
             )
             .child(
-                // 面积图版本的历史曲线，收成和 CPU 卡片等高的紧凑形态。
-                div().w_full().h(px(40.)).child(
+                // 面积图版本的历史曲线，收成紧凑形态。
+                div().w_full().h(COMPACT_HISTORY_HEIGHT).child(
                     AreaChart::new(history)
                         .x(|sample| sample.label.clone())
                         .y(|sample| sample.value)
@@ -1188,6 +1191,83 @@ impl MonitorPanel {
                                 ),
                             ),
                     ),
+            )
+    }
+
+    /// RTT 往返时延卡：历史面积图 + 窗口内 Min / Avg / Max 摘要。
+    ///
+    /// 口径与头部、底部状态栏完全一致（同一次采集量出的 `latency_ms`），
+    /// 不额外发探测包；面积图按历史范围自动缩放，局域网的几毫秒与跨洲的
+    /// 几百毫秒都能铺满图高。
+    fn render_rtt_card(&self, t: &MonitorTelemetry, cx: &App) -> impl IntoElement {
+        let amber = palette::amber();
+        let theme = cx.theme();
+        let mono = theme.mono_font_family.clone();
+        let (min_ms, avg_ms, max_ms) = t.latency_summary();
+        let history: Vec<HistoryPoint> = t
+            .latency_history
+            .iter()
+            .enumerate()
+            .map(|(ix, ms)| HistoryPoint {
+                label: ix.to_string().into(),
+                value: f64::from(*ms),
+            })
+            .collect();
+        v_flex()
+            .w_full()
+            .gap_1()
+            .p_2()
+            .rounded(theme.radius)
+            .bg(theme.background)
+            .border_1()
+            .border_color(theme.border)
+            .child(
+                h_flex()
+                    .gap_1()
+                    .items_center()
+                    .text_xs()
+                    .font_semibold()
+                    .text_color(theme.foreground)
+                    .child(
+                        Icon::new(AppIcon::Gauge)
+                            .with_size(px(14.))
+                            .text_color(amber),
+                    )
+                    .child("RTT")
+                    .child(
+                        div()
+                            .ml_auto()
+                            .font_family(mono.clone())
+                            .font_bold()
+                            .text_color(amber)
+                            .child(SharedString::from(format!("{}ms", t.latency_ms))),
+                    ),
+            )
+            .child(
+                div().w_full().h(COMPACT_HISTORY_HEIGHT).child(
+                    AreaChart::new(history)
+                        .x(|sample| sample.label.clone())
+                        .y(|sample| sample.value)
+                        .stroke(amber)
+                        .fill(linear_gradient(
+                            0.,
+                            linear_color_stop(amber.opacity(0.45), 1.),
+                            linear_color_stop(amber.opacity(0.02), 0.),
+                        ))
+                        .x_axis(false)
+                        .grid(false)
+                        .tooltip_value(|_, _, value| SharedString::from(format!("{value:.0}ms"))),
+                ),
+            )
+            .child(
+                h_flex()
+                    .justify_between()
+                    .text_xs()
+                    .font_family(mono)
+                    .text_color(theme.muted_foreground)
+                    .child(SharedString::from(format!("Min {min_ms}ms")))
+                    .child(SharedString::from(format!("Avg {avg_ms}ms")))
+                    .child(SharedString::from(format!("Max {max_ms}ms"))),
             )
     }
 
@@ -1594,10 +1674,10 @@ impl Render for MonitorPanel {
     }
 }
 
-/// CPU 与 RAM 卡片历史曲线里的一个采样点，喂给 [`AreaChart`] 用。
+/// CPU / RAM / RTT 卡片历史曲线里的一个采样点，喂给 [`AreaChart`] 用。
 ///
 /// `label` 是采样的序号（只当 x 轴的刻度键，卡片里不显示），`value` 是那一
-/// 次的占用百分比 —— 图表库的 Y 轴只接受 `f64`，所以从 `f32` 转过来。
+/// 次的采样读数（百分比或毫秒）—— 图表库的 Y 轴只接受 `f64`。
 struct HistoryPoint {
     label: SharedString,
     value: f64,

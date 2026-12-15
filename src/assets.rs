@@ -144,6 +144,10 @@ const OWNED: &[(&str, &[u8])] = &[
         include_bytes!("../assets/icons/folder-sync.svg"),
     ),
     (
+        "icons/gauge.svg",
+        include_bytes!("../assets/icons/gauge.svg"),
+    ),
+    (
         "icons/history.svg",
         include_bytes!("../assets/icons/history.svg"),
     ),

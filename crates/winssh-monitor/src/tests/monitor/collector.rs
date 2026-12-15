@@ -45,6 +45,7 @@
         assert_eq!(telemetry.memory_used_gb, 1.);
         assert_eq!(telemetry.memory_total_gb, 2.);
         assert_eq!(telemetry.latency_ms, 5);
+        assert_eq!(telemetry.latency_history, vec![5]);
     }
 
     #[test]
@@ -144,7 +145,7 @@
                 Some(ticks(1100, 550)),
                 NetTotals::default(),
             ),
-            1,
+            42,
         );
         let after_reboot = collector.ingest(
             sample(
@@ -156,11 +157,16 @@
                     tx_bytes: 0,
                 },
             ),
-            1,
+            7,
         );
         assert!(
             after_reboot.cpu_history.is_empty(),
             "重启之后之前的曲线不能留着"
+        );
+        assert_eq!(
+            after_reboot.latency_history,
+            vec![7],
+            "重启之后之前的 RTT 历史不能留着，只记重启后的这一拍"
         );
         assert_eq!(after_reboot.net_in_kbps, 0.);
     }
@@ -177,7 +183,7 @@
                     Some(ticks(base + 100, base / 2 + 50)),
                     NetTotals::default(),
                 ),
-                1,
+                i as u32,
             );
         }
         let telemetry = collector.ingest(
@@ -187,9 +193,12 @@
                 Some(ticks(9100, 4550)),
                 NetTotals::default(),
             ),
-            1,
+            999,
         );
         assert_eq!(telemetry.cpu_history.len(), HISTORY_LEN);
+        assert_eq!(telemetry.latency_history.len(), HISTORY_LEN);
+        assert_eq!(telemetry.latency_history.first().copied(), Some(6));
+        assert_eq!(telemetry.latency_history.last().copied(), Some(999));
     }
 
     #[test]

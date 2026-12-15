@@ -143,6 +143,48 @@
         });
     }
 
+    /// RTT 卡片要经得住各种历史形状：满 60 个点、首拍只有 1 个点、本机回环全 0ms、
+    /// 以及手工构造的空历史，每一种画出来都不能 panic。
+    #[gpui_kit::test]
+    fn metrics_tab_renders_with_varied_rtt_histories(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::component::Root;
+
+        cx.update(gpui_kit::init);
+        let (root, cx) = cx.add_window_view(|window, cx| {
+            let panel = MonitorPanel::new(host(MonitorIntervals::default()), None, window, cx);
+            panel.update(cx, |panel, _| {
+                panel.expanded = true;
+                panel.active_tab = MonitorTab::Metrics;
+                panel.telemetry = Some(loaded_telemetry());
+            });
+            Root::new(cx.new(|_| Bench { panel }), window, cx)
+        });
+        let panel = root.read_with(cx, |root, cx| {
+            root.view()
+                .clone()
+                .downcast::<Bench>()
+                .expect("bench")
+                .read(cx)
+                .panel
+                .clone()
+        });
+
+        for (latency_ms, history) in [
+            (37, loaded_telemetry().latency_history),
+            (42, vec![42]),
+            (0, vec![0, 0, 0]),
+            (826, Vec::new()),
+        ] {
+            panel.update(cx, |panel, cx| {
+                let telemetry = panel.telemetry.as_mut().expect("telemetry");
+                telemetry.latency_ms = latency_ms;
+                telemetry.latency_history = history;
+                cx.notify();
+            });
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        }
+    }
+
     /// 这块面板一帧要多少 CPU。**平时不跑**（`#[ignore]`），要量的时候：
     ///
     /// ```text
@@ -270,6 +312,9 @@
             uptime: "12 days, 3:41".into(),
             load_avg: [0.72, 0.61, 0.55],
             latency_ms: 37,
+            latency_history: (0..crate::monitor::collector::HISTORY_LEN)
+                .map(|i| 20 + (i as u32 * 3) % 45)
+                .collect(),
             processes: (0..crate::monitor::probe::TOP_PROCESSES)
                 .map(|ix| process(1000 + ix as u32, "root", "/usr/bin/some-long-daemon --flag"))
                 .collect(),
