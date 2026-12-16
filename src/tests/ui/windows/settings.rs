@@ -3,13 +3,13 @@ use super::*;
 /// 使用窗口自己的选择记录，点击测试不打开用户的数据库或系统托盘。
 #[cfg(debug_assertions)]
 #[gpui_kit::test]
-fn logo_selector_can_switch_between_both_previews(cx: &mut gpui_kit::TestAppContext) {
+fn logo_selector_switches_all_previews_in_both_layouts(cx: &mut gpui_kit::TestAppContext) {
     struct Selection(LogoStyle);
     impl Global for Selection {}
-    struct Picker;
+    struct Picker(RenderOptions);
     impl Render for Picker {
         fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            logo_selector(cx.global::<Selection>().0, |style, cx| {
+            logo_selector(&self.0, cx.global::<Selection>().0, |style, cx| {
                 cx.set_global(Selection(style));
                 cx.refresh_windows();
             })
@@ -18,15 +18,19 @@ fn logo_selector_can_switch_between_both_previews(cx: &mut gpui_kit::TestAppCont
 
     cx.update(gpui_kit::init);
     cx.update(|cx| cx.set_global(Selection(LogoStyle::Classic)));
-    let (_, cx) = cx.add_window_view(|_, _| Picker);
-    for (button, expected) in [
-        ("settings-logo-porcelain", LogoStyle::Porcelain),
-        ("settings-logo-classic", LogoStyle::Classic),
-    ] {
-        cx.update(|window, cx| window.draw(cx).clear(cx));
-        let bounds = cx.debug_bounds(button).expect("图标选项应该可见");
-        cx.simulate_click(bounds.center(), gpui_kit::Modifiers::none());
-        assert_eq!(cx.read(|cx| cx.global::<Selection>().0), expected);
+    for layout in [gpui_kit::Axis::Horizontal, gpui_kit::Axis::Vertical] {
+        let (_, cx) = cx.add_window_view(|_, _| Picker(RenderOptions::new().with_layout(layout)));
+        for (button, expected) in [
+            ("settings-logo-porcelain", LogoStyle::Porcelain),
+            ("settings-logo-prompt", LogoStyle::Prompt),
+            ("settings-logo-echo", LogoStyle::Echo),
+            ("settings-logo-classic", LogoStyle::Classic),
+        ] {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+            let bounds = cx.debug_bounds(button).expect("图标选项应该可见");
+            cx.simulate_click(bounds.center(), gpui_kit::Modifiers::none());
+            assert_eq!(cx.read(|cx| cx.global::<Selection>().0), expected);
+        }
     }
 }
 
@@ -260,15 +264,22 @@ fn settings_window_draws_all_tabs(cx: &mut gpui_kit::TestAppContext) {
         cx.update(|window, cx| window.draw(cx).clear(cx));
         #[cfg(debug_assertions)]
         if matches!(tab, SettingsTab::General) {
-            let classic = cx
-                .debug_bounds("settings-logo-classic")
-                .expect("缺少经典选项");
-            let porcelain = cx
-                .debug_bounds("settings-logo-porcelain")
-                .expect("缺少白瓷选项");
+            let buttons = [
+                "settings-logo-classic",
+                "settings-logo-porcelain",
+                "settings-logo-prompt",
+                "settings-logo-echo",
+            ]
+            .map(|id| {
+                cx.debug_bounds(id)
+                    .unwrap_or_else(|| panic!("缺少选项 {id}"))
+            });
+            assert_eq!(buttons.len(), LogoStyle::ALL.len());
             assert!(
-                classic.right() <= porcelain.left(),
-                "两个图标选项应并排显示"
+                buttons.windows(2).all(|pair| {
+                    pair[0].right() <= pair[1].left() && pair[0].top() == pair[1].top()
+                }),
+                "图标选项应并排显示"
             );
         }
     }

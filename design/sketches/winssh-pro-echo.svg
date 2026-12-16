@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     width="1024" height="1024" viewBox="0 0 512 512">
+  <title>WinSSH Pro · 回音</title>
+  <desc>墨燕飞去，青燕折返。</desc>
+  <defs>
+    <path id="tile" d="M184 44H328
+      C374 44 396 44 420 56 C436 64 448 76 456 92 C468 116 468 138 468 184
+      V328 C468 374 468 396 456 420 C448 436 436 448 420 456 C396 468 374 468 328 468
+      H184 C138 468 116 468 92 456 C76 448 64 436 56 420 C44 396 44 374 44 328
+      V184 C44 138 44 116 56 92 C64 76 76 64 92 56 C116 44 138 44 184 44Z"/>
+    <linearGradient id="white" x1="0" y1="0" x2=".3" y2="1">
+      <stop stop-color="#fff"/>
+      <stop offset="1" stop-color="#fbfbfd"/>
+    </linearGradient>
+    <linearGradient id="rim" x2="0" y2="1">
+      <stop stop-color="#fff"/>
+      <stop offset="1" stop-color="#d8dce2"/>
+    </linearGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
+      <feGaussianBlur stdDeviation="7"/>
+    </filter>
+  </defs>
+  <use xlink:href="#tile" transform="translate(0 6)" fill="#101b27" opacity=".18" filter="url(#shadow)"/>
+  <g id="icon">
+    <use xlink:href="#tile" fill="url(#white)" stroke="url(#rim)"/>
+    <g transform="translate(32.5 33.5) scale(.356)" fill-rule="evenodd">
+      <path fill="#101b27" d="M569 135.5
+        C740 131 960 235 981 387.5
+        C1028 366 1065 370 1090 397 Q1103 398 1119 405
+        C1093 405 1066 434 1040 461 C990 518 995 562 894 656
+        C796 744 641 797 474 800
+        C662 779 832 630 831 529 Q632 566.5 486 656
+        L633 537 Q551 522 452 523 Q544 505 669 493
+        C742 484 781 446 778 377 C771 265 686 175 569 135.5Z
+        M1035.5 404C1040 392 1053 391 1060 398Q1050 411 1035.5 404Z"/>
+      <path fill="#00c1a6" d="M490 608
+        C398 672 355 785 442 814
+        C524 841 668 826 775 782 L619 860 L747 914
+        C618 884 478 876 450 895 C440 952 573 1084 700 1116
+        C504 1109 330 990 271.5 844.5 C240 819 207 777 175 782
+        Q185 775 202 771 C221 742 249 741 291 753
+        C299 704 390 638 490 608Z
+        M229 770C235 762 247 763 253 771Q241 781 229 770Z"/>
+    </g>
+  </g>
+</svg>

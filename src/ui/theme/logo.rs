@@ -4,12 +4,11 @@ use gpui_kit::{Div, ParentElement as _, Pixels, Styled as _, div, img, px};
 
 use crate::{assets, service::ui_logo::LogoStyle};
 
-/// 界面里按瓷片本身对齐。白瓷设计稿的 512 画布四边各留了 44，
-/// 留白和投影只在桌面上需要，不能让界面里的图标缩小一圈。
+/// 除经典款外，1024px 桌面图标四边各留 88px，界面按中间的 848px 对齐。
 pub fn image(style: LogoStyle, side: Pixels) -> Div {
     let inset = match style {
         LogoStyle::Classic => px(0.),
-        LogoStyle::Porcelain => side * (44. / 424.),
+        LogoStyle::Porcelain | LogoStyle::Prompt | LogoStyle::Echo => side * (88. / 848.),
     };
     div()
         .relative()

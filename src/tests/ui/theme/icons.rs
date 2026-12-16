@@ -52,8 +52,6 @@
             AppIcon::Ungroup.path(),
             AppIcon::Zap.path(),
             AppIcon::Logo.path(),
-            AppIcon::LogoSlim(LogoStyle::Classic).path(),
-            AppIcon::LogoSlim(LogoStyle::Porcelain).path(),
             OsIcon::AlmaLinux.path(),
             OsIcon::Alpine.path(),
             OsIcon::Arch.path(),
@@ -75,7 +73,8 @@
             OsIcon::Linux.path(),
         ];
 
-        for path in paths {
+        let marks = LogoStyle::ALL.map(|style| AppIcon::LogoSlim(style).path());
+        for path in paths.into_iter().chain(marks) {
             let bytes = Assets
                 .load(&path)
                 .unwrap_or_else(|error| panic!("{path} 读不出来：{error}"))

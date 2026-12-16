@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 200 200">
+  <title>WinSSH Pro</title>
+  <desc>两层服务器的留白组成终端提示符，右下方的指示灯延伸为光标。</desc>
+  <defs>
+    <linearGradient id="ink" x1="20%" y1="0%" x2="80%" y2="100%">
+      <stop stop-color="#232735"/>
+      <stop offset=".55" stop-color="#141723"/>
+      <stop offset="1" stop-color="#090b13"/>
+    </linearGradient>
+    <linearGradient id="mint" x1="0%" y1="0%" x2="100%" y2="45%">
+      <stop stop-color="#87fbd4"/>
+      <stop offset="1" stop-color="#00e5be"/>
+    </linearGradient>
+  </defs>
+  <path fill="url(#ink)" d="
+    M62 0H138C160 0 171 0 181 5.5C186.8 8.69 191.31 13.2 194.5 19C200 29 200 40 200 62
+    V138C200 160 200 171 194.5 181C191.31 186.8 186.8 191.31 181 194.5C171 200 160 200 138 200
+    H62C40 200 29 200 19 194.5C13.2 191.31 8.69 186.8 5.5 181C0 171 0 160 0 138
+    V62C0 40 0 29 5.5 19C8.69 13.2 13.2 8.69 19 5.5C29 0 40 0 62 0Z"/>
+  <path fill="#fff" fill-rule="evenodd" d="
+    M50 44H150Q172 44 172 66V75Q172 93 154 93H100L72 65
+    A9.89949 9.89949 0 0 0 58 79L72 93H46Q28 93 28 75V66Q28 44 50 44Z
+    M134 68.5a8.5 8.5 0 1 0 17 0a8.5 8.5 0 1 0-17 0Z"/>
+  <path fill="url(#mint)" fill-rule="evenodd" d="
+    M50 156H150Q172 156 172 134V125Q172 107 154 107H100L72 135
+    A9.89949 9.89949 0 0 1 58 121L72 107H46Q28 107 28 125V134Q28 156 50 156Z
+    M104.5 123h38a8.5 8.5 0 1 1 0 17h-38a8.5 8.5 0 1 1 0-17Z"/>
+</svg>

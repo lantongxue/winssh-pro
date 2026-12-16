@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="44" height="44" viewBox="0 0 22 22">
+  <title>WinSSH Pro — macOS 菜单栏</title>
+  <path fill="currentColor" fill-rule="evenodd" d="
+    M5 4H17Q20 4 20 7V8Q20 10 18 10H11.25L7.8 6.55
+    A1.23743 1.23743 0 0 0 6.05 8.3L7.75 10H4Q2 10 2 8V7Q2 4 5 4Z
+    M14.9 7a1.1 1.1 0 1 0 2.2 0a1.1 1.1 0 1 0-2.2 0Z
+    M5 18H17Q20 18 20 15V14Q20 12 18 12H11.25L7.8 15.45
+    A1.23743 1.23743 0 0 1 6.05 13.7L7.75 12H4Q2 12 2 14V15Q2 18 5 18Z
+    M12 14H16A1 1 0 0 1 16 16H12A1 1 0 0 1 12 14Z"/>
+</svg>

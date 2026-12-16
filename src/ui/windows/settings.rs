@@ -171,9 +171,12 @@ fn persist_ui_logo(style: LogoStyle, cx: &mut App) {
 }
 
 fn logo_selector(
+    options: &RenderOptions,
     selected: LogoStyle,
     on_select: impl Fn(LogoStyle, &mut App) + Copy + 'static,
 ) -> ButtonGroup {
+    // 名称放在预览下方，窄栏中改用悬停提示，四个选项始终并排。
+    let compact = options.layout() == gpui_kit::Axis::Vertical;
     ButtonGroup::new("settings-logo")
         .outline()
         .small()
@@ -181,20 +184,44 @@ fn logo_selector(
             let (id, label) = match style {
                 LogoStyle::Classic => ("settings-logo-classic", t!("settings.logo_classic")),
                 LogoStyle::Porcelain => ("settings-logo-porcelain", t!("settings.logo_porcelain")),
+                LogoStyle::Prompt => ("settings-logo-prompt", t!("settings.logo_prompt")),
+                LogoStyle::Echo => ("settings-logo-echo", t!("settings.logo_echo")),
             };
+            let label = SharedString::from(label);
             Button::new(id)
                 .debug_selector(|| id.to_string())
-                .w(px(130.))
-                .h(px(40.))
+                .px_0()
                 .selected(selected == style)
                 .accessibility_label(label.clone())
-                .child(logo::image(style, px(24.)))
-                .child(SharedString::from(label))
-                .child(
-                    Icon::new(IconName::Check)
-                        .with_size(px(14.))
-                        .when(selected != style, |icon| icon.opacity(0.)),
-                )
+                .map(|button| {
+                    if compact {
+                        button
+                            .w(px(48.))
+                            .h(px(40.))
+                            .tooltip(label)
+                            .child(logo::image(style, px(24.)))
+                    } else {
+                        button.w(px(80.)).h(px(64.)).child(
+                            v_flex()
+                                .size_full()
+                                .items_center()
+                                .justify_center()
+                                .gap_1()
+                                .text_xs()
+                                .child(logo::image(style, px(28.)))
+                                .child(label),
+                        )
+                    }
+                })
+                .when(selected == style, |button| {
+                    button.child(
+                        Icon::new(IconName::Check)
+                            .absolute()
+                            .top(px(3.))
+                            .right(px(2.))
+                            .with_size(px(if compact { 10. } else { 14. })),
+                    )
+                })
                 .on_click(move |_, _, cx| on_select(style, cx))
         }))
 }
@@ -963,8 +990,8 @@ impl SettingsWindow {
                     .item(
                         SettingItem::new(
                             t!("settings.app_logo"),
-                            SettingField::render(|_, _, _| {
-                                logo_selector(ui_logo::global(), persist_ui_logo)
+                            SettingField::render(|options, _, _| {
+                                logo_selector(options, ui_logo::global(), persist_ui_logo)
                             }),
                         )
                         .keywords([
@@ -972,8 +999,13 @@ impl SettingsWindow {
                             "Icon",
                             "Classic",
                             "Porcelain",
+                            "Prompt",
+                            "Echo",
                             "经典",
                             "白瓷",
+                            "提示符",
+                            "回音",
+                            "双燕",
                         ]),
                     )
                     .item(SettingItem::new(

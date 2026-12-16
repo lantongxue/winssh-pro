@@ -131,7 +131,7 @@ pub enum AppIcon {
     Zap,
     /// 品牌主徽标（带深色圆角底座与发光效果）。
     Logo,
-    /// 品牌极简透明标（Wink Terminal Face 纯图形）。
+    /// 标题栏跟随应用图标样式的单色透明标。
     LogoSlim(LogoStyle),
 }
 
@@ -191,6 +191,8 @@ impl IconNamed for AppIcon {
             Self::Logo => "icons/logo.svg",
             Self::LogoSlim(LogoStyle::Classic) => "icons/logo-slim.svg",
             Self::LogoSlim(LogoStyle::Porcelain) => "icons/logo-slim-porcelain.svg",
+            Self::LogoSlim(LogoStyle::Prompt) => "icons/logo-slim-prompt.svg",
+            Self::LogoSlim(LogoStyle::Echo) => "icons/logo-slim-echo.svg",
         }
         .into()
     }

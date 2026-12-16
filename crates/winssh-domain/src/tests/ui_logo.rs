@@ -13,4 +13,6 @@ fn logo_ids_round_trip_independently_of_display_language() {
         assert_eq!(LogoStyle::decode(style.as_str()), style);
     }
     assert_eq!(LogoStyle::decode(" porcelain\n"), LogoStyle::Porcelain);
+    assert_eq!(LogoStyle::decode("prompt"), LogoStyle::Prompt);
+    assert_eq!(LogoStyle::decode("echo"), LogoStyle::Echo);
 }

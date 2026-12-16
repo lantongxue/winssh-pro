@@ -7,15 +7,19 @@ pub enum LogoStyle {
     #[default]
     Classic,
     Porcelain,
+    Prompt,
+    Echo,
 }
 
 impl LogoStyle {
-    pub const ALL: [Self; 2] = [Self::Classic, Self::Porcelain];
+    pub const ALL: [Self; 4] = [Self::Classic, Self::Porcelain, Self::Prompt, Self::Echo];
 
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Classic => "classic",
             Self::Porcelain => "porcelain",
+            Self::Prompt => "prompt",
+            Self::Echo => "echo",
         }
     }
 

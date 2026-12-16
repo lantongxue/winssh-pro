@@ -129,10 +129,12 @@
             let service = SettingService::in_memory().await.unwrap();
             assert_eq!(service.load_ui_logo().await.unwrap(), LogoStyle::Classic);
 
-            let save = service.save_ui_logo(LogoStyle::Porcelain);
-            assert_eq!(ui_logo::global(), LogoStyle::Porcelain);
-            save.await.unwrap();
-            assert_eq!(service.load_ui_logo().await.unwrap(), LogoStyle::Porcelain);
+            for style in LogoStyle::ALL {
+                let save = service.save_ui_logo(style);
+                assert_eq!(ui_logo::global(), style);
+                save.await.unwrap();
+                assert_eq!(service.load_ui_logo().await.unwrap(), style);
+            }
 
             let delayed = service.save_ui_logo(LogoStyle::Porcelain);
             service.save_ui_logo(LogoStyle::Classic).await.unwrap();

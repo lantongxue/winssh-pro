@@ -32,7 +32,7 @@ pub const FLAG_EMOJI_FONT: &[u8] = include_bytes!("../assets/fonts/Twemoji.Mozil
 /// 按内部名指名，别按文件名。
 pub const FLAG_EMOJI_FONT_FAMILY: &str = "Twemoji Mozilla";
 
-/// GPUI 按路径缓存图片，两款图标必须有各自的路径。原生图标直接取同一份字节。
+/// GPUI 按路径缓存图片，每款图标必须有独立路径。原生图标直接取同一份字节。
 pub struct AppLogo {
     pub path: &'static str,
     pub png: &'static [u8],
@@ -62,10 +62,30 @@ const PORCELAIN: AppLogo = AppLogo {
     tray_png: include_bytes!("../assets/tray-icon-porcelain.png"),
 };
 
+const PROMPT: AppLogo = AppLogo {
+    path: "app-icon-prompt.png",
+    png: include_bytes!("../assets/app-icon-prompt.png"),
+    #[cfg(any(target_os = "macos", test))]
+    macos_template: include_bytes!("../assets/macos/tray-icon-prompt.png"),
+    #[cfg(any(not(target_os = "macos"), test))]
+    tray_png: include_bytes!("../assets/tray-icon-prompt.png"),
+};
+
+const ECHO: AppLogo = AppLogo {
+    path: "app-icon-echo.png",
+    png: include_bytes!("../assets/app-icon-echo.png"),
+    #[cfg(any(target_os = "macos", test))]
+    macos_template: include_bytes!("../assets/macos/tray-icon-echo.png"),
+    #[cfg(any(not(target_os = "macos"), test))]
+    tray_png: include_bytes!("../assets/tray-icon-echo.png"),
+};
+
 pub fn logo(style: LogoStyle) -> &'static AppLogo {
     match style {
         LogoStyle::Classic => &CLASSIC,
         LogoStyle::Porcelain => &PORCELAIN,
+        LogoStyle::Prompt => &PROMPT,
+        LogoStyle::Echo => &ECHO,
     }
 }
 
@@ -196,10 +216,20 @@ const OWNED: &[(&str, &[u8])] = &[
         "icons/logo-slim-porcelain.svg",
         include_bytes!("../assets/icons/logo-slim-porcelain.svg"),
     ),
+    (
+        "icons/logo-slim-prompt.svg",
+        include_bytes!("../assets/icons/logo-slim-prompt.svg"),
+    ),
+    (
+        "icons/logo-slim-echo.svg",
+        include_bytes!("../assets/icons/logo-slim-echo.svg"),
+    ),
     ("logo.svg", include_bytes!("../assets/logo.svg")),
     ("logo-slim.svg", include_bytes!("../assets/logo-slim.svg")),
     (CLASSIC.path, CLASSIC.png),
     (PORCELAIN.path, PORCELAIN.png),
+    (PROMPT.path, PROMPT.png),
+    (ECHO.path, ECHO.png),
     (
         "icons/laptop.svg",
         include_bytes!("../assets/icons/laptop.svg"),

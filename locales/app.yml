@@ -1043,6 +1043,12 @@ settings.logo_classic:
 settings.logo_porcelain:
   en: Porcelain
   zh-CN: 白瓷
+settings.logo_prompt:
+  en: Prompt
+  zh-CN: 提示符
+settings.logo_echo:
+  en: Echo
+  zh-CN: 回音
 settings.language:
   en: Language
   zh-CN: 界面语言

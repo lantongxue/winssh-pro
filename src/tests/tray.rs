@@ -1,9 +1,11 @@
 use super::*;
+use std::collections::HashSet;
 use ui_logo::LogoStyle;
 
 #[test]
 fn color_tray_icons_have_distinct_32px_artwork() {
-    let images = LogoStyle::ALL.map(|style| {
+    let mut images = HashSet::new();
+    for style in LogoStyle::ALL {
         let rgba = image::load_from_memory(assets::logo(style).tray_png)
             .unwrap()
             .into_rgba8();
@@ -11,12 +13,11 @@ fn color_tray_icons_have_distinct_32px_artwork() {
         assert_eq!(rgba.len(), 32 * 32 * 4);
         assert_eq!(rgba.get_pixel(0, 0).0[3], 0);
         assert_eq!(rgba.get_pixel(16, 16).0[3], 255);
-        rgba
-    });
-    assert!(
-        images[0] != images[1],
-        "切换样式应该改变 Windows / Linux 的托盘图标"
-    );
+        assert!(
+            images.insert(rgba.into_raw()),
+            "{style:?} 的彩色托盘图标重复"
+        );
+    }
 }
 
 #[test]
@@ -33,7 +34,8 @@ fn close_hides_only_when_preference_platform_and_tray_are_all_ready() {
 
 #[test]
 fn macos_tray_icons_are_distinct_monochrome_templates() {
-    let masks = LogoStyle::ALL.map(|style| {
+    let mut masks = HashSet::new();
+    for style in LogoStyle::ALL {
         let rgba = image::load_from_memory(assets::logo(style).macos_template)
             .unwrap()
             .into_rgba8();
@@ -43,7 +45,6 @@ fn macos_tray_icons_are_distinct_monochrome_templates() {
         // 模板只看 alpha。若把带白底的整枚应用图标传进来，菜单栏上只剩实心方块。
         assert_eq!(rgba.get_pixel(22, 22).0[3], 0);
         assert!(rgba.pixels().all(|p| p.0[3] == 0 || p.0[..3] == [0, 0, 0]));
-        rgba
-    });
-    assert!(masks[0] != masks[1], "经典和白瓷需要可区分的菜单栏轮廓");
+        assert!(masks.insert(rgba.into_raw()), "{style:?} 的菜单栏轮廓重复");
+    }
 }
