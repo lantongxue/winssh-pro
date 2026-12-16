@@ -32,7 +32,7 @@ use gpui_kit::{
 
 use crate::service::{
     AssistantService, ClashSubscriptionService, CredentialService, HostService, SnippetService,
-    TrustedHostService,
+    TrustedHostService, ui_logo,
 };
 use crate::ui::{
     bars::{ActivityAction, ActivityBar, CommandBar, SessionActivityBar},
@@ -951,7 +951,7 @@ impl Workspace {
                     .min_w_0()
                     .items_center()
                     .gap_2()
-                    .child(Icon::new(AppIcon::LogoSlim).with_size(px(18.)))
+                    .child(Icon::new(AppIcon::LogoSlim(ui_logo::global())).with_size(px(18.)))
                     .child(
                         div()
                             .flex_shrink_0()

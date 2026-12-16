@@ -7,6 +7,8 @@
 use gpui_kit::SharedString;
 use gpui_kit::component::IconNamed;
 
+use crate::service::ui_logo::LogoStyle;
+
 /// 设计稿用到、组件库没有提供的图标。全部取自 Lucide，与组件库同一套线条风格。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[allow(dead_code)]
@@ -130,7 +132,7 @@ pub enum AppIcon {
     /// 品牌主徽标（带深色圆角底座与发光效果）。
     Logo,
     /// 品牌极简透明标（Wink Terminal Face 纯图形）。
-    LogoSlim,
+    LogoSlim(LogoStyle),
 }
 
 impl IconNamed for AppIcon {
@@ -187,7 +189,8 @@ impl IconNamed for AppIcon {
             Self::Ungroup => "icons/ungroup.svg",
             Self::Zap => "icons/zap.svg",
             Self::Logo => "icons/logo.svg",
-            Self::LogoSlim => "icons/logo-slim.svg",
+            Self::LogoSlim(LogoStyle::Classic) => "icons/logo-slim.svg",
+            Self::LogoSlim(LogoStyle::Porcelain) => "icons/logo-slim-porcelain.svg",
         }
         .into()
     }

@@ -1,5 +1,35 @@
 use super::*;
 
+/// 使用窗口自己的选择记录，点击测试不打开用户的数据库或系统托盘。
+#[cfg(debug_assertions)]
+#[gpui_kit::test]
+fn logo_selector_can_switch_between_both_previews(cx: &mut gpui_kit::TestAppContext) {
+    struct Selection(LogoStyle);
+    impl Global for Selection {}
+    struct Picker;
+    impl Render for Picker {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            logo_selector(cx.global::<Selection>().0, |style, cx| {
+                cx.set_global(Selection(style));
+                cx.refresh_windows();
+            })
+        }
+    }
+
+    cx.update(gpui_kit::init);
+    cx.update(|cx| cx.set_global(Selection(LogoStyle::Classic)));
+    let (_, cx) = cx.add_window_view(|_, _| Picker);
+    for (button, expected) in [
+        ("settings-logo-porcelain", LogoStyle::Porcelain),
+        ("settings-logo-classic", LogoStyle::Classic),
+    ] {
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let bounds = cx.debug_bounds(button).expect("图标选项应该可见");
+        cx.simulate_click(bounds.center(), gpui_kit::Modifiers::none());
+        assert_eq!(cx.read(|cx| cx.global::<Selection>().0), expected);
+    }
+}
+
 /// 挑过主题之后通用页也要画得通：主题那一行的触发行按当前主题取色、写名字，
 /// 那条路只有真的画一遍才走得到。
 ///
@@ -228,6 +258,19 @@ fn settings_window_draws_all_tabs(cx: &mut gpui_kit::TestAppContext) {
             shell.set_tab(tab, cx);
         });
         cx.update(|window, cx| window.draw(cx).clear(cx));
+        #[cfg(debug_assertions)]
+        if matches!(tab, SettingsTab::General) {
+            let classic = cx
+                .debug_bounds("settings-logo-classic")
+                .expect("缺少经典选项");
+            let porcelain = cx
+                .debug_bounds("settings-logo-porcelain")
+                .expect("缺少白瓷选项");
+            assert!(
+                classic.right() <= porcelain.left(),
+                "两个图标选项应并排显示"
+            );
+        }
     }
 }
 

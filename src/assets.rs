@@ -12,6 +12,8 @@ use std::borrow::Cow;
 
 use gpui_kit::{AssetSource, Result, SharedString};
 
+use crate::service::ui_logo::LogoStyle;
+
 /// 国旗 emoji 用的字体：Twemoji Mozilla（COLR v0，含全部国旗字形），
 /// 来源与许可见 `assets/fonts/Twemoji-NOTICE.md`。打包它是因为系统的
 /// emoji 字体普遍不带国旗 —— Windows 11 起的 Segoe UI Emoji 把国旗整个
@@ -30,18 +32,42 @@ pub const FLAG_EMOJI_FONT: &[u8] = include_bytes!("../assets/fonts/Twemoji.Mozil
 /// 按内部名指名，别按文件名。
 pub const FLAG_EMOJI_FONT_FAMILY: &str = "Twemoji Mozilla";
 
-/// 应用图标的原始 PNG 字节。托盘要自己解一遍、缩到托盘区那个尺寸再交出去
-/// （`src/tray/mod.rs`），所以这里给的是字节而不是 GPUI 的图片资源 ——
-/// 那条路（`img("app-icon.png")`）是给界面里画的，托盘用不上。
-#[cfg_attr(target_os = "macos", allow(dead_code))]
-pub const APP_ICON_PNG: &[u8] = include_bytes!("../assets/app-icon.png");
+/// GPUI 按路径缓存图片，两款图标必须有各自的路径。原生图标直接取同一份字节。
+pub struct AppLogo {
+    pub path: &'static str,
+    pub png: &'static [u8],
+    /// 22pt @2x 的透明单色掩码，深浅色与选中态由 AppKit 着色。
+    #[cfg(any(target_os = "macos", test))]
+    pub macos_template: &'static [u8],
+    /// Windows / Linux 直接用 32px 版本，避免在 UI 线程缩放 1024px 原图。
+    #[cfg(any(not(target_os = "macos"), test))]
+    pub tray_png: &'static [u8],
+}
 
-/// macOS 系统状态栏（Menu Bar Extra）专用的模板图标 PNG 字节。
-/// 44×44 像素（对应 22pt @2x Retina），透明底单色掩码，配合 AppKit 模板模式
-/// 自适应系统深浅色与选中高亮态。只有 macOS 的托盘路径会读它
-/// （`src/tray/mod.rs`），其它平台应该走 [`APP_ICON_PNG`] 那条。
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-pub const TRAY_ICON_MACOS_PNG: &[u8] = include_bytes!("../assets/macos/tray-icon.png");
+const CLASSIC: AppLogo = AppLogo {
+    path: "app-icon.png",
+    png: include_bytes!("../assets/app-icon.png"),
+    #[cfg(any(target_os = "macos", test))]
+    macos_template: include_bytes!("../assets/macos/tray-icon.png"),
+    #[cfg(any(not(target_os = "macos"), test))]
+    tray_png: include_bytes!("../assets/tray-icon.png"),
+};
+
+const PORCELAIN: AppLogo = AppLogo {
+    path: "app-icon-porcelain.png",
+    png: include_bytes!("../assets/app-icon-porcelain.png"),
+    #[cfg(any(target_os = "macos", test))]
+    macos_template: include_bytes!("../assets/macos/tray-icon-porcelain.png"),
+    #[cfg(any(not(target_os = "macos"), test))]
+    tray_png: include_bytes!("../assets/tray-icon-porcelain.png"),
+};
+
+pub fn logo(style: LogoStyle) -> &'static AppLogo {
+    match style {
+        LogoStyle::Classic => &CLASSIC,
+        LogoStyle::Porcelain => &PORCELAIN,
+    }
+}
 
 /// 要不要给国旗那一类文本显式指名 [`FLAG_EMOJI_FONT_FAMILY`]。
 /// macOS 的系统 Apple Color Emoji 自带彩色国旗，不指名走系统回退链；
@@ -166,9 +192,14 @@ const OWNED: &[(&str, &[u8])] = &[
         "icons/logo-slim.svg",
         include_bytes!("../assets/icons/logo-slim.svg"),
     ),
+    (
+        "icons/logo-slim-porcelain.svg",
+        include_bytes!("../assets/icons/logo-slim-porcelain.svg"),
+    ),
     ("logo.svg", include_bytes!("../assets/logo.svg")),
     ("logo-slim.svg", include_bytes!("../assets/logo-slim.svg")),
-    ("app-icon.png", include_bytes!("../assets/app-icon.png")),
+    (CLASSIC.path, CLASSIC.png),
+    (PORCELAIN.path, PORCELAIN.png),
     (
         "icons/laptop.svg",
         include_bytes!("../assets/icons/laptop.svg"),
@@ -361,3 +392,7 @@ impl AssetSource for Assets {
         Ok(paths)
     }
 }
+
+#[cfg(test)]
+#[path = "tests/assets.rs"]
+mod tests;

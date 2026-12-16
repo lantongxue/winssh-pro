@@ -20,6 +20,7 @@ pub mod snippet;
 pub mod tray;
 pub mod trusted_host;
 pub mod ui_font;
+pub mod ui_logo;
 pub mod ui_theme;
 pub mod update;
 

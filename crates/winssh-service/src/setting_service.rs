@@ -33,6 +33,7 @@ use crate::{
         scheme,
     },
     ui_font::{self, UiFont},
+    ui_logo::{self, LogoStyle},
     ui_theme,
     zmodem::config as zmodem_config,
 };
@@ -47,6 +48,8 @@ const UI_FONT_KEY: &str = "ui.font";
 /// 挑中的界面主题在 `settings` 表里的键。存的是主题名那一个词，
 /// 空串是"没挑过"（跟随系统、用组件库出厂主题）。
 const UI_THEME_KEY: &str = "ui.theme";
+/// 应用图标样式，存稳定的英文标识，不随界面语言改变。
+const UI_LOGO_KEY: &str = "ui.logo";
 /// 终端配色方案在 `settings` 表里的键。存的是方案 id 那一个词。
 const TERMINAL_SCHEME_KEY: &str = "terminal.scheme";
 /// 智能助手供应商配置在 `settings` 表里的键。存的是一份 JSON。
@@ -119,6 +122,7 @@ impl SettingService {
                 this.load_terminal_right_click().await,
                 this.load_ui_font().await,
                 this.load_ui_theme().await,
+                this.load_ui_logo().await,
             )
         });
         match loaded.0 {
@@ -172,6 +176,10 @@ impl SettingService {
         match loaded.12 {
             Ok(name) => ui_theme::set_global(name),
             Err(error) => log::warn!("界面主题读不出来，这次运行跟随系统深浅：{error:#}"),
+        }
+        match loaded.13 {
+            Ok(style) => ui_logo::set_global(style),
+            Err(error) => log::warn!("应用图标读不出来，这次运行使用经典图标：{error:#}"),
         }
     }
 
@@ -281,6 +289,33 @@ impl SettingService {
                 .map_err(Into::into)
         })
         .await
+    }
+
+    pub async fn load_ui_logo(&self) -> Result<LogoStyle> {
+        let this = self.clone();
+        db::run(async move {
+            let raw = this.repo.get(&this.db, UI_LOGO_KEY).await?;
+            Ok(LogoStyle::decode(&raw.unwrap_or_default()))
+        })
+        .await
+    }
+
+    /// 在点击时同步换缓存，交给后台的 future 只落库。快速切换时串行写，
+    /// 已被新选择取代的任务即使晚到也不会把旧值写回去。
+    pub fn save_ui_logo(
+        &self,
+        style: LogoStyle,
+    ) -> impl Future<Output = Result<()>> + Send + 'static {
+        ui_logo::set_global(style);
+        let this = self.clone();
+        db::run(async move {
+            static WRITES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+            let _guard = WRITES.lock().await;
+            if ui_logo::global() == style {
+                this.repo.set(&this.db, UI_LOGO_KEY, style.as_str()).await?;
+            }
+            Ok(())
+        })
     }
 
     /// 库里那份终端配色方案的 id。没写过、或者认不出来就是空串（跟随界面主题）。

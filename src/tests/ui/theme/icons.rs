@@ -1,4 +1,4 @@
-    use super::{AppIcon, OsIcon};
+    use super::{AppIcon, LogoStyle, OsIcon};
     use crate::assets::Assets;
     use gpui_kit::AssetSource as _;
     use gpui_kit::component::IconNamed as _;
@@ -52,7 +52,8 @@
             AppIcon::Ungroup.path(),
             AppIcon::Zap.path(),
             AppIcon::Logo.path(),
-            AppIcon::LogoSlim.path(),
+            AppIcon::LogoSlim(LogoStyle::Classic).path(),
+            AppIcon::LogoSlim(LogoStyle::Porcelain).path(),
             OsIcon::AlmaLinux.path(),
             OsIcon::Alpine.path(),
             OsIcon::Arch.path(),

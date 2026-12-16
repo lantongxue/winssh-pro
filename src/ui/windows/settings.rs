@@ -17,9 +17,9 @@
 use std::rc::Rc;
 
 use gpui_kit::component::{
-    ActiveTheme as _, Colorize as _, Icon, IconName, Root, Sizable as _, StyledExt as _, ThemeMode,
-    TitleBar, WindowExt as _,
-    button::{Button, ButtonCustomVariant, ButtonVariants as _},
+    ActiveTheme as _, Colorize as _, Icon, IconName, Root, Selectable as _, Sizable as _,
+    StyledExt as _, ThemeMode, TitleBar, WindowExt as _,
+    button::{Button, ButtonCustomVariant, ButtonGroup, ButtonVariants as _},
     group_box::GroupBoxVariant,
     h_flex,
     input::{Input, InputContentType, InputEvent, InputState, NumberInput},
@@ -29,10 +29,10 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{
-    App, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable, Global, IntoElement,
-    ParentElement as _, PathPromptOptions, Render, SharedString, Styled as _, Subscription, Window,
-    WindowBounds, WindowHandle, WindowKind, WindowOptions, div, img, prelude::FluentBuilder as _,
-    px, size,
+    App, AppContext as _, Bounds, Context, Entity, FocusHandle, Focusable, Global,
+    InteractiveElement as _, IntoElement, ParentElement as _, PathPromptOptions, Render,
+    SharedString, Styled as _, Subscription, Window, WindowBounds, WindowHandle, WindowKind,
+    WindowOptions, div, prelude::FluentBuilder as _, px, size,
 };
 
 use crate::backup::{self, BackupConfig, BackupProtocol, S3Config, S3Preset, WebdavConfig};
@@ -41,6 +41,7 @@ use crate::proxy::{self, GlobalProxy, ProxyConfig};
 use crate::service::{
     BackupService, SettingService, UpdateService,
     ui_font::{self, UiFont},
+    ui_logo::{self, LogoStyle},
     update as update_prefs,
 };
 use crate::terminal::cursor;
@@ -50,7 +51,7 @@ use crate::terminal::scheme;
 use crate::ui::dialogs::{BackupRestoreDialog, UpdateDialog};
 use crate::ui::pickers::scheme_picker::{SchemePicker, SchemePickerOptions, scheme_trigger};
 use crate::ui::pickers::theme_picker::{ThemePicker, ThemePickerOptions, theme_trigger};
-use crate::ui::theme::{AppIcon, appearance, font as theme_font, palette};
+use crate::ui::theme::{AppIcon, appearance, font as theme_font, logo, palette};
 use crate::zmodem::config as zmodem_config;
 use rust_i18n::t;
 
@@ -150,6 +151,52 @@ fn persist_ui_theme(name: SharedString, cx: &mut App) {
         }
     })
     .detach();
+}
+
+fn persist_ui_logo(style: LogoStyle, cx: &mut App) {
+    if style == ui_logo::global() {
+        return;
+    }
+    let save = SettingService::open().save_ui_logo(style);
+    crate::tray::update_icon(cx);
+    #[cfg(target_os = "macos")]
+    logo::apply_dock_icon();
+    cx.refresh_windows();
+    cx.background_spawn(async move {
+        if let Err(error) = save.await {
+            log::error!("应用图标偏好存不下去：{error:#}");
+        }
+    })
+    .detach();
+}
+
+fn logo_selector(
+    selected: LogoStyle,
+    on_select: impl Fn(LogoStyle, &mut App) + Copy + 'static,
+) -> ButtonGroup {
+    ButtonGroup::new("settings-logo")
+        .outline()
+        .small()
+        .children(LogoStyle::ALL.map(|style| {
+            let (id, label) = match style {
+                LogoStyle::Classic => ("settings-logo-classic", t!("settings.logo_classic")),
+                LogoStyle::Porcelain => ("settings-logo-porcelain", t!("settings.logo_porcelain")),
+            };
+            Button::new(id)
+                .debug_selector(|| id.to_string())
+                .w(px(130.))
+                .h(px(40.))
+                .selected(selected == style)
+                .accessibility_label(label.clone())
+                .child(logo::image(style, px(24.)))
+                .child(SharedString::from(label))
+                .child(
+                    Icon::new(IconName::Check)
+                        .with_size(px(14.))
+                        .when(selected != style, |icon| icon.opacity(0.)),
+                )
+                .on_click(move |_, _, cx| on_select(style, cx))
+        }))
 }
 
 /// 打开界面主题选择器：左栏一列可搜索的主题（明暗分节），点选即在整个界面上
@@ -913,6 +960,22 @@ impl SettingsWindow {
                             },
                         ),
                     ))
+                    .item(
+                        SettingItem::new(
+                            t!("settings.app_logo"),
+                            SettingField::render(|_, _, _| {
+                                logo_selector(ui_logo::global(), persist_ui_logo)
+                            }),
+                        )
+                        .keywords([
+                            "Logo",
+                            "Icon",
+                            "Classic",
+                            "Porcelain",
+                            "经典",
+                            "白瓷",
+                        ]),
+                    )
                     .item(SettingItem::new(
                         t!("settings.language"),
                         SettingField::dropdown(
@@ -1669,16 +1732,7 @@ impl SettingsWindow {
                             .justify_center()
                             .py_8()
                             .gap_3()
-                            .child(
-                                div()
-                                    .size(px(64.))
-                                    .rounded_xl()
-                                    .overflow_hidden()
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .child(img("app-icon.png").size(px(64.))),
-                            )
+                            .child(logo::image(ui_logo::global(), px(64.)))
                             .child(div().text_lg().font_bold().child("WinSSH Pro"))
                             .child(
                                 div()

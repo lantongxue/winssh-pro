@@ -51,6 +51,8 @@ use rust_i18n::t;
 use tray_icon::TrayIcon;
 use tray_icon::menu::{Menu, MenuEvent, MenuItem};
 
+use crate::{assets, service::ui_logo};
+
 /// 菜单项 id。存 ascii 词而不是界面上那行字 —— 那行字会跟着语言变。
 const MENU_SHOW: &str = "tray.show-window";
 const MENU_QUIT: &str = "tray.quit";
@@ -59,7 +61,7 @@ const MENU_QUIT: &str = "tray.quit";
 /// 活得久的地方拿着它。它不是 `Send`（Windows 上里头就是那个隐藏窗口的句柄），
 /// 而 GPUI 的 `Global` 只要求 `'static`，正好。
 struct TrayIconHandle {
-    _icon: TrayIcon,
+    icon: TrayIcon,
     /// 主窗口。菜单上那条"显示主窗口"要靠它把窗口唤回来。
     main_window: AnyWindowHandle,
 }
@@ -161,11 +163,7 @@ pub fn install(cx: &mut App, main_window: WindowHandle<Root>) {
         return;
     }
 
-    let Some(icon) = tray_icon::Icon::from_rgba(icon_rgba(), ICON_SIZE, ICON_SIZE)
-        .inspect_err(|error| log::warn!("托盘图标解不出来：{error}"))
-        .ok()
-    else {
-        // 图标画不出来不该拦着托盘：菜单还能用，托盘区那格显示成空白。
+    let Some(icon) = current_icon() else {
         return;
     };
 
@@ -207,7 +205,7 @@ pub fn install(cx: &mut App, main_window: WindowHandle<Root>) {
     arm(sender);
 
     cx.set_global(TrayIconHandle {
-        _icon: tray,
+        icon: tray,
         main_window: main_window.into(),
     });
 
@@ -236,36 +234,37 @@ pub fn install(cx: &mut App, main_window: WindowHandle<Root>) {
     .detach();
 }
 
-/// 托盘图标的边长。
-///
-/// - macOS 状态栏：遵循 Apple HIG，采用 44×44 物理像素（在 2x Retina 屏上对应 22pt 逻辑高度），
-///   配合 AppKit 的 template 模式实现系统原生的深浅色与高亮自适应。
-/// - Windows / Linux：托盘区按 16 逻辑像素画，给 32 是照顾 2 倍屏。
-#[cfg(target_os = "macos")]
-const ICON_SIZE: u32 = 44;
-
-#[cfg(not(target_os = "macos"))]
-const ICON_SIZE: u32 = 32;
-
-/// 把托盘图标解成托盘要的 RGBA 字节。
-///
-/// macOS 上使用专门遵循 Apple HIG 规范重绘的单色透明模板图标（22pt @2x）；
-/// 其它平台使用内嵌的应用图标缩放至托盘尺寸。
-fn icon_rgba() -> Vec<u8> {
+fn current_icon() -> Option<tray_icon::Icon> {
+    let logo = assets::logo(ui_logo::global());
     #[cfg(target_os = "macos")]
-    {
-        let decoded = image::load_from_memory(crate::assets::TRAY_ICON_MACOS_PNG)
-            .expect("内嵌的 macOS 托盘图标应当能解开");
-        decoded.to_rgba8().into_raw()
-    }
+    let bytes = logo.macos_template;
     #[cfg(not(target_os = "macos"))]
-    {
-        let decoded = image::load_from_memory(crate::assets::APP_ICON_PNG)
-            .expect("内嵌的应用图标应当能解开");
-        decoded
-            .resize_exact(ICON_SIZE, ICON_SIZE, image::imageops::FilterType::Lanczos3)
-            .to_rgba8()
-            .into_raw()
+    let bytes = logo.tray_png;
+    let image = image::load_from_memory(bytes)
+        .inspect_err(|error| log::warn!("托盘图标解码失败：{error}"))
+        .ok()?
+        .into_rgba8();
+    let (width, height) = image.dimensions();
+    tray_icon::Icon::from_rgba(image.into_raw(), width, height)
+        .inspect_err(|error| log::warn!("创建托盘图标失败：{error}"))
+        .ok()
+}
+
+/// 原地更新，不重建菜单和只允许注册一次的事件处理器。macOS 的普通
+/// set_icon 会清除模板标记，切换时也必须显式走模板接口。
+pub fn update_icon(cx: &App) {
+    let Some(tray) = cx.try_global::<TrayIconHandle>() else {
+        return;
+    };
+    let Some(icon) = current_icon() else {
+        return;
+    };
+    #[cfg(target_os = "macos")]
+    let result = tray.icon.set_icon_templated(Some(icon));
+    #[cfg(not(target_os = "macos"))]
+    let result = tray.icon.set_icon(Some(icon));
+    if let Err(error) = result {
+        log::warn!("更新托盘图标失败：{error}");
     }
 }
 

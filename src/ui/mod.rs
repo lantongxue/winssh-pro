@@ -41,6 +41,8 @@ mod workspace;
 pub use dialogs::UpdateDialog;
 pub use theme::appearance::observe as observe_appearance;
 pub use theme::font::apply_saved as apply_font_preference;
+#[cfg(target_os = "macos")]
+pub use theme::logo::apply_dock_icon;
 pub use theme::selection::apply_saved as apply_theme_preference;
 pub use workspace::Workspace;
 

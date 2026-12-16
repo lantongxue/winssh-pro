@@ -123,6 +123,25 @@
         });
     }
 
+    #[test]
+    fn ui_logo_switches_immediately_and_only_the_latest_choice_persists() {
+        db::runtime().block_on(async {
+            let service = SettingService::in_memory().await.unwrap();
+            assert_eq!(service.load_ui_logo().await.unwrap(), LogoStyle::Classic);
+
+            let save = service.save_ui_logo(LogoStyle::Porcelain);
+            assert_eq!(ui_logo::global(), LogoStyle::Porcelain);
+            save.await.unwrap();
+            assert_eq!(service.load_ui_logo().await.unwrap(), LogoStyle::Porcelain);
+
+            let delayed = service.save_ui_logo(LogoStyle::Porcelain);
+            service.save_ui_logo(LogoStyle::Classic).await.unwrap();
+            delayed.await.unwrap();
+            assert_eq!(ui_logo::global(), LogoStyle::Classic);
+            assert_eq!(service.load_ui_logo().await.unwrap(), LogoStyle::Classic);
+        });
+    }
+
     /// 配色存的是 id 那一个词。认不出来的存进去也要规范化成空串，
     /// 不然下次启动还要再认一次、再记一行日志。
     #[test]

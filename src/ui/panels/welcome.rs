@@ -23,16 +23,17 @@ use gpui_kit::{
     AnyElement, App, AppContext as _, ClickEvent, Context, Entity, EventEmitter, FocusHandle,
     Focusable, FontWeight, Hsla, InteractiveElement as _, IntoElement, Keystroke, MouseButton,
     ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Window, deferred, div, img, linear_color_stop, linear_gradient, prelude::FluentBuilder as _,
+    Window, deferred, div, linear_color_stop, linear_gradient, prelude::FluentBuilder as _,
     px, rgb, transparent_black,
 };
 use rust_i18n::t;
 
 use crate::{
     host::{AuthMethod, Host, HostGroup, HostKind, MonitorIntervals},
+    service::ui_logo,
     ui::{
         cards::protocol_icon,
-        theme::{AppIcon, palette},
+        theme::{AppIcon, logo, palette},
     },
 };
 
@@ -326,14 +327,10 @@ impl WelcomePanel {
             .gap(px(12.))
             .mb(px(26.))
             .child(
-                div()
-                    .size(LOGO_SIZE)
-                    .rounded(px(12.))
-                    .overflow_hidden()
+                logo::image(ui_logo::global(), LOGO_SIZE)
                     .border_1()
                     .border_color(colors.logo_border)
-                    .shadow_md()
-                    .child(img("app-icon.png").size(LOGO_SIZE)),
+                    .shadow_md(),
             )
             .child(
                 div()

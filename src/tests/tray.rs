@@ -1,13 +1,21 @@
 use super::*;
+use ui_logo::LogoStyle;
 
 #[test]
-fn tray_icon_rgba_has_expected_buffer_length() {
-    let rgba = icon_rgba();
-    let expected_len = (ICON_SIZE * ICON_SIZE * 4) as usize;
-    assert_eq!(
-        rgba.len(),
-        expected_len,
-        "托盘图标的 RGBA 字节流长度应当严格等于 ICON_SIZE * ICON_SIZE * 4"
+fn color_tray_icons_have_distinct_32px_artwork() {
+    let images = LogoStyle::ALL.map(|style| {
+        let rgba = image::load_from_memory(assets::logo(style).tray_png)
+            .unwrap()
+            .into_rgba8();
+        assert_eq!(rgba.dimensions(), (32, 32));
+        assert_eq!(rgba.len(), 32 * 32 * 4);
+        assert_eq!(rgba.get_pixel(0, 0).0[3], 0);
+        assert_eq!(rgba.get_pixel(16, 16).0[3], 255);
+        rgba
+    });
+    assert!(
+        images[0] != images[1],
+        "切换样式应该改变 Windows / Linux 的托盘图标"
     );
 }
 
@@ -23,34 +31,19 @@ fn close_hides_only_when_preference_platform_and_tray_are_all_ready() {
     assert!(!should_hide_on_close(true, true, false));
 }
 
-#[cfg(target_os = "macos")]
 #[test]
-fn macos_tray_icon_conforms_to_apple_template_specification() {
-    let decoded = image::load_from_memory(crate::assets::TRAY_ICON_MACOS_PNG)
-        .expect("macOS 托盘模板图标 PNG 应当能够正常解码");
-    assert_eq!(decoded.width(), 44, "macOS 托盘图标宽度应当为 44px (22pt @2x)");
-    assert_eq!(decoded.height(), 44, "macOS 托盘图标高度应当为 44px (22pt @2x)");
-
-    let rgba = decoded.to_rgba8();
-    let mut has_transparent = false;
-    let mut has_visible = false;
-
-    for pixel in rgba.pixels() {
-        let [r, g, b, a] = pixel.0;
-        if a == 0 {
-            has_transparent = true;
-        } else {
-            has_visible = true;
-            // Apple AppKit 的 template 图像规范要求 RGB 通道为纯单色（标准为纯黑 (0,0,0)）
-            // 依赖 Alpha 通道定义轮廓与平滑抗锯齿，以便 AppKit 自主映射系统深浅色与选中态高亮。
-            assert_eq!(
-                (r, g, b),
-                (0, 0, 0),
-                "非完全透明像素的 RGB 通道必须为纯黑以保证模板着色正常：({r}, {g}, {b}, {a})"
-            );
-        }
-    }
-
-    assert!(has_transparent, "macOS 托盘图标必须具有透明背景");
-    assert!(has_visible, "macOS 托盘图标必须包含可见的前景图标内容");
+fn macos_tray_icons_are_distinct_monochrome_templates() {
+    let masks = LogoStyle::ALL.map(|style| {
+        let rgba = image::load_from_memory(assets::logo(style).macos_template)
+            .unwrap()
+            .into_rgba8();
+        assert_eq!(rgba.dimensions(), (44, 44), "22pt @2x");
+        assert_eq!(rgba.get_pixel(0, 0).0[3], 0);
+        assert!(rgba.pixels().any(|p| p.0[3] == 255));
+        // 模板只看 alpha。若把带白底的整枚应用图标传进来，菜单栏上只剩实心方块。
+        assert_eq!(rgba.get_pixel(22, 22).0[3], 0);
+        assert!(rgba.pixels().all(|p| p.0[3] == 0 || p.0[..3] == [0, 0, 0]));
+        rgba
+    });
+    assert!(masks[0] != masks[1], "经典和白瓷需要可区分的菜单栏轮廓");
 }

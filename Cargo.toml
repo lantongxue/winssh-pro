@@ -442,6 +442,10 @@ objc2-core-foundation = "0.3"
 objc2-core-video = "0.3"
 objc2-core-media = "0.3"
 objc2-video-toolbox = "0.3"
+# 运行时更新 macOS Dock 图标。与 tray-icon 复用同一套 AppKit 绑定。
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSImage"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSData"] }
 
 # EasyTier 组网（见 `src/easytier/`）。EasyTier 是一个去中心化的 P2P 组网工具，
 # 同样用 Rust 写成；这里不起 `easytier-core` 子进程，而是把它的库嵌进来 ——
@@ -681,6 +685,11 @@ strum = { workspace = true }
 percent-encoding = { workspace = true }
 bytes = { workspace = true }
 reqwest = { workspace = true }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = { workspace = true }
+objc2-app-kit = { workspace = true }
+objc2-foundation = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
 aws-lc-rs = { workspace = true }

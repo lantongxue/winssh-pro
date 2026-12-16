@@ -1034,6 +1034,15 @@ settings.theme:
 settings.dark_theme:
   en: Dark theme
   zh-CN: 深色主题
+settings.app_logo:
+  en: App icon
+  zh-CN: 应用图标
+settings.logo_classic:
+  en: Classic
+  zh-CN: 经典
+settings.logo_porcelain:
+  en: Porcelain
+  zh-CN: 白瓷
 settings.language:
   en: Language
   zh-CN: 界面语言
