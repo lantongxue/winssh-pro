@@ -14,6 +14,7 @@ mod boxdraw;
 mod frame;
 mod smooth_list;
 mod terminal_grid;
+mod world_map;
 
 pub use frame::{
     DesktopScale, FrameCursor, FrameElement, PointerOverlay, cursor_overlay, native_frame_size,
@@ -21,3 +22,4 @@ pub use frame::{
 };
 pub use smooth_list::{SmoothListElement, SmoothScrollState, is_list_scrolled_up};
 pub use terminal_grid::{HoverLink, TerminalGridElement, cell_at, point_at};
+pub use world_map::{MapPin, WorldMapElement};

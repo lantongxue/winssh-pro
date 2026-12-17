@@ -1,0 +1,3826 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>WinSSH Pro · 全球监测（探针）视觉设计稿 (V1)</title>
+<style>
+  :root {
+    /* 严格对齐 gpui-kit shadcn neutral dark + src/ui/theme/palette.rs */
+    --page-bg: #070709;
+    --page-surface: #111114;
+    --page-border: #1f1f25;
+
+    --chrome: #0a0a0c;             /* 标题栏 / 左右活动栏 / Dock 标签栏 */
+    --sidebar: #0e0e11;            /* 左侧全球监测侧边栏统一通透底色 */
+    --canvas: #101013;             /* 中心全球监测大盘画布底色 */
+    --card: #151519;               /* 卡片底色 */
+    --card-hover: #191920;
+    --recessed: #0b0b0e;           /* 地图 / 凹陷计量槽 / 代码底色 */
+    --surface: rgba(255, 255, 255, 0.045);
+    --surface-hover: #1b1b22;      /* 实色悬停，杜绝叠加色差 */
+    --surface-selected: #1e222b;   /* 选中态实色 */
+    --popover: #16161c;
+
+    --border: #23232a;
+    --border-strong: #31313c;
+    --hairline: rgba(255, 255, 255, 0.065);
+
+    --fg: #f4f4f5;
+    --soft: #d4d4d8;
+    --idle: #8b8b96;
+    --faint: #5c5c66;
+
+    /* src/ui/theme/palette.rs 固定语义色 */
+    --blue: #0c64c0;
+    --blue-hover: #1574d8;
+    --blue-soft: rgba(12, 100, 192, 0.16);
+    --teal: #43c1a0;
+    --teal-soft: rgba(67, 193, 160, 0.12);
+    --green: #29c231;
+    --green-soft: rgba(41, 194, 49, 0.12);
+    --amber: #d9a03c;
+    --amber-soft: rgba(217, 160, 60, 0.13);
+    --coral: #c27e65;
+    --coral-soft: rgba(194, 126, 101, 0.14);
+    --sky: #4c8dc0;
+    --sky-soft: rgba(76, 141, 192, 0.14);
+    --magenta: #e42b87;
+    --magenta-soft: rgba(228, 43, 135, 0.14);
+    --red: #d0605e;
+    --red-soft: rgba(208, 96, 94, 0.14);
+
+    --map-dot: rgba(255, 255, 255, 0.15);
+    --map-grid: rgba(255, 255, 255, 0.035);
+    --win-shadow: 0 36px 96px -24px rgba(0, 0, 0, 0.86), 0 0 0 1px rgba(255, 255, 255, 0.06);
+    --pop-shadow: 0 16px 40px rgba(0, 0, 0, 0.62), 0 0 0 1px rgba(255, 255, 255, 0.07);
+
+    --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+    --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+  }
+
+  body.light {
+    --page-bg: #eceef2;
+    --page-surface: #ffffff;
+    --page-border: #dadde4;
+
+    --chrome: #f2f3f6;
+    --sidebar: #f8f8fa;
+    --canvas: #ffffff;
+    --card: #fafafc;
+    --card-hover: #f3f4f8;
+    --recessed: #f3f4f7;
+    --surface: rgba(0, 0, 0, 0.035);
+    --surface-hover: #ebedf2;
+    --surface-selected: #e6eef8;
+    --popover: #ffffff;
+
+    --border: #e2e4ec;
+    --border-strong: #cdd1dc;
+    --hairline: rgba(0, 0, 0, 0.065);
+
+    --fg: #18181b;
+    --soft: #3f3f46;
+    --idle: #71717a;
+    --faint: #9ca3af;
+
+    --blue: #0c64c0;
+    --blue-hover: #0a55a6;
+    --blue-soft: rgba(12, 100, 192, 0.10);
+    --teal: #189677;
+    --teal-soft: rgba(24, 150, 119, 0.10);
+    --green: #1fa028;
+    --green-soft: rgba(31, 160, 40, 0.10);
+    --amber: #b87c16;
+    --amber-soft: rgba(184, 124, 22, 0.11);
+    --coral: #b26448;
+    --coral-soft: rgba(178, 100, 72, 0.11);
+    --sky: #2d70a6;
+    --sky-soft: rgba(45, 112, 166, 0.10);
+    --magenta: #cf2076;
+    --magenta-soft: rgba(207, 32, 118, 0.10);
+    --red: #c9403e;
+    --red-soft: rgba(201, 64, 62, 0.10);
+
+    --map-dot: rgba(24, 24, 27, 0.18);
+    --map-grid: rgba(24, 24, 27, 0.045);
+    --win-shadow: 0 32px 84px -28px rgba(15, 23, 42, 0.22), 0 0 0 1px rgba(15, 23, 42, 0.08);
+    --pop-shadow: 0 14px 36px rgba(15, 23, 42, 0.16), 0 0 0 1px rgba(15, 23, 42, 0.08);
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { min-height: 100%; }
+
+  body {
+    background: var(--page-bg);
+    color: var(--soft);
+    font-family: var(--sans);
+    font-size: 13px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+    padding: 20px 22px 56px;
+    transition: background .16s ease, color .16s ease;
+  }
+
+  button, input, select { font-family: inherit; color: inherit; }
+  .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+  .ic { fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; flex: none; display: block; }
+
+  .page { max-width: 1460px; margin: 0 auto; }
+
+  /* ── 顶部视觉稿控制台 ── */
+  .spec-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+    margin-bottom: 16px;
+    padding-bottom: 14px;
+    border-bottom: 1px solid var(--page-border);
+  }
+  .spec-title h1 {
+    font-size: 17px;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    color: var(--fg);
+    display: flex;
+    align-items: center;
+    gap: 9px;
+  }
+  .spec-title h1 .tag {
+    font: 500 10.5px/1 var(--mono);
+    color: var(--teal);
+    background: var(--teal-soft);
+    padding: 4px 8px;
+    border-radius: 99px;
+  }
+  .spec-title p {
+    margin-top: 3px;
+    font-size: 12px;
+    color: var(--idle);
+  }
+
+  .controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .seg-group {
+    display: inline-flex;
+    align-items: center;
+    background: var(--page-surface);
+    border: 1px solid var(--page-border);
+    border-radius: 7px;
+    padding: 2px;
+    gap: 2px;
+  }
+  .seg-btn {
+    border: none;
+    background: transparent;
+    color: var(--idle);
+    font-size: 12px;
+    font-weight: 500;
+    padding: 5px 10px;
+    border-radius: 5px;
+    cursor: pointer;
+    transition: background .12s ease, color .12s ease;
+    white-space: nowrap;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .seg-btn:hover { color: var(--fg); }
+  .seg-btn.active { background: var(--surface-hover); color: var(--fg); }
+
+  .live-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--green);
+    display: inline-block;
+    flex: none;
+  }
+  .live-dot.pulsing {
+    box-shadow: 0 0 0 0 rgba(41, 194, 49, 0.55);
+    animation: pulse-green 2.2s infinite;
+  }
+  .live-dot.paused { background: var(--amber); animation: none; }
+  @keyframes pulse-green {
+    0%   { box-shadow: 0 0 0 0 rgba(41, 194, 49, 0.52); }
+    70%  { box-shadow: 0 0 0 6px rgba(41, 194, 49, 0); }
+    100% { box-shadow: 0 0 0 0 rgba(41, 194, 49, 0); }
+  }
+
+  /* ── 交互主舞台 ── */
+  .stage {
+    display: flex;
+    justify-content: center;
+    align-items: flex-start;
+  }
+
+  .app-window {
+    width: 100%;
+    max-width: 1440px;
+    height: 820px;
+    background: var(--canvas);
+    border-radius: 11px;
+    box-shadow: var(--win-shadow);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    position: relative;
+    transition: max-width .2s ease;
+  }
+
+  /* 三种展示视角 */
+  .app-window.view-center { max-width: 1180px; }
+  .app-window.view-center .titlebar,
+  .app-window.view-center .left-rail,
+  .app-window.view-center .left-sidebar,
+  .app-window.view-center .right-rail { display: none; }
+
+  .app-window.view-sidebar { max-width: 390px; height: 780px; }
+  .app-window.view-sidebar .titlebar,
+  .app-window.view-sidebar .center-dock,
+  .app-window.view-sidebar .right-rail { display: none; }
+  .app-window.view-sidebar .left-sidebar { width: auto; flex: 1; border-right: none; }
+
+  /* ── 34px 应用一体标题栏 ── */
+  .titlebar {
+    height: 34px;
+    flex: none;
+    background: var(--chrome);
+    border-bottom: 1px solid var(--border);
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    padding: 0 12px;
+    user-select: none;
+  }
+  .tb-left { display: flex; align-items: center; gap: 12px; }
+  .traffic-lights { display: flex; gap: 7px; }
+  .tl { width: 11px; height: 11px; border-radius: 50%; }
+  .tl.red { background: #ff5f57; }
+  .tl.yel { background: #febc2e; }
+  .tl.grn { background: #28c840; }
+  .tb-brand { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--fg); }
+  .tb-logo {
+    width: 17px; height: 17px; border-radius: 4px;
+    background: linear-gradient(135deg, var(--teal), var(--blue));
+    display: flex; align-items: center; justify-content: center;
+    color: #fff; font: 700 10px/1 var(--mono);
+  }
+  .command-bar {
+    width: 310px;
+    height: 23px;
+    border-radius: 6px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    padding: 0 9px;
+    gap: 6px;
+    color: var(--faint);
+    font-size: 11.5px;
+    cursor: pointer;
+    transition: border-color .12s ease;
+  }
+  .command-bar:hover { border-color: var(--border-strong); color: var(--idle); }
+  .command-bar .kbd {
+    margin-left: auto;
+    font: 500 10px/1 var(--mono);
+    color: var(--idle);
+    opacity: .8;
+  }
+  .tb-right {
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 8px;
+    font-size: 11px;
+    color: var(--idle);
+  }
+  .tb-status-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 2px 8px;
+    border-radius: 99px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    font-size: 11px;
+    color: var(--soft);
+  }
+
+  /* ── 工作区主体 ── */
+  .workspace {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    position: relative;
+  }
+
+  /* 左右活动栏（48px，与 src/ui/bars/activity_bar.rs 精确一致） */
+  .left-rail, .right-rail {
+    width: 48px;
+    flex: none;
+    background: var(--chrome);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 8px 0;
+    gap: 6px;
+    user-select: none;
+  }
+  .left-rail { border-right: 1px solid var(--border); }
+  .right-rail { border-left: 1px solid var(--border); }
+  .rail-spacer { flex: 1; }
+  .rail-sep { width: 24px; height: 1px; background: var(--border); margin: 2px 0; }
+  .rail-btn {
+    position: relative;
+    width: 36px;
+    height: 36px;
+    border-radius: 8px;
+    border: none;
+    background: transparent;
+    color: var(--idle);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: background .12s ease, color .12s ease;
+  }
+  .rail-btn:hover { background: var(--surface-hover); color: var(--fg); }
+  .rail-btn.active { background: var(--surface-selected); color: var(--teal); }
+  .left-rail .rail-btn.active::before {
+    content: "";
+    position: absolute;
+    left: -6px;
+    top: 6px;
+    width: 3px;
+    height: 24px;
+    border-radius: 0 2px 2px 0;
+    background: var(--blue);
+  }
+  .rail-badge {
+    position: absolute;
+    top: 4px;
+    right: 4px;
+    min-width: 14px;
+    height: 14px;
+    padding: 0 3px;
+    border-radius: 99px;
+    background: var(--amber);
+    color: #0a0a0c;
+    font: 700 9px/14px var(--mono);
+    text-align: center;
+  }
+  .right-rail .rail-btn { opacity: 0.65; }
+  .right-rail .rail-btn:hover { opacity: 1; }
+
+  /* ═══════════════════════════════════════════════════════════
+     左侧边栏 · ProbeView (292px)
+     ═══════════════════════════════════════════════════════════ */
+  .left-sidebar {
+    width: 292px;
+    flex: none;
+    background: var(--sidebar);
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+  }
+  .left-sidebar.collapsed { display: none; }
+
+  /* 36px 共用 view_header */
+  .sb-header {
+    height: 36px;
+    flex: none;
+    padding: 0 8px 0 10px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    border-bottom: 1px solid var(--border);
+    user-select: none;
+  }
+  .sb-header .sb-title {
+    flex: 1;
+    min-width: 0;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--fg);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .icon-btn {
+    width: 24px;
+    height: 24px;
+    border-radius: 5px;
+    border: none;
+    background: transparent;
+    color: var(--idle);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: background .12s ease, color .12s ease;
+  }
+  .icon-btn:hover { background: var(--surface-hover); color: var(--fg); }
+  .icon-btn.accent { color: var(--teal); }
+
+  /* 侧边栏状态摘要条 */
+  .sb-summary {
+    padding: 8px 10px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    border-bottom: 1px solid var(--hairline);
+  }
+  .sb-pills { display: flex; align-items: center; gap: 8px; font-size: 11px; }
+  .sb-stat {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    color: var(--soft);
+    cursor: pointer;
+    padding: 2px 5px;
+    border-radius: 4px;
+    transition: background .12s;
+  }
+  .sb-stat:hover { background: var(--surface-hover); }
+  .dot { width: 6px; height: 6px; border-radius: 50%; flex: none; display: inline-block; }
+  .dot.ok { background: var(--green); }
+  .dot.warn { background: var(--amber); }
+  .dot.down { background: var(--red); }
+  .dot.teal { background: var(--teal); }
+  .dot.sky { background: var(--sky); }
+
+  /* 侧边栏搜索 + 筛选片 */
+  .sb-search-wrap {
+    padding: 8px 10px 6px;
+    display: flex;
+    flex-direction: column;
+    gap: 7px;
+  }
+  .search-box {
+    height: 28px;
+    border-radius: 6px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    padding: 0 8px;
+    gap: 6px;
+    color: var(--idle);
+    transition: border-color .12s ease;
+  }
+  .search-box:focus-within { border-color: var(--blue); }
+  .search-box input {
+    flex: 1;
+    min-width: 0;
+    border: none;
+    background: transparent;
+    outline: none;
+    font-size: 12px;
+    color: var(--fg);
+  }
+  .search-box input::placeholder { color: var(--faint); }
+
+  .sb-chips {
+    display: flex;
+    gap: 4px;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .sb-chips::-webkit-scrollbar { display: none; }
+  .chip {
+    flex: none;
+    height: 22px;
+    padding: 0 7px;
+    border-radius: 5px;
+    border: 1px solid transparent;
+    background: var(--surface);
+    color: var(--idle);
+    font-size: 11px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    transition: all .1s ease;
+  }
+  .chip:hover { background: var(--surface-hover); color: var(--fg); }
+  .chip.active {
+    background: var(--blue-soft);
+    border-color: rgba(12, 100, 192, 0.55);
+    color: var(--fg);
+    font-weight: 500;
+  }
+  .chip .cnt {
+    font-family: var(--mono);
+    font-size: 10px;
+    color: var(--idle);
+  }
+  .chip.active .cnt { color: var(--soft); }
+
+  /* 侧边栏节点列表 */
+  .sb-list {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 4px 6px 10px;
+  }
+  .sb-group-head {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    padding: 7px 6px 4px;
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--idle);
+    cursor: pointer;
+    user-select: none;
+  }
+  .sb-group-head:hover { color: var(--fg); }
+  .sb-group-head .gcnt {
+    margin-left: auto;
+    font-family: var(--mono);
+    font-size: 10px;
+    color: var(--faint);
+  }
+
+  .sb-item {
+    height: 44px;
+    padding: 0 8px;
+    border-radius: 6px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    cursor: pointer;
+    margin-bottom: 2px;
+    position: relative;
+    transition: background .1s ease;
+  }
+  .sb-item:hover { background: var(--surface-hover); }
+  .sb-item.selected { background: var(--surface-selected); }
+  .sb-item.selected::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 8px;
+    bottom: 8px;
+    width: 2.5px;
+    border-radius: 2px;
+    background: var(--blue);
+  }
+  .sb-item.offline { opacity: 0.62; }
+
+  .cc-badge {
+    width: 24px;
+    height: 20px;
+    border-radius: 4px;
+    background: var(--recessed);
+    border: 1px solid var(--border);
+    font: 600 9.5px/18px var(--mono);
+    text-align: center;
+    color: var(--soft);
+    flex: none;
+    position: relative;
+  }
+  .cc-badge .st-dot {
+    position: absolute;
+    right: -3px;
+    bottom: -3px;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    border: 1.5px solid var(--sidebar);
+  }
+  .sb-item-main {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .sb-item-top {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+  }
+  .sb-item-name {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--fg);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .src-pill {
+    font: 500 9px/1 var(--mono);
+    padding: 2px 4px;
+    border-radius: 3px;
+    flex: none;
+    letter-spacing: 0.01em;
+  }
+  .src-pill.direct { color: var(--idle); background: var(--surface); }
+  .src-pill.easytier { color: var(--teal); background: var(--teal-soft); }
+  .src-pill.socks5 { color: var(--sky); background: var(--sky-soft); }
+  .src-pill.jump { color: var(--coral); background: var(--coral-soft); }
+
+  .sb-item-sub {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 10.5px;
+    color: var(--idle);
+  }
+  .micro-bars {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    width: 58px;
+  }
+  .mbar {
+    flex: 1;
+    height: 3px;
+    border-radius: 2px;
+    background: var(--border);
+    overflow: hidden;
+  }
+  .mbar > i { display: block; height: 100%; border-radius: 2px; }
+
+  .sb-item-right {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 2px;
+    flex: none;
+  }
+  .rtt-val {
+    font: 500 11px/1 var(--mono);
+  }
+  .rtt-good { color: var(--teal); }
+  .rtt-mid { color: var(--amber); }
+  .rtt-bad { color: var(--red); }
+  .rtt-off { color: var(--faint); }
+
+  .sb-item-ssh {
+    display: none;
+    width: 24px;
+    height: 24px;
+    border-radius: 5px;
+    border: 1px solid var(--border);
+    background: var(--card);
+    color: var(--fg);
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+  }
+  .sb-item-ssh:hover { border-color: var(--blue); color: var(--teal); }
+  .sb-item:hover .sb-item-right { display: none; }
+  .sb-item:hover .sb-item-ssh { display: inline-flex; }
+
+  /* 侧边栏底部采集策略条 */
+  .sb-footer {
+    flex: none;
+    height: 36px;
+    padding: 0 10px;
+    border-top: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11px;
+    color: var(--idle);
+    background: var(--chrome);
+  }
+  .sb-footer-btn {
+    border: none;
+    background: transparent;
+    color: var(--sky);
+    font-size: 11px;
+    font-weight: 500;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 6px;
+    border-radius: 4px;
+  }
+  .sb-footer-btn:hover { background: var(--surface-hover); color: var(--fg); }
+
+  /* ═══════════════════════════════════════════════════════════
+     中心 Dock 区域 · GlobalProbePanel
+     ═══════════════════════════════════════════════════════════ */
+  .center-dock {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    background: var(--canvas);
+    position: relative;
+  }
+
+  /* Dock 标签栏 (35px) */
+  .dock-tabs {
+    height: 35px;
+    flex: none;
+    background: var(--chrome);
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: stretch;
+    padding: 0 8px;
+    gap: 2px;
+    user-select: none;
+  }
+  .dock-tab {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 0 12px;
+    font-size: 12px;
+    color: var(--idle);
+    border-right: 1px solid var(--hairline);
+    cursor: pointer;
+    position: relative;
+    max-width: 210px;
+  }
+  .dock-tab:hover { color: var(--fg); }
+  .dock-tab.active {
+    background: var(--canvas);
+    color: var(--fg);
+    font-weight: 500;
+  }
+  .dock-tab.active::before {
+    content: "";
+    position: absolute;
+    left: 0; right: 0; top: 0;
+    height: 2px;
+    background: var(--blue);
+  }
+  .dock-tab .tclose {
+    width: 16px; height: 16px; border-radius: 4px;
+    display: inline-flex; align-items: center; justify-content: center;
+    opacity: .5; margin-left: 2px;
+  }
+  .dock-tab .tclose:hover { background: var(--surface-hover); opacity: 1; }
+
+  /* 面板顶栏（标题 + 主 Tab + 操作按钮） */
+  .panel-header {
+    flex: none;
+    padding: 12px 20px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    flex-wrap: wrap;
+    background: var(--canvas);
+  }
+  .ph-left {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+  }
+  .ph-icon {
+    width: 34px;
+    height: 34px;
+    border-radius: 9px;
+    background: var(--teal-soft);
+    border: 1px solid rgba(67, 193, 160, 0.25);
+    color: var(--teal);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+  }
+  .ph-title-group h2 {
+    font-size: 14.5px;
+    font-weight: 600;
+    color: var(--fg);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .ph-title-group .ph-sub {
+    font-size: 11.5px;
+    color: var(--idle);
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    margin-top: 1px;
+  }
+
+  /* 中心主 Tab 切换 */
+  .main-tabs {
+    display: inline-flex;
+    align-items: center;
+    background: var(--recessed);
+    border: 1px solid var(--border);
+    border-radius: 7px;
+    padding: 2px;
+    gap: 2px;
+  }
+  .mtab {
+    border: none;
+    background: transparent;
+    color: var(--idle);
+    font-size: 12px;
+    font-weight: 500;
+    padding: 5px 11px;
+    border-radius: 5px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    transition: all .12s ease;
+  }
+  .mtab:hover { color: var(--fg); }
+  .mtab.active { background: var(--card); color: var(--fg); box-shadow: 0 1px 3px rgba(0,0,0,0.22); }
+  .mtab .badge {
+    font: 600 10px/1 var(--mono);
+    padding: 2px 5px;
+    border-radius: 99px;
+    background: var(--amber-soft);
+    color: var(--amber);
+  }
+  .mtab .badge.danger { background: var(--red-soft); color: var(--red); }
+
+  .ph-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .btn {
+    height: 28px;
+    padding: 0 10px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--card);
+    color: var(--soft);
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    transition: all .12s ease;
+    white-space: nowrap;
+  }
+  .btn:hover { background: var(--surface-hover); color: var(--fg); border-color: var(--border-strong); }
+  .btn.primary {
+    background: var(--blue);
+    border-color: var(--blue);
+    color: #fff;
+  }
+  .btn.primary:hover { background: var(--blue-hover); border-color: var(--blue-hover); }
+  .btn.sm { height: 24px; padding: 0 8px; font-size: 11px; }
+  .btn.ghost { background: transparent; border-color: transparent; }
+  .btn.ghost:hover { background: var(--surface-hover); border-color: transparent; }
+  .btn.icon-only { width: 28px; padding: 0; justify-content: center; }
+
+  /* 主内容滚动区 */
+  .panel-body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 16px 20px 28px;
+  }
+  .panel-body::-webkit-scrollbar,
+  .sb-list::-webkit-scrollbar,
+  .drawer-body::-webkit-scrollbar { width: 6px; height: 6px; }
+  .panel-body::-webkit-scrollbar-thumb,
+  .sb-list::-webkit-scrollbar-thumb,
+  .drawer-body::-webkit-scrollbar-thumb {
+    background: var(--border-strong);
+    border-radius: 99px;
+  }
+
+  /* ── KPI 摘要行（4格） ── */
+  .kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px;
+    margin-bottom: 14px;
+  }
+  .kpi-card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 11px 13px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .kpi-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11.5px;
+    color: var(--idle);
+  }
+  .kpi-val-row {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .kpi-val {
+    font-size: 19px;
+    font-weight: 600;
+    color: var(--fg);
+    letter-spacing: -0.02em;
+    line-height: 1.15;
+  }
+  .kpi-sub {
+    font-size: 11px;
+    color: var(--idle);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .kpi-bar {
+    height: 4px;
+    border-radius: 99px;
+    background: var(--recessed);
+    overflow: hidden;
+    display: flex;
+    gap: 1px;
+  }
+  .kpi-bar > span { height: 100%; display: block; }
+
+  /* ── 全球节点态势点阵图卡片 ── */
+  .map-card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    margin-bottom: 14px;
+    overflow: hidden;
+  }
+  .map-head {
+    height: 36px;
+    padding: 0 13px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    border-bottom: 1px solid var(--hairline);
+  }
+  .map-head-left {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--fg);
+  }
+  .map-legend {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    font-size: 11px;
+    color: var(--idle);
+  }
+  .map-legend span { display: inline-flex; align-items: center; gap: 5px; }
+  .map-stage {
+    position: relative;
+    height: 238px;
+    background: var(--recessed);
+    overflow: hidden;
+    transition: height .18s ease;
+  }
+  .map-card.collapsed .map-head { border-bottom: none; }
+  .map-card.collapsed .map-stage { height: 0; }
+  .map-svg {
+    width: 100%;
+    height: 100%;
+    display: block;
+  }
+
+  .map-pin { cursor: pointer; }
+  .map-pin .pin-halo {
+    transition: r .18s ease, opacity .18s ease;
+  }
+  .map-pin:hover .pin-halo { opacity: 0.42; }
+  .map-arc {
+    fill: none;
+    stroke-width: 1.3;
+    stroke-dasharray: 4 4;
+    opacity: 0.55;
+    animation: dash-flow 18s linear infinite;
+  }
+  @keyframes dash-flow {
+    from { stroke-dashoffset: 120; }
+    to   { stroke-dashoffset: 0; }
+  }
+
+  /* 地图浮窗提示 */
+  .map-tooltip {
+    position: absolute;
+    pointer-events: none;
+    z-index: 20;
+    background: var(--popover);
+    border: 1px solid var(--border-strong);
+    border-radius: 8px;
+    padding: 9px 11px;
+    width: 224px;
+    box-shadow: var(--pop-shadow);
+    opacity: 0;
+    transform: translateY(4px);
+    transition: opacity .12s ease, transform .12s ease;
+  }
+  .map-tooltip.show { opacity: 1; transform: translateY(0); }
+  .mt-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    margin-bottom: 4px;
+  }
+  .mt-name { font-size: 12px; font-weight: 600; color: var(--fg); }
+  .mt-loc { font-size: 11px; color: var(--idle); margin-bottom: 6px; }
+  .mt-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 6px;
+    padding-top: 6px;
+    border-top: 1px solid var(--hairline);
+    font-size: 10.5px;
+  }
+  .mt-grid .k { color: var(--faint); font-size: 9.5px; }
+  .mt-grid .v { color: var(--fg); font-family: var(--mono); font-weight: 500; }
+
+  /* ── 筛选与视图切换工具条 ── */
+  .fleet-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-bottom: 12px;
+  }
+  .ft-left, .ft-right {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .select-pill {
+    height: 26px;
+    padding: 0 8px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--card);
+    color: var(--soft);
+    font-size: 11.5px;
+    outline: none;
+    cursor: pointer;
+  }
+  .view-toggle {
+    display: inline-flex;
+    background: var(--recessed);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 2px;
+    gap: 2px;
+  }
+  .vt-btn {
+    height: 22px;
+    padding: 0 8px;
+    border: none;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--idle);
+    font-size: 11.5px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .vt-btn.active { background: var(--card); color: var(--fg); }
+
+  /* ── 卡片墙视图 (Fixed-height 186px, GPUI 120fps 友好) ── */
+  .node-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(292px, 1fr));
+    gap: 10px;
+  }
+  .node-card {
+    height: 186px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 12px 13px 10px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    cursor: pointer;
+    position: relative;
+    transition: border-color .12s ease, background .12s ease;
+  }
+  .node-card:hover { background: var(--card-hover); border-color: var(--border-strong); }
+  .node-card.selected { border-color: var(--blue); box-shadow: 0 0 0 1px rgba(12,100,192,0.35); }
+  .node-card.status-warn { border-color: rgba(217, 160, 60, 0.45); }
+  .node-card.status-down { border-color: rgba(208, 96, 94, 0.42); opacity: 0.82; }
+
+  .nc-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .nc-id {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    min-width: 0;
+  }
+  .nc-name {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--fg);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .nc-head-right {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex: none;
+  }
+  .rtt-chip {
+    font: 500 11px/1 var(--mono);
+    padding: 3px 6px;
+    border-radius: 4px;
+    background: var(--recessed);
+    border: 1px solid var(--hairline);
+  }
+  .nc-quick {
+    display: none;
+    align-items: center;
+    gap: 4px;
+  }
+  .node-card:hover .nc-quick { display: inline-flex; }
+  .node-card:hover .rtt-chip.hide-hover { display: none; }
+
+  .nc-meta {
+    font-size: 11px;
+    color: var(--idle);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    margin-top: -2px;
+  }
+
+  /* 3 条核心资源条（CPU / RAM / DISK） */
+  .nc-metrics {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .metric-row {
+    display: grid;
+    grid-template-columns: 32px 1fr 44px;
+    align-items: center;
+    gap: 8px;
+    font-size: 11px;
+  }
+  .metric-row .mlab { color: var(--idle); font-family: var(--mono); font-size: 10.5px; }
+  .metric-row .mval { text-align: right; font-family: var(--mono); color: var(--soft); font-size: 11px; }
+  .prog-track {
+    height: 5px;
+    border-radius: 99px;
+    background: var(--recessed);
+    overflow: hidden;
+  }
+  .prog-fill {
+    height: 100%;
+    border-radius: 99px;
+    transition: width .35s ease;
+  }
+
+  .nc-offline-banner {
+    flex: 1;
+    margin: 6px 0;
+    border-radius: 6px;
+    background: var(--red-soft);
+    border: 1px dashed rgba(208, 96, 94, 0.35);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 10px;
+    font-size: 11.5px;
+    color: var(--red);
+  }
+
+  .nc-foot {
+    padding-top: 8px;
+    border-top: 1px solid var(--hairline);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 11px;
+    color: var(--idle);
+  }
+  .nc-net {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-family: var(--mono);
+  }
+  .net-dn { color: var(--teal); }
+  .net-up { color: var(--sky); }
+  .nc-quota {
+    font-family: var(--mono);
+    font-size: 10.5px;
+    color: var(--idle);
+  }
+  .nc-quota.high { color: var(--amber); font-weight: 500; }
+
+  /* ── 紧凑表格视图 (38px 定高行，对应 GPUI v_virtual_list) ── */
+  .table-wrap {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    overflow: hidden;
+  }
+  .probe-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12px;
+  }
+  .probe-table th {
+    height: 30px;
+    text-align: left;
+    padding: 0 10px;
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--idle);
+    background: var(--recessed);
+    border-bottom: 1px solid var(--border);
+    white-space: nowrap;
+  }
+  .probe-table td {
+    height: 38px;
+    padding: 0 10px;
+    border-bottom: 1px solid var(--hairline);
+    white-space: nowrap;
+    vertical-align: middle;
+  }
+  .probe-table tbody tr { cursor: pointer; transition: background .1s; }
+  .probe-table tbody tr:hover { background: var(--surface-hover); }
+  .probe-table tbody tr.selected { background: var(--blue-soft); }
+  .probe-table tbody tr.offline { opacity: 0.62; }
+  .probe-table tbody tr:last-child td { border-bottom: none; }
+  .tbl-bar-cell { display: inline-flex; align-items: center; gap: 6px; }
+  .tbl-bar { width: 46px; height: 4px; border-radius: 99px; background: var(--recessed); overflow: hidden; }
+  .tbl-bar > i { display: block; height: 100%; border-radius: 99px; }
+
+  /* ═══════════════════════════════════════════════════════════
+     Tab 2 · 网络拨测 (Network & Uptime Probe)
+     ═══════════════════════════════════════════════════════════ */
+  .instant-probe-card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    padding: 13px 15px;
+    margin-bottom: 14px;
+  }
+  .ip-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .ip-input {
+    flex: 1;
+    min-width: 220px;
+    height: 32px;
+    padding: 0 10px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--recessed);
+    color: var(--fg);
+    font-family: var(--mono);
+    font-size: 12px;
+    outline: none;
+  }
+  .ip-input:focus { border-color: var(--blue); }
+  .ip-select {
+    height: 32px;
+    padding: 0 10px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--recessed);
+    color: var(--fg);
+    font-size: 12px;
+    outline: none;
+  }
+
+  .instant-results {
+    margin-top: 12px;
+    padding-top: 12px;
+    border-top: 1px solid var(--hairline);
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(198px, 1fr));
+    gap: 7px;
+  }
+  .ir-cell {
+    background: var(--recessed);
+    border: 1px solid var(--hairline);
+    border-radius: 6px;
+    padding: 7px 9px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .ir-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11.5px;
+  }
+  .ir-node { color: var(--fg); font-weight: 500; display: flex; align-items: center; gap: 5px; }
+  .ir-bar { height: 4px; border-radius: 99px; background: var(--border); overflow: hidden; }
+  .ir-bar > i { display: block; height: 100%; border-radius: 99px; transition: width .35s ease; }
+
+  /* 持续服务拨测 + 多点延迟对比 */
+  .probe-split {
+    display: grid;
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+    gap: 12px;
+  }
+  .sec-card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    padding: 13px 15px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .sec-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .sec-head h3 {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--fg);
+    display: flex;
+    align-items: center;
+    gap: 7px;
+  }
+  .sec-head .sub { font-size: 11px; color: var(--idle); }
+
+  .monitor-item {
+    background: var(--recessed);
+    border: 1px solid var(--hairline);
+    border-radius: 7px;
+    padding: 10px 11px;
+    cursor: pointer;
+    transition: border-color .12s;
+  }
+  .monitor-item:hover { border-color: var(--border-strong); }
+  .monitor-item.active { border-color: var(--blue); }
+  .mi-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 4px;
+  }
+  .mi-name {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--fg);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .proto-tag {
+    font: 600 9.5px/1 var(--mono);
+    padding: 2px 5px;
+    border-radius: 4px;
+    background: var(--surface);
+    color: var(--sky);
+    border: 1px solid var(--border);
+  }
+  .mi-meta {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-size: 11px;
+    color: var(--idle);
+    margin-bottom: 7px;
+  }
+  .uptime-strip {
+    display: flex;
+    align-items: stretch;
+    gap: 2px;
+    height: 18px;
+  }
+  .u-bar {
+    flex: 1;
+    border-radius: 2px;
+    background: var(--green);
+    opacity: 0.85;
+    transition: transform .1s, opacity .1s;
+  }
+  .u-bar:hover { transform: scaleY(1.25); opacity: 1; }
+  .u-bar.warn { background: var(--amber); }
+  .u-bar.down { background: var(--red); }
+
+  .chart-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .leg-pill {
+    font-size: 11px;
+    padding: 3px 8px;
+    border-radius: 99px;
+    background: var(--recessed);
+    border: 1px solid var(--border);
+    color: var(--soft);
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    cursor: pointer;
+    user-select: none;
+  }
+  .leg-pill.off { opacity: 0.38; }
+  .chart-box {
+    background: var(--recessed);
+    border: 1px solid var(--hairline);
+    border-radius: 7px;
+    padding: 10px 10px 6px;
+  }
+
+  /* ═══════════════════════════════════════════════════════════
+     Tab 3 · 告警事件 (Alerts & Rules)
+     ═══════════════════════════════════════════════════════════ */
+  .alert-banner-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-bottom: 14px;
+  }
+  .alert-row {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--amber);
+    border-radius: 8px;
+    padding: 10px 13px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .alert-row.critical { border-left-color: var(--red); }
+  .alert-row.muted-row { opacity: 0.55; border-left-color: var(--faint); }
+  .ar-info { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .ar-title {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--fg);
+    display: flex;
+    align-items: center;
+    gap: 7px;
+  }
+  .sev-tag {
+    font: 600 10px/1 var(--mono);
+    padding: 2px 6px;
+    border-radius: 4px;
+  }
+  .sev-tag.crit { background: var(--red-soft); color: var(--red); }
+  .sev-tag.warn { background: var(--amber-soft); color: var(--amber); }
+  .sev-tag.ok { background: var(--green-soft); color: var(--green); }
+  .ar-desc { font-size: 11.5px; color: var(--idle); }
+  .ar-actions { display: flex; align-items: center; gap: 6px; flex: none; }
+
+  .rule-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 9px 10px;
+    border-radius: 7px;
+    background: var(--recessed);
+    border: 1px solid var(--hairline);
+  }
+  .rule-meta { display: flex; flex-direction: column; gap: 2px; }
+  .rule-name { font-size: 12px; font-weight: 500; color: var(--fg); }
+  .rule-cond { font-size: 11px; color: var(--idle); font-family: var(--mono); }
+
+  /* Switch 组件（对应 gpui-kit Switch） */
+  .switch {
+    width: 32px;
+    height: 18px;
+    border-radius: 99px;
+    background: var(--border-strong);
+    position: relative;
+    cursor: pointer;
+    flex: none;
+    border: none;
+    transition: background .15s ease;
+  }
+  .switch::after {
+    content: "";
+    position: absolute;
+    top: 2px;
+    left: 2px;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    background: #fff;
+    transition: transform .15s ease;
+  }
+  .switch.on { background: var(--blue); }
+  .switch.on::after { transform: translateX(14px); }
+
+  .timeline-item {
+    display: flex;
+    gap: 10px;
+    padding: 8px 0;
+    border-bottom: 1px solid var(--hairline);
+    font-size: 12px;
+  }
+  .timeline-item:last-child { border-bottom: none; }
+  .tl-time {
+    width: 54px;
+    flex: none;
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--faint);
+  }
+  .tl-body { flex: 1; min-width: 0; color: var(--soft); }
+  .tl-body b { color: var(--fg); font-weight: 500; }
+
+  /* ═══════════════════════════════════════════════════════════
+     右侧滑出详情抽屉 (Sheet · 460px)
+     ═══════════════════════════════════════════════════════════ */
+  .drawer-backdrop {
+    position: absolute;
+    inset: 35px 0 0 0;
+    background: rgba(0, 0, 0, 0.36);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity .16s ease;
+    z-index: 30;
+  }
+  .drawer-backdrop.open { opacity: 1; pointer-events: auto; }
+
+  .detail-drawer {
+    position: absolute;
+    top: 35px;
+    right: 0;
+    bottom: 0;
+    width: 468px;
+    max-width: 92%;
+    background: var(--sidebar);
+    border-left: 1px solid var(--border-strong);
+    box-shadow: -16px 0 42px rgba(0, 0, 0, 0.45);
+    display: flex;
+    flex-direction: column;
+    transform: translateX(100%);
+    transition: transform .2s cubic-bezier(0.22, 1, 0.36, 1);
+    z-index: 35;
+  }
+  .detail-drawer.open { transform: translateX(0); }
+
+  .drawer-head {
+    flex: none;
+    padding: 13px 16px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .dh-title {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 14.5px;
+    font-weight: 600;
+    color: var(--fg);
+  }
+  .dh-sub {
+    margin-top: 3px;
+    font-size: 11.5px;
+    color: var(--idle);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+  .ip-mask {
+    font-family: var(--mono);
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: var(--surface);
+    color: var(--soft);
+    cursor: pointer;
+    border: 1px solid var(--hairline);
+  }
+  .ip-mask:hover { border-color: var(--sky); color: var(--fg); }
+
+  .drawer-actions {
+    flex: none;
+    padding: 10px 16px;
+    border-bottom: 1px solid var(--hairline);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+    background: var(--chrome);
+  }
+  .drawer-body {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 14px 16px 24px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .spec-kv-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .kv-box {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 7px 10px;
+  }
+  .kv-box .k { font-size: 10.5px; color: var(--idle); }
+  .kv-box .v {
+    font-size: 12px;
+    color: var(--fg);
+    font-weight: 500;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    margin-top: 1px;
+  }
+
+  .d-chart-card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 10px 12px;
+  }
+  .dc-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 6px;
+    font-size: 12px;
+  }
+  .dc-head .lbl { color: var(--soft); font-weight: 500; display: flex; align-items: center; gap: 6px; }
+  .dc-head .val { font-family: var(--mono); font-weight: 600; color: var(--fg); }
+
+  .cores-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 5px;
+    margin-top: 8px;
+  }
+  .core-cell {
+    background: var(--recessed);
+    border: 1px solid var(--hairline);
+    border-radius: 5px;
+    padding: 4px 6px;
+    font-size: 10px;
+    font-family: var(--mono);
+  }
+  .core-cell .ctop { display: flex; justify-content: space-between; color: var(--idle); margin-bottom: 3px; }
+  .core-cell .ctop b { color: var(--fg); font-weight: 500; }
+
+  /* ═══════════════════════════════════════════════════════════
+     选择主机 / 拨测 / 采集策略弹窗 (Dialog)
+     ═══════════════════════════════════════════════════════════ */
+  .modal-mask {
+    position: absolute;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.56);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    z-index: 60;
+    padding: 20px;
+  }
+  .modal-mask.open { display: flex; }
+  .modal {
+    width: 600px;
+    max-width: 100%;
+    max-height: 88%;
+    background: var(--sidebar);
+    border: 1px solid var(--border-strong);
+    border-radius: 10px;
+    box-shadow: var(--pop-shadow);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .modal-head {
+    padding: 13px 16px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .modal-head h3 { font-size: 14px; font-weight: 600; color: var(--fg); }
+  .modal-tabs {
+    display: flex;
+    gap: 4px;
+    padding: 10px 16px 0;
+    border-bottom: 1px solid var(--border);
+    background: var(--chrome);
+  }
+  .modal-tab {
+    border: none;
+    background: transparent;
+    color: var(--idle);
+    font-size: 12px;
+    font-weight: 500;
+    padding: 7px 12px 9px;
+    cursor: pointer;
+    border-bottom: 2px solid transparent;
+    margin-bottom: -1px;
+  }
+  .modal-tab:hover { color: var(--fg); }
+  .modal-tab.active { color: var(--fg); border-bottom-color: var(--blue); }
+  .modal-body {
+    padding: 14px 16px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .modal-foot {
+    padding: 11px 16px;
+    border-top: 1px solid var(--border);
+    background: var(--chrome);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .host-pick-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 10px;
+    border-radius: 6px;
+    background: var(--card);
+    border: 1px solid var(--border);
+    cursor: pointer;
+  }
+  .host-pick-row:hover { border-color: var(--border-strong); }
+  .host-pick-left { display: flex; align-items: center; gap: 9px; }
+  .field-group { display: flex; flex-direction: column; gap: 5px; }
+  .field-group label { font-size: 11.5px; color: var(--idle); font-weight: 500; }
+  .field-row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .code-box {
+    background: var(--recessed);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 9px 11px;
+    font-family: var(--mono);
+    font-size: 11px;
+    color: var(--teal);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    word-break: break-all;
+  }
+
+  /* Toast 提示 */
+  .toast {
+    position: fixed;
+    bottom: 22px;
+    left: 50%;
+    transform: translateX(-50%) translateY(16px);
+    background: var(--popover);
+    border: 1px solid var(--border-strong);
+    color: var(--fg);
+    padding: 8px 14px;
+    border-radius: 8px;
+    font-size: 12px;
+    box-shadow: var(--pop-shadow);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity .16s ease, transform .16s ease;
+    z-index: 120;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+  }
+  .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+  @media (max-width: 1120px) {
+    .kpi-grid { grid-template-columns: repeat(2, 1fr); }
+    .probe-split { grid-template-columns: 1fr; }
+  }
+</style>
+</head>
+<body>
+
+<!-- ── 内联 Lucide 风格 SVG 图标集（对齐 src/ui/theme/icons.rs） ── -->
+<svg width="0" height="0" style="position:absolute;visibility:hidden">
+  <defs>
+    <g id="i-server"><rect x="2" y="2" width="20" height="8" rx="2"/><rect x="2" y="14" width="20" height="8" rx="2"/><line x1="6" y1="6" x2="6.01" y2="6"/><line x1="6" y1="18" x2="6.01" y2="18"/></g>
+    <g id="i-code"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/><line x1="14.5" y1="4" x2="9.5" y2="20"/></g>
+    <g id="i-route"><circle cx="6" cy="19" r="3"/><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"/><circle cx="18" cy="5" r="3"/></g>
+    <g id="i-radar"><path d="M19.07 4.93A10 10 0 0 0 6.99 3.34"/><path d="M4 6h.01"/><path d="M2.29 9.62A10 10 0 1 0 21.31 8.35"/><path d="M16.24 7.76A6 6 0 1 0 8.23 16.67"/><path d="M12 18h.01"/><path d="M17.99 11.66A6 6 0 0 1 15.77 16.67"/><circle cx="12" cy="12" r="2"/><path d="m13.41 10.59 5.66-5.66"/></g>
+    <g id="i-globe"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></g>
+    <g id="i-settings"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></g>
+    <g id="i-activity"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></g>
+    <g id="i-docker"><path d="M2 13h20c-.5 4.2-3.5 7-9 7-6 0-10-2.8-11-7z"/><rect x="5" y="9" width="3" height="3"/><rect x="9" y="9" width="3" height="3"/><rect x="13" y="9" width="3" height="3"/><rect x="9" y="5" width="3" height="3"/></g>
+    <g id="i-network"><rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3"/><path d="M12 12V8"/></g>
+    <g id="i-history"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></g>
+    <g id="i-sparkles"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/></g>
+    <g id="i-terminal"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></g>
+    <g id="i-folder"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></g>
+    <g id="i-search"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></g>
+    <g id="i-plus"><path d="M12 5v14"/><path d="M5 12h14"/></g>
+    <g id="i-refresh"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></g>
+    <g id="i-chev-left"><path d="m15 18-6-6 6-6"/></g>
+    <g id="i-chev-down"><path d="m6 9 6 6 6-6"/></g>
+    <g id="i-chev-right"><path d="m9 18 6-6-6-6"/></g>
+    <g id="i-x"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></g>
+    <g id="i-grid"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></g>
+    <g id="i-list"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></g>
+    <g id="i-bell"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></g>
+    <g id="i-pause"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></g>
+    <g id="i-play"><polygon points="6 3 20 12 6 21 6 3"/></g>
+    <g id="i-zap"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></g>
+    <g id="i-plug"><path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></g>
+    <g id="i-copy"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></g>
+    <g id="i-alert"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></g>
+    <g id="i-check"><polyline points="20 6 9 17 4 12"/></g>
+  </defs>
+</svg>
+
+<div class="page">
+  <!-- ── 顶部视觉稿控制台 ── -->
+  <div class="spec-bar">
+    <div class="spec-title">
+      <h1>
+        WinSSH Pro · 全球监测（探针）视觉设计稿
+        <span class="tag">V2 · 本机主机零侵入直采</span>
+      </h1>
+      <p>左侧全局导航新增「全球监测」视图 + 中心单例大盘（世界点阵态势 / 卡片墙与虚拟列表 / 全球多点拨测 / 告警规则 / 节点滑出详情），仅从本机已保存主机纳入监控，零部署复用 SSH 凭据与代理链路</p>
+    </div>
+
+    <div class="controls">
+      <div class="seg-group" id="view-switch">
+        <button class="seg-btn active" data-view="full">完整工作区</button>
+        <button class="seg-btn" data-view="center">仅中心大盘</button>
+        <button class="seg-btn" data-view="sidebar">仅左侧栏</button>
+      </div>
+      <div class="seg-group" id="theme-switch">
+        <button class="seg-btn active" data-theme="dark">深色</button>
+        <button class="seg-btn" data-theme="light">浅色</button>
+      </div>
+      <div class="seg-group">
+        <button class="seg-btn active" id="live-tick-btn" onclick="toggleLiveTick()">
+          <span class="live-dot pulsing" id="live-tick-dot"></span>
+          <span id="live-tick-text">实时跳动: 开</span>
+        </button>
+        <button class="seg-btn" onclick="openAddModal('hosts')">管理监控主机</button>
+        <button class="seg-btn" onclick="openAddModal('policy')">采集策略</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── 1:1 应用窗口外壳 ── -->
+  <div class="stage">
+    <div class="app-window" id="app-window">
+
+      <!-- 1. 34px 标题栏 -->
+      <div class="titlebar">
+        <div class="tb-left">
+          <div class="traffic-lights">
+            <span class="tl red"></span>
+            <span class="tl yel"></span>
+            <span class="tl grn"></span>
+          </div>
+          <div class="tb-brand">
+            <span class="tb-logo">W</span>
+            WinSSH Pro
+          </div>
+        </div>
+        <div class="command-bar" onclick="showToast('命令面板 (⌘K)：支持快速跳转任意探针节点或立即拨测')">
+          <svg class="ic" width="12" height="12"><use href="#i-search"/></svg>
+          <span>搜索主机、探针节点或执行命令…</span>
+          <span class="kbd">⌘K</span>
+        </div>
+        <div class="tb-right">
+          <span class="tb-status-pill">
+            <span class="live-dot pulsing" id="tb-dot"></span>
+            <span class="mono" id="tb-summary">12/14 在线 · 64ms</span>
+          </span>
+        </div>
+      </div>
+
+      <!-- 2. 主体工作区 -->
+      <div class="workspace">
+
+        <!-- 左活动栏 (48px) -->
+        <div class="left-rail">
+          <button class="rail-btn" title="主机" onclick="showToast('切换至「主机」侧边栏视图')">
+            <svg class="ic" width="18" height="18"><use href="#i-server"/></svg>
+          </button>
+          <button class="rail-btn" title="命令片段" onclick="showToast('切换至「命令片段」侧边栏视图')">
+            <svg class="ic" width="18" height="18"><use href="#i-code"/></svg>
+          </button>
+          <button class="rail-btn" title="Clash 订阅" onclick="showToast('切换至「Clash 订阅」侧边栏视图')">
+            <svg class="ic" width="18" height="18"><use href="#i-route"/></svg>
+          </button>
+          <button class="rail-btn active" title="全球监测（探针）" onclick="toggleSidebar()">
+            <svg class="ic" width="18" height="18"><use href="#i-radar"/></svg>
+            <span class="rail-badge" id="rail-alert-cnt">3</span>
+          </button>
+          <div class="rail-spacer"></div>
+          <div class="rail-sep"></div>
+          <button class="rail-btn" title="设置与保险箱" onclick="showToast('打开设置菜单（设置 / 凭据保险箱 / 可信主机 / 大模型配置）')">
+            <svg class="ic" width="18" height="18"><use href="#i-settings"/></svg>
+          </button>
+        </div>
+
+        <!-- 左侧边栏 · ProbeView (292px) -->
+        <aside class="left-sidebar" id="left-sidebar">
+          <div class="sb-header">
+            <svg class="ic" width="16" height="16" style="color:var(--teal)"><use href="#i-radar"/></svg>
+            <span class="sb-title">全球监测</span>
+            <button class="icon-btn" title="添加监控节点 / 拨测" onclick="openAddModal('hosts')">
+              <svg class="ic" width="14" height="14"><use href="#i-plus"/></svg>
+            </button>
+            <button class="icon-btn" title="立即采集全部节点" onclick="manualRefresh()">
+              <svg class="ic" width="13.5" height="13.5"><use href="#i-refresh"/></svg>
+            </button>
+            <button class="icon-btn" title="收起侧边栏" onclick="toggleSidebar()">
+              <svg class="ic" width="14" height="14"><use href="#i-chev-left"/></svg>
+            </button>
+          </div>
+
+          <div class="sb-summary">
+            <div class="sb-pills" id="sb-status-pills"></div>
+            <button class="btn sm ghost" id="sb-pause-btn" onclick="toggleLiveTick()" title="暂停/恢复全局采集">
+              <svg class="ic" width="11" height="11" id="sb-pause-ic"><use href="#i-pause"/></svg>
+              <span class="mono" id="sb-interval">3s</span>
+            </button>
+          </div>
+
+          <div class="sb-search-wrap">
+            <div class="search-box">
+              <svg class="ic" width="13" height="13"><use href="#i-search"/></svg>
+              <input type="text" id="sb-search" placeholder="筛选节点名、地区、ISP、IP…" oninput="onSearchInput(this.value)">
+            </div>
+            <div class="sb-chips" id="sb-region-chips"></div>
+          </div>
+
+          <div class="sb-list" id="sb-node-list"></div>
+
+          <div class="sb-footer">
+            <span class="mono" id="sb-footer-meta">14 台主机 · 复用连接池</span>
+            <button class="sb-footer-btn" onclick="openAddModal('policy')">
+              <svg class="ic" width="12" height="12"><use href="#i-settings"/></svg>
+              采集策略
+            </button>
+          </div>
+        </aside>
+
+        <!-- 中心 Dock 区域 · GlobalProbePanel -->
+        <main class="center-dock">
+          <!-- Dock 标签栏 -->
+          <div class="dock-tabs">
+            <div class="dock-tab" onclick="showToast('切回终端会话：hk-gia-prod')">
+              <span class="dot ok"></span>
+              <svg class="ic" width="13" height="13"><use href="#i-terminal"/></svg>
+              <span>hk-gia-prod</span>
+              <span class="tclose">×</span>
+            </div>
+            <div class="dock-tab active">
+              <svg class="ic" width="13" height="13" style="color:var(--teal)"><use href="#i-radar"/></svg>
+              <span>全球监测</span>
+              <span class="tclose" onclick="showToast('关闭大盘标签（可选择保留后台静默告警）')">×</span>
+            </div>
+            <div class="dock-tab" onclick="showToast('切至 Clash 订阅详情面板')">
+              <svg class="ic" width="13" height="13"><use href="#i-route"/></svg>
+              <span>Clash 订阅</span>
+              <span class="tclose">×</span>
+            </div>
+          </div>
+
+          <!-- 面板统一顶栏 -->
+          <div class="panel-header">
+            <div class="ph-left">
+              <div class="ph-icon">
+                <svg class="ic" width="18" height="18"><use href="#i-globe"/></svg>
+              </div>
+              <div class="ph-title-group">
+                <h2>
+                  全球探针总览
+                  <span class="live-dot pulsing" id="ph-dot"></span>
+                </h2>
+                <div class="ph-sub">
+                  <span id="ph-subtitle">仅采集本机主机库服务器 · SSH 零侵入复用 · 无需部署 Agent</span>
+                  <span>·</span>
+                  <span class="mono" id="ph-last-sync">更新于 刚刚</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="main-tabs" id="main-tabs">
+              <button class="mtab active" data-tab="fleet" onclick="switchMainTab('fleet')">
+                <svg class="ic" width="13" height="13"><use href="#i-grid"/></svg>
+                节点大盘
+              </button>
+              <button class="mtab" data-tab="network" onclick="switchMainTab('network')">
+                <svg class="ic" width="13" height="13"><use href="#i-activity"/></svg>
+                网络拨测
+              </button>
+              <button class="mtab" data-tab="alerts" onclick="switchMainTab('alerts')">
+                <svg class="ic" width="13" height="13"><use href="#i-bell"/></svg>
+                告警事件
+                <span class="badge danger" id="tab-alert-badge">3</span>
+              </button>
+            </div>
+
+            <div class="ph-actions">
+              <button class="btn icon-only" title="立即刷新全量采样" onclick="manualRefresh()">
+                <svg class="ic" width="13.5" height="13.5"><use href="#i-refresh"/></svg>
+              </button>
+              <button class="btn" onclick="openAddModal('policy')">
+                <svg class="ic" width="13" height="13"><use href="#i-settings"/></svg>
+                采集策略
+              </button>
+              <button class="btn primary" onclick="openAddModal('hosts')">
+                <svg class="ic" width="13" height="13"><use href="#i-plus"/></svg>
+                选择主机
+              </button>
+            </div>
+          </div>
+
+          <!-- 面板主滚动体 -->
+          <div class="panel-body" id="panel-body"></div>
+
+          <!-- 滑出节点详情抽屉 (Sheet) -->
+          <div class="drawer-backdrop" id="drawer-backdrop" onclick="closeDrawer()"></div>
+          <aside class="detail-drawer" id="detail-drawer"></aside>
+        </main>
+
+        <!-- 右活动栏 (48px，保持 WinSSH Pro 对称壳) -->
+        <div class="right-rail">
+          <button class="rail-btn" title="单会话资源监控（需切回终端会话）" onclick="showToast('右侧栏服务于当前活跃终端会话；全球多机监控在中心大盘查看')">
+            <svg class="ic" width="18" height="18"><use href="#i-activity"/></svg>
+          </button>
+          <button class="rail-btn" title="Docker 管理" onclick="showToast('切回 SSH 会话后可查看该主机 Docker 容器')">
+            <svg class="ic" width="18" height="18"><use href="#i-docker"/></svg>
+          </button>
+          <button class="rail-btn" title="端口转发" onclick="showToast('切回 SSH 会话后可管理端口转发')">
+            <svg class="ic" width="18" height="18"><use href="#i-network"/></svg>
+          </button>
+          <button class="rail-btn" title="命令历史" onclick="showToast('切回 SSH 会话后可查看命令历史')">
+            <svg class="ic" width="18" height="18"><use href="#i-history"/></svg>
+          </button>
+          <button class="rail-btn" title="AI 助手" onclick="showToast('AI 助手：可基于当前告警节点生成排查命令')">
+            <svg class="ic" width="18" height="18"><use href="#i-sparkles"/></svg>
+          </button>
+        </div>
+
+      </div><!-- /.workspace -->
+
+      <!-- 选择主机 / 拨测 / 采集策略弹窗 (Dialog) -->
+      <div class="modal-mask" id="add-modal" onclick="if(event.target===this) closeAddModal()">
+        <div class="modal">
+          <div class="modal-head">
+            <h3>监控主机与采集配置</h3>
+            <button class="icon-btn" onclick="closeAddModal()">
+              <svg class="ic" width="15" height="15"><use href="#i-x"/></svg>
+            </button>
+          </div>
+          <div class="modal-tabs" id="modal-tabs">
+            <button class="modal-tab active" data-mt="hosts" onclick="switchModalTab('hosts')">从主机库选择（零部署）</button>
+            <button class="modal-tab" data-mt="probe" onclick="switchModalTab('probe')">新增网络拨测</button>
+            <button class="modal-tab" data-mt="policy" onclick="switchModalTab('policy')">采集与保活策略</button>
+          </div>
+          <div class="modal-body" id="modal-body"></div>
+          <div class="modal-foot" id="modal-foot"></div>
+        </div>
+      </div>
+
+    </div><!-- /.app-window -->
+  </div>
+</div>
+
+<div class="toast" id="toast">
+  <svg class="ic" width="14" height="14" style="color:var(--teal)"><use href="#i-check"/></svg>
+  <span id="toast-msg"></span>
+</div>
+
+<script>
+/* ═══════════════════════════════════════════════════════════════════════
+   1. 模拟全球节点与拨测数据（写实 VPS / 生产服务器样本）
+   ═══════════════════════════════════════════════════════════════════════ */
+const LOCAL_COORD = { lon: 121.5, lat: 31.2, label: '本机 · 上海' };
+
+const NODES = [
+  {
+    id: 'hk-gia-prod', name: 'hk-gia-prod', cc: 'HK', region: 'apac', regionLabel: '亚太',
+    city: '香港', isp: 'DMIT CN2 GIA', asn: 'AS906', link: 'direct', linkLabel: '直连', group: '生产集群',
+    status: 'online', lon: 114.2, lat: 22.3,
+    ip: '154.17.184.22', os: 'Debian 12.8', kernel: '6.1.0-28-amd64', virt: 'KVM · x86_64',
+    cpuModel: 'AMD EPYC 7443P', vcpu: 4, ramTotal: 8, diskTotal: 120,
+    cpu: 28.4, ram: 54.2, disk: 38.0, load: [0.62, 0.58, 0.51],
+    rxMB: 14.8, txMB: 11.2, bootRxGB: 862, bootTxGB: 640,
+    rtt: 24, loss: 0.0, uptime: '62d 14h',
+    cpuHist: [22,26,25,31,29,27,30,28,26,29,33,31,27,28,28.4],
+    ramHist: [52,52,53,53,54,54,53,54,55,54,54,54,54,54,54.2],
+    netDnHist: [11,13,16,14,12,15,17,14,13,15,16,14,15,14,14.8],
+    netUpHist: [8,9,11,10,9,10,12,11,10,11,12,10,11,11,11.2],
+    rttHist: [23,24,25,24,23,24,26,24,23,24,25,24,24,23,24]
+  },
+  {
+    id: 'tokyo-edge-01', name: 'tokyo-edge-01', cc: 'JP', region: 'apac', regionLabel: '亚太',
+    city: '东京', isp: 'Vultr High Freq', asn: 'AS20473', link: 'direct', linkLabel: '直连', group: '亚太边缘',
+    status: 'online', lon: 139.7, lat: 35.7,
+    ip: '45.76.209.118', os: 'Ubuntu 24.04 LTS', kernel: '6.8.0-49-generic', virt: 'KVM · x86_64',
+    cpuModel: 'Intel Xeon Platinum', vcpu: 4, ramTotal: 8, diskTotal: 160,
+    cpu: 19.6, ram: 46.8, disk: 41.2, load: [0.41, 0.39, 0.44],
+    rxMB: 8.6, txMB: 6.4, bootRxGB: 1420, bootTxGB: 980,
+    rtt: 41, loss: 0.0, uptime: '48d 07h',
+    cpuHist: [18,21,20,19,22,24,20,18,19,21,20,18,19,20,19.6],
+    ramHist: [45,45,46,46,46,47,47,46,46,47,47,47,46,47,46.8],
+    netDnHist: [7,8,9,8,10,9,8,7,8,9,8,9,8,8,8.6],
+    netUpHist: [5,6,6,5,7,6,6,5,6,6,6,7,6,6,6.4],
+    rttHist: [40,41,42,41,40,43,41,40,41,42,41,41,40,41,41]
+  },
+  {
+    id: 'sg-db-primary', name: 'sg-db-primary', cc: 'SG', region: 'apac', regionLabel: '亚太',
+    city: '新加坡', isp: 'AWS ap-southeast-1', asn: 'AS16509', link: 'jump', linkLabel: '跳板', group: '生产集群',
+    status: 'warn', alertReason: 'CPU 连续 45s > 90%', lon: 103.8, lat: 1.3,
+    ip: '13.214.88.41', os: 'Ubuntu 22.04 LTS', kernel: '5.15.0-124-generic', virt: 'Nitro · ARM64',
+    cpuModel: 'AWS Graviton3', vcpu: 8, ramTotal: 32, diskTotal: 500,
+    cpu: 93.6, ram: 78.4, disk: 64.5, load: [7.84, 6.92, 5.40],
+    rxMB: 19.4, txMB: 12.1, bootRxGB: 3180, bootTxGB: 2140,
+    rtt: 68, loss: 0.2, uptime: '119d 03h',
+    cpuHist: [62,68,74,79,82,86,88,90,91,92,94,93,95,94,93.6],
+    ramHist: [74,75,75,76,76,77,77,78,78,78,79,78,78,78,78.4],
+    netDnHist: [14,16,18,17,19,21,20,18,19,22,20,19,18,20,19.4],
+    netUpHist: [9,10,11,11,12,13,12,11,12,13,12,12,11,12,12.1],
+    rttHist: [66,67,69,68,70,68,67,69,71,68,67,68,69,68,68]
+  },
+  {
+    id: 'kr-seoul-api', name: 'kr-seoul-api', cc: 'KR', region: 'apac', regionLabel: '亚太',
+    city: '首尔', isp: 'Oracle Cloud', asn: 'AS31898', link: 'direct', linkLabel: '直连', group: '亚太边缘',
+    status: 'online', lon: 127.0, lat: 37.6,
+    ip: '158.180.72.14', os: 'Oracle Linux 9', kernel: '5.15.0-209.el9', virt: 'KVM · ARM64',
+    cpuModel: 'Ampere Altra', vcpu: 4, ramTotal: 24, diskTotal: 200,
+    cpu: 14.2, ram: 34.0, disk: 29.4, load: [0.35, 0.32, 0.30],
+    rxMB: 4.1, txMB: 3.2, bootRxGB: 940, bootTxGB: 710,
+    rtt: 46, loss: 0.0, uptime: '184d 21h',
+    cpuHist: [12,14,15,13,14,16,15,14,13,15,14,13,14,15,14.2],
+    ramHist: [33,33,34,34,34,34,34,34,34,34,34,34,34,34,34.0],
+    netDnHist: [3.2,3.8,4.1,3.9,4.5,4.2,3.8,4.0,4.3,4.1,3.9,4.2,4.0,4.1,4.1],
+    netUpHist: [2.5,2.9,3.1,3.0,3.4,3.3,3.0,3.1,3.2,3.1,3.0,3.3,3.1,3.2,3.2],
+    rttHist: [45,46,47,46,45,46,48,46,45,46,47,46,46,45,46]
+  },
+  {
+    id: 'au-syd-cdn', name: 'au-syd-cdn', cc: 'AU', region: 'apac', regionLabel: '亚太',
+    city: '悉尼', isp: 'Equinix Metal', asn: 'AS13335', link: 'socks5', linkLabel: 'SOCKS5', group: '亚太边缘',
+    status: 'online', lon: 151.2, lat: -33.9,
+    ip: '103.21.244.61', os: 'Debian 12.8', kernel: '6.1.0-28-amd64', virt: 'KVM · x86_64',
+    cpuModel: 'AMD EPYC 9354', vcpu: 2, ramTotal: 4, diskTotal: 80,
+    cpu: 22.8, ram: 49.5, disk: 34.0, load: [0.48, 0.44, 0.41],
+    rxMB: 5.2, txMB: 4.8, bootRxGB: 610, bootTxGB: 540,
+    rtt: 118, loss: 0.0, uptime: '37d 09h',
+    cpuHist: [20,21,23,22,24,23,22,21,23,22,24,23,22,23,22.8],
+    ramHist: [48,49,49,49,50,50,49,49,50,49,49,50,49,49,49.5],
+    netDnHist: [4.5,4.9,5.3,5.0,5.4,5.1,4.8,5.0,5.2,5.3,5.1,5.0,5.2,5.1,5.2],
+    netUpHist: [4.1,4.4,4.7,4.5,4.9,4.6,4.4,4.5,4.8,4.9,4.7,4.6,4.7,4.8,4.8],
+    rttHist: [117,118,120,118,117,119,121,118,117,118,119,118,118,117,118]
+  },
+  {
+    id: 'cn-sh-bastion', name: 'cn-sh-bastion', cc: 'CN', region: 'cn', regionLabel: '中国大陆',
+    city: '上海', isp: '阿里云 ECS', asn: 'AS37963', link: 'direct', linkLabel: '直连', group: '境内核心',
+    status: 'online', lon: 121.5, lat: 31.2,
+    ip: '47.102.198.33', os: 'Alibaba Cloud Linux 3', kernel: '5.10.134-17', virt: 'KVM · x86_64',
+    cpuModel: 'Intel Xeon Ice Lake', vcpu: 8, ramTotal: 16, diskTotal: 200,
+    cpu: 16.5, ram: 51.0, disk: 46.2, load: [0.85, 0.78, 0.72],
+    rxMB: 6.4, txMB: 4.9, bootRxGB: 540, bootTxGB: 410,
+    rtt: 11, loss: 0.0, uptime: '241d 18h',
+    cpuHist: [15,16,17,16,18,17,16,15,17,16,16,17,16,16,16.5],
+    ramHist: [50,50,51,51,51,51,51,51,51,51,51,51,51,51,51.0],
+    netDnHist: [5.5,6.0,6.4,6.2,6.8,6.5,6.1,6.3,6.4,6.6,6.2,6.3,6.4,6.5,6.4],
+    netUpHist: [4.2,4.5,4.8,4.6,5.1,4.9,4.6,4.7,4.9,5.0,4.8,4.8,4.9,4.9,4.9],
+    rttHist: [10,11,11,12,11,10,11,11,12,11,11,10,11,11,11]
+  },
+  {
+    id: 'cn-bj-gpu02', name: 'cn-bj-gpu02', cc: 'CN', region: 'cn', regionLabel: '中国大陆',
+    city: '北京', isp: '腾讯云 CVM', asn: 'AS45090', link: 'easytier', linkLabel: 'EasyTier', group: '境内核心',
+    status: 'online', lon: 116.4, lat: 39.9,
+    ip: '10.144.0.18', os: 'Ubuntu 24.04 LTS', kernel: '6.8.0-49-generic', virt: 'KVM · x86_64',
+    cpuModel: 'AMD EPYC 7K62', vcpu: 16, ramTotal: 64, diskTotal: 1000,
+    cpu: 42.1, ram: 67.8, disk: 58.0, load: [4.12, 3.95, 3.80],
+    rxMB: 9.8, txMB: 3.7, bootRxGB: 1880, bootTxGB: 720,
+    rtt: 29, loss: 0.0, uptime: '76d 05h',
+    cpuHist: [38,40,44,43,41,45,42,40,43,44,41,42,43,41,42.1],
+    ramHist: [66,66,67,67,67,68,68,67,68,68,68,68,68,68,67.8],
+    netDnHist: [8.4,9.1,9.6,10.2,9.8,9.5,9.3,9.9,10.1,9.7,9.5,9.8,9.6,9.9,9.8],
+    netUpHist: [3.1,3.4,3.6,3.8,3.7,3.5,3.4,3.7,3.9,3.6,3.5,3.7,3.6,3.7,3.7],
+    rttHist: [28,29,30,29,28,29,31,29,28,29,30,29,29,28,29]
+  },
+  {
+    id: 'de-fra-edge', name: 'de-fra-edge', cc: 'DE', region: 'eu', regionLabel: '欧洲',
+    city: '法兰克福', isp: 'Hetzner Cloud', asn: 'AS24940', link: 'direct', linkLabel: '直连', group: '欧洲节点',
+    status: 'warn', alertReason: '磁盘 /var 使用率 88.4%', lon: 8.7, lat: 50.1,
+    ip: '138.201.44.91', os: 'Debian 12.8', kernel: '6.1.0-28-amd64', virt: 'KVM · x86_64',
+    cpuModel: 'AMD EPYC Milan', vcpu: 8, ramTotal: 16, diskTotal: 240,
+    cpu: 35.2, ram: 61.5, disk: 88.4, load: [1.94, 1.82, 1.75],
+    rxMB: 7.3, txMB: 6.1, bootRxGB: 4120, bootTxGB: 3680,
+    rtt: 158, loss: 0.1, uptime: '91d 11h',
+    cpuHist: [32,34,36,35,38,37,35,33,36,35,34,36,35,36,35.2],
+    ramHist: [60,60,61,61,61,62,61,61,62,61,61,62,61,62,61.5],
+    netDnHist: [6.4,7.0,7.5,7.2,7.8,7.4,7.1,7.3,7.6,7.4,7.1,7.2,7.4,7.3,7.3],
+    netUpHist: [5.4,5.8,6.2,6.0,6.5,6.1,5.9,6.0,6.3,6.2,5.9,6.0,6.1,6.1,6.1],
+    rttHist: [156,158,161,158,157,160,159,158,157,160,158,159,157,158,158]
+  },
+  {
+    id: 'gb-lon-gw', name: 'gb-lon-gw', cc: 'GB', region: 'eu', regionLabel: '欧洲',
+    city: '伦敦', isp: 'Linode / Akamai', asn: 'AS63949', link: 'direct', linkLabel: '直连', group: '欧洲节点',
+    status: 'online', lon: -0.1, lat: 51.5,
+    ip: '172.105.92.18', os: 'Ubuntu 24.04 LTS', kernel: '6.8.0-49-generic', virt: 'KVM · x86_64',
+    cpuModel: 'AMD EPYC 7642', vcpu: 4, ramTotal: 8, diskTotal: 160,
+    cpu: 24.0, ram: 48.2, disk: 32.6, load: [0.55, 0.50, 0.48],
+    rxMB: 3.9, txMB: 3.4, bootRxGB: 1150, bootTxGB: 960,
+    rtt: 169, loss: 0.0, uptime: '54d 02h',
+    cpuHist: [22,23,25,24,26,25,24,23,24,25,24,23,24,24,24.0],
+    ramHist: [47,47,48,48,48,48,48,48,48,48,48,48,48,48,48.2],
+    netDnHist: [3.4,3.7,4.0,3.8,4.1,3.9,3.7,3.8,4.0,3.9,3.8,3.9,3.9,3.9,3.9],
+    netUpHist: [3.0,3.2,3.5,3.3,3.6,3.4,3.2,3.3,3.5,3.4,3.3,3.4,3.4,3.4,3.4],
+    rttHist: [167,169,172,169,168,170,171,169,168,170,169,169,168,169,169]
+  },
+  {
+    id: 'nl-ams-backup', name: 'nl-ams-backup', cc: 'NL', region: 'eu', regionLabel: '欧洲',
+    city: '阿姆斯特丹', isp: 'BuyVM Slab', asn: 'AS53667', link: 'socks5', linkLabel: 'SOCKS5', group: '欧洲节点',
+    status: 'online', lon: 4.9, lat: 52.4,
+    ip: '104.244.78.51', os: 'Debian 12.8', kernel: '6.1.0-28-amd64', virt: 'KVM · x86_64',
+    cpuModel: 'AMD Ryzen 9 3900X', vcpu: 2, ramTotal: 4, diskTotal: 1000,
+    cpu: 11.4, ram: 39.0, disk: 71.2, load: [0.22, 0.24, 0.21],
+    rxMB: 2.1, txMB: 0.8, bootRxGB: 2640, bootTxGB: 890,
+    rtt: 164, loss: 0.0, uptime: '142d 16h',
+    cpuHist: [10,11,12,11,13,12,11,10,12,11,11,12,11,11,11.4],
+    ramHist: [38,38,39,39,39,39,39,39,39,39,39,39,39,39,39.0],
+    netDnHist: [1.8,2.0,2.2,2.1,2.4,2.2,2.0,2.1,2.2,2.1,2.0,2.1,2.1,2.1,2.1],
+    netUpHist: [0.6,0.7,0.8,0.8,0.9,0.8,0.7,0.8,0.8,0.8,0.7,0.8,0.8,0.8,0.8],
+    rttHist: [163,164,166,164,163,165,166,164,163,165,164,164,163,164,164]
+  },
+  {
+    id: 'us-sjc-bgp', name: 'us-sjc-bgp', cc: 'US', region: 'na', regionLabel: '北美',
+    city: '圣何塞', isp: 'BandwagonHOST CN2', asn: 'AS25820', link: 'direct', linkLabel: '直连', group: '北美节点',
+    status: 'online', lon: -121.9, lat: 37.3,
+    ip: '144.34.228.19', os: 'Ubuntu 24.04 LTS', kernel: '6.8.0-49-generic', virt: 'KVM · x86_64',
+    cpuModel: 'Intel Xeon E5-2699', vcpu: 4, ramTotal: 8, diskTotal: 80,
+    cpu: 31.8, ram: 56.4, disk: 44.0, load: [0.92, 0.88, 0.81],
+    rxMB: 6.2, txMB: 5.5, bootRxGB: 1720, bootTxGB: 1490,
+    rtt: 134, loss: 0.0, uptime: '88d 04h',
+    cpuHist: [28,30,33,31,34,32,30,31,33,32,31,32,31,32,31.8],
+    ramHist: [55,55,56,56,56,57,56,56,57,56,56,56,56,56,56.4],
+    netDnHist: [5.5,5.9,6.4,6.1,6.6,6.3,6.0,6.1,6.4,6.2,6.0,6.2,6.1,6.2,6.2],
+    netUpHist: [4.9,5.2,5.7,5.4,5.9,5.6,5.3,5.4,5.7,5.5,5.3,5.5,5.4,5.5,5.5],
+    rttHist: [132,134,136,134,133,135,137,134,133,135,134,134,133,134,134]
+  },
+  {
+    id: 'us-nyc-worker', name: 'us-nyc-worker', cc: 'US', region: 'na', regionLabel: '北美',
+    city: '纽约', isp: 'DigitalOcean NYC3', asn: 'AS14061', link: 'jump', linkLabel: '跳板', group: '北美节点',
+    status: 'online', lon: -74.0, lat: 40.7,
+    ip: '167.99.211.64', os: 'Ubuntu 22.04 LTS', kernel: '5.15.0-124-generic', virt: 'KVM · x86_64',
+    cpuModel: 'Intel Xeon Gold', vcpu: 8, ramTotal: 16, diskTotal: 320,
+    cpu: 47.5, ram: 69.2, disk: 51.8, load: [2.41, 2.30, 2.18],
+    rxMB: 7.1, txMB: 4.9, bootRxGB: 2380, bootTxGB: 1710,
+    rtt: 194, loss: 0.1, uptime: '29d 15h',
+    cpuHist: [42,45,48,46,50,49,47,46,48,49,47,48,47,48,47.5],
+    ramHist: [67,68,68,69,69,69,69,69,69,69,69,69,69,69,69.2],
+    netDnHist: [6.3,6.8,7.3,7.0,7.5,7.2,6.9,7.0,7.3,7.1,6.9,7.1,7.0,7.1,7.1],
+    netUpHist: [4.3,4.6,5.0,4.8,5.2,5.0,4.7,4.8,5.0,4.9,4.7,4.9,4.8,4.9,4.9],
+    rttHist: [191,194,197,194,193,196,198,194,193,196,194,195,193,194,194]
+  },
+  {
+    id: 'us-lax-relay', name: 'us-lax-relay', cc: 'US', region: 'na', regionLabel: '北美',
+    city: '洛杉矶', isp: 'RackNerd DC02', asn: 'AS8100', link: 'direct', linkLabel: '直连', group: '北美节点',
+    status: 'down', alertReason: '节点失联 14 分钟（TCP 握手超时）', lon: -118.2, lat: 34.0,
+    ip: '192.3.168.105', os: 'Debian 12.6', kernel: '6.1.0-25-amd64', virt: 'KVM · x86_64',
+    cpuModel: 'Intel Xeon E5-2680', vcpu: 2, ramTotal: 4, diskTotal: 60,
+    cpu: 0, ram: 0, disk: 42.0, load: [0, 0, 0],
+    rxMB: 0, txMB: 0, bootRxGB: 920, bootTxGB: 680,
+    rtt: null, loss: 100.0, uptime: '离线 14m',
+    cpuHist: [18,20,19,21,22,19,17,18,0,0,0,0,0,0,0],
+    ramHist: [42,42,42,42,43,42,42,42,0,0,0,0,0,0,0],
+    netDnHist: [2.1,2.4,2.2,2.0,2.5,2.1,1.9,1.8,0,0,0,0,0,0,0],
+    netUpHist: [1.8,2.0,1.9,1.7,2.1,1.8,1.6,1.5,0,0,0,0,0,0,0],
+    rttHist: [148,151,149,153,162,188,240,0,0,0,0,0,0,0,0]
+  },
+  {
+    id: 'jp-osaka-cache', name: 'jp-osaka-cache', cc: 'JP', region: 'apac', regionLabel: '亚太',
+    city: '大阪', isp: 'SoftBank BB', asn: 'AS17676', link: 'direct', linkLabel: '直连', group: '亚太边缘',
+    status: 'online', lon: 135.5, lat: 34.7,
+    ip: '103.85.24.92', os: 'Alpine Linux 3.20', kernel: '6.6.58-0-virt', virt: 'KVM · x86_64',
+    cpuModel: 'AMD EPYC 7543', vcpu: 2, ramTotal: 4, diskTotal: 40,
+    cpu: 18.0, ram: 41.2, disk: 22.5, load: [0.31, 0.28, 0.25],
+    rxMB: 3.1, txMB: 2.9, bootRxGB: 780, bootTxGB: 690,
+    rtt: 48, loss: 0.0, uptime: '105d 08h',
+    cpuHist: [16,17,19,18,20,19,18,17,18,19,18,17,18,18,18.0],
+    ramHist: [40,40,41,41,41,41,41,41,41,41,41,41,41,41,41.2],
+    netDnHist: [2.7,3.0,3.2,3.1,3.4,3.2,3.0,3.1,3.2,3.1,3.0,3.1,3.1,3.1,3.1],
+    netUpHist: [2.5,2.7,3.0,2.9,3.1,2.9,2.8,2.8,3.0,2.9,2.8,2.9,2.9,2.9,2.9],
+    rttHist: [47,48,49,48,47,49,50,48,47,48,49,48,48,47,48]
+  }
+];
+
+const UNMONITORED_HOSTS = [
+  { id: 'staging-k8s-01', name: 'staging-k8s-01', host: '10.12.4.18:22', group: '预发集群', proxy: '经 cn-sh-bastion 跳板', link: 'jump', linkLabel: '跳板', cc: 'CN', region: 'cn', regionLabel: '中国大陆', city: '杭州', lon: 120.2, lat: 30.3, isp: '阿里云内网', rtt: 16, checked: true },
+  { id: 'home-nas-pve', name: 'home-nas-pve', host: '10.144.0.2:22', group: '家庭内网', proxy: '经 EasyTier 虚拟网', link: 'easytier', linkLabel: 'EasyTier', cc: 'CN', region: 'cn', regionLabel: '中国大陆', city: '深圳', lon: 114.1, lat: 22.5, isp: 'EasyTier P2P', rtt: 26, checked: true },
+  { id: 'tw-tpe-edge', name: 'tw-tpe-edge', host: '103.116.44.8:22022', group: '亚太边缘', proxy: '直连', link: 'direct', linkLabel: '直连', cc: 'TW', region: 'apac', regionLabel: '亚太', city: '台北', lon: 121.5, lat: 25.0, isp: 'HiNet BGP', rtt: 33, checked: false },
+  { id: 'fr-par-worker', name: 'fr-par-worker', host: '51.15.92.114:22', group: '欧洲节点', proxy: 'SOCKS5 代理', link: 'socks5', linkLabel: 'SOCKS5', cc: 'FR', region: 'eu', regionLabel: '欧洲', city: '巴黎', lon: 2.3, lat: 48.9, isp: 'Scaleway', rtt: 166, checked: false }
+];
+
+const SERVICE_MONITORS = [
+  {
+    id: 'm1', name: '核心 API 网关', target: 'https://api.winssh.net/health', proto: 'HTTPS',
+    interval: '30s', uptime: '99.98%', avgRtt: 42, certDays: 62, status: 'online',
+    vantages: ['本机', '香港', '东京', '法兰克福', '圣何塞'],
+    bars: Array.from({length: 48}, (_, i) => i === 31 ? { s: 'warn', rtt: 184 } : { s: 'ok', rtt: 36 + (i * 7 % 18) }),
+    series: [
+      { id: 'local', label: '本机 · 上海', color: '#43c1a0', data: [41,43,40,42,44,41,39,42,45,43,41,40,42,43,42] },
+      { id: 'hk',    label: '香港 CN2',   color: '#4c8dc0', data: [18,19,17,18,20,19,18,17,19,18,18,19,17,18,18] },
+      { id: 'jp',    label: '东京 Edge',  color: '#d9a03c', data: [34,36,35,33,38,35,34,36,35,34,36,35,34,35,34] },
+      { id: 'de',    label: '法兰克福',   color: '#c27e65', data: [152,155,151,158,154,152,156,154,151,155,153,152,154,153,152] },
+      { id: 'us',    label: '圣何塞',     color: '#e42b87', data: [128,131,129,134,130,129,132,130,128,131,130,129,131,130,129] }
+    ]
+  },
+  {
+    id: 'm2', name: '香港 CN2 跨境入口', target: '154.17.184.22:22', proto: 'TCP',
+    interval: '10s', uptime: '99.94%', avgRtt: 24, certDays: null, status: 'online',
+    vantages: ['本机', '北京', '上海', '东京'],
+    bars: Array.from({length: 48}, (_, i) => i === 18 ? { s: 'warn', rtt: 89 } : { s: 'ok', rtt: 22 + (i * 3 % 8) }),
+    series: [
+      { id: 'local', label: '本机 · 上海', color: '#43c1a0', data: [24,25,23,24,26,24,23,25,24,24,25,23,24,24,24] },
+      { id: 'bj',    label: '北京 CVM',   color: '#4c8dc0', data: [38,39,37,38,40,39,38,37,39,38,38,39,38,38,38] },
+      { id: 'jp',    label: '东京 Edge',  color: '#d9a03c', data: [47,48,49,47,51,48,47,49,48,47,48,49,48,47,48] }
+    ]
+  },
+  {
+    id: 'm3', name: '新加坡主库探活', target: '10.24.0.8:5432', proto: 'TCP',
+    interval: '15s', uptime: '99.62%', avgRtt: 72, certDays: null, status: 'warn',
+    vantages: ['香港', '东京', '新加坡'],
+    bars: Array.from({length: 48}, (_, i) => i >= 43 ? { s: 'warn', rtt: 145 + (i % 4) * 18 } : { s: 'ok', rtt: 64 + (i * 5 % 14) }),
+    series: [
+      { id: 'hk', label: '香港 CN2', color: '#43c1a0', data: [34,35,36,34,35,38,41,48,55,62,68,71,74,72,73] },
+      { id: 'jp', label: '东京 Edge', color: '#d9a03c', data: [68,70,69,71,72,75,80,86,92,98,104,108,112,110,111] },
+      { id: 'sg', label: '新加坡内网', color: '#4c8dc0', data: [1.2,1.3,1.2,1.4,1.5,2.1,2.8,4.2,5.6,6.1,6.4,6.8,7.1,6.9,7.0] }
+    ]
+  },
+  {
+    id: 'm4', name: '洛杉矶中继链路', target: '192.3.168.105:443', proto: 'TCP',
+    interval: '15s', uptime: '94.10%', avgRtt: null, certDays: 19, status: 'down',
+    vantages: ['本机', '圣何塞', '纽约'],
+    bars: Array.from({length: 48}, (_, i) => i >= 41 ? { s: 'down', rtt: null } : (i >= 38 ? { s: 'warn', rtt: 265 } : { s: 'ok', rtt: 148 + (i * 5 % 16) })),
+    series: [
+      { id: 'local', label: '本机 · 上海', color: '#d0605e', data: [148,150,149,154,162,188,245,0,0,0,0,0,0,0,0] },
+      { id: 'sjc',   label: '圣何塞',     color: '#4c8dc0', data: [11,12,11,13,18,45,112,0,0,0,0,0,0,0,0] }
+    ]
+  }
+];
+
+const ALERT_RULES = [
+  { id: 'r1', name: '节点离线告警', cond: '连续 3 次采样超时 (> 15s)', channel: '原生通知 + 托盘红点', enabled: true },
+  { id: 'r2', name: 'CPU 持续高负载', cond: 'CPU > 90% 持续 30s', channel: '原生通知', enabled: true },
+  { id: 'r3', name: '磁盘空间不足', cond: '根分区或挂载点 > 85%', channel: '原生通知 + 事件日志', enabled: true },
+  { id: 'r4', name: '内存占用过高', cond: 'RAM > 90% 持续 30s', channel: '原生通知', enabled: true },
+  { id: 'r5', name: '链路延迟突增 / 丢包', cond: 'RTT > 250ms 或丢包 > 5%', channel: '事件日志', enabled: true },
+  { id: 'r6', name: 'TLS 证书临期提醒', cond: 'HTTPS 拨测证书剩余 < 21 天', channel: '原生通知', enabled: false }
+];
+
+let ALERTS = [
+  { id: 'a1', nodeId: 'us-lax-relay', sev: 'crit', title: 'us-lax-relay 节点失联（14 分钟）', desc: '洛杉矶 RackNerd DC02 · TCP 握手与 SSH 通道均无响应，最后在线 17:28:04', time: '17:28', muted: false },
+  { id: 'a2', nodeId: 'sg-db-primary', sev: 'warn', title: 'sg-db-primary CPU 持续高负载（93.6%）', desc: '新加坡 AWS ap-southeast-1 · 经跳板连接 · Load Avg 7.84 (8 vCPU)，触发阈值 > 90% 持续 30s', time: '17:39', muted: false },
+  { id: 'a3', nodeId: 'de-fra-edge', sev: 'warn', title: 'de-fra-edge 磁盘使用率超过 85%（88.4%）', desc: '法兰克福 Hetzner Cloud · /var/lib/docker 卷剩余 27.8 GB', time: '17:12', muted: false }
+];
+
+const EVENTS = [
+  { time: '17:41:12', sev: 'warn', text: '<b>sg-db-primary</b> CPU 峰值达 94.8%，已推送系统桌面通知' },
+  { time: '17:38:40', sev: 'ok',   text: '<b>cn-bj-gpu02</b> 通过 EasyTier 虚拟网完成 SSH 探针通道复用' },
+  { time: '17:28:19', sev: 'crit', text: '<b>us-lax-relay</b> 连续 3 次采集超时，状态变更为离线' },
+  { time: '17:12:05', sev: 'warn', text: '<b>de-fra-edge</b> 磁盘使用率触及 88.4%（阈值 85%）' },
+  { time: '16:54:31', sev: 'ok',   text: '已从本机主机库加载 <b>14 台服务器</b>，SSH 复用连接池就绪' },
+  { time: '16:30:00', sev: 'ok',   text: '<b>hk-gia-prod</b> 已复用活跃终端的 SSH 连接（零额外握手）' }
+];
+
+/* ═══════════════════════════════════════════════════════════════════════
+   2. 应用状态
+   ═══════════════════════════════════════════════════════════════════════ */
+const state = {
+  mainTab: 'fleet',         // fleet | network | alerts
+  fleetView: 'cards',       // cards | table
+  region: 'all',            // all | apac | eu | na | cn | alert
+  sortBy: 'status',         // status | rtt | cpu | traffic | name
+  search: '',
+  mapCollapsed: false,
+  selectedNodeId: null,
+  drawerOpen: false,
+  ipRevealed: false,
+  liveTick: true,
+  selectedMonitorId: 'm1',
+  hiddenSeries: new Set(),
+  modalTab: 'hosts',
+  instantTarget: 'api.github.com:443',
+  instantProto: 'TCP',
+  instantResults: null
+};
+
+const $ = (s, p = document) => p.querySelector(s);
+
+/* ═══════════════════════════════════════════════════════════════════════
+   3. 精确经纬度多边形点阵世界地图引擎（坐标与城市点 100% 数学对齐）
+   ═══════════════════════════════════════════════════════════════════════ */
+const CONTINENTS = [
+  // 北美
+  [[-166,60],[-160,70],[-130,70],[-95,68],[-80,62],[-65,58],[-55,50],[-67,44],[-75,38],[-81,25],[-83,30],[-97,26],[-97,19],[-87,21],[-84,10],[-78,8],[-88,14],[-105,20],[-117,32],[-124,42],[-125,49],[-138,58],[-152,60]],
+  // 格陵兰
+  [[-52,60],[-42,60],[-20,70],[-18,80],[-48,82],[-66,76],[-56,68]],
+  // 南美
+  [[-78,9],[-70,12],[-60,8],[-50,0],[-35,-6],[-38,-14],[-42,-23],[-54,-34],[-65,-42],[-68,-54],[-74,-52],[-73,-40],[-71,-18],[-81,-5],[-79,2]],
+  // 欧洲大陆 + 斯堪的纳维亚
+  [[-9,37],[-9,43],[-2,44],[-4,48],[2,51],[8,54],[12,55],[10,59],[5,61],[12,67],[20,70],[30,70],[32,64],[24,60],[28,59],[22,55],[30,52],[40,50],[40,45],[30,46],[26,40],[22,37],[16,40],[12,44],[6,43],[0,39],[-5,36]],
+  // 英国 + 爱尔兰
+  [[-9,52],[-6,50],[2,51],[0,55],[-2,58],[-6,58],[-9,54]],
+  // 非洲
+  [[-17,15],[-13,28],[-6,35],[10,37],[12,33],[25,32],[33,31],[40,16],[51,11],[42,-2],[40,-14],[35,-24],[28,-33],[18,-34],[14,-22],[12,-6],[9,4],[-8,5],[-16,11]],
+  // 欧亚亚洲主体 + 阿拉伯 + 印度 + 东南亚 + 中国 + 朝鲜半岛
+  [[27,40],[36,37],[35,30],[44,13],[59,22],[56,26],[62,25],[68,23],[77,8],[82,16],[88,22],[96,17],[101,8],[104,1],[105,10],[109,13],[108,21],[116,22],[121,28],[122,32],[120,36],[122,40],[126,38],[127,35],[129,36],[130,42],[136,45],[141,54],[158,52],[168,62],[176,66],[140,72],[100,74],[70,71],[55,68],[40,65],[34,54],[40,45],[36,41]],
+  // 日本列岛
+  [[130,31],[134,33],[139,35],[141,38],[145,44],[141,44],[139,39],[135,36],[131,34]],
+  // 台湾
+  [[120,22],[122,25],[121,25],[120,23]],
+  // 菲律宾
+  [[120,14],[123,18],[126,9],[122,7]],
+  // 苏门答腊 & 爪哇 & 婆罗洲
+  [[96,5],[105,-5],[114,-8],[105,-7],[95,3]],
+  [[109,1],[118,6],[118,-3],[111,-3]],
+  // 澳大利亚
+  [[114,-22],[122,-18],[131,-12],[137,-12],[143,-11],[149,-20],[153,-28],[150,-37],[141,-38],[135,-34],[126,-32],[115,-34],[113,-26]],
+  // 新西兰
+  [[167,-46],[172,-42],[178,-37],[174,-36],[170,-43]]
+];
+
+function pointInPoly(x, y, poly) {
+  let inside = false;
+  for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+    const xi = poly[i][0], yi = poly[i][1];
+    const xj = poly[j][0], yj = poly[j][1];
+    const intersect = ((yi > y) !== (yj > y)) && (x < (xj - xi) * (y - yi) / ((yj - yi) || 1e-9) + xi);
+    if (intersect) inside = !inside;
+  }
+  return inside;
+}
+
+const MAP_W = 960, MAP_H = 290;
+function project(lon, lat) {
+  const x = ((lon + 180) / 360) * MAP_W;
+  const y = ((74 - lat) / 128) * MAP_H;
+  return [Math.round(x * 10) / 10, Math.round(y * 10) / 10];
+}
+
+// 预计算世界点阵（只算一次，GPUI 侧对应预烘焙 WorldMapElement）
+const LAND_DOTS = (() => {
+  const dots = [];
+  for (let lat = 70; lat >= -50; lat -= 4.2) {
+    for (let lon = -175; lon <= 176; lon += 4.6) {
+      if (CONTINENTS.some(p => pointInPoly(lon, lat, p))) {
+        dots.push(project(lon, lat));
+      }
+    }
+  }
+  return dots;
+})();
+
+/* ═══════════════════════════════════════════════════════════════════════
+   4. 辅助函数
+   ═══════════════════════════════════════════════════════════════════════ */
+function rttClass(rtt) {
+  if (rtt == null) return 'rtt-off';
+  if (rtt < 60) return 'rtt-good';
+  if (rtt < 150) return 'rtt-mid';
+  return 'rtt-bad';
+}
+
+function pctColor(v) {
+  if (v >= 85) return 'var(--red)';
+  if (v >= 70) return 'var(--amber)';
+  return 'var(--teal)';
+}
+
+function ramColor(v) {
+  if (v >= 88) return 'var(--red)';
+  if (v >= 75) return 'var(--amber)';
+  return 'var(--sky)';
+}
+
+function diskColor(v) {
+  if (v >= 85) return 'var(--red)';
+  if (v >= 75) return 'var(--amber)';
+  return 'var(--coral)';
+}
+
+function filteredNodes() {
+  const q = state.search.trim().toLowerCase();
+  let list = NODES.filter(n => {
+    if (state.region === 'alert') {
+      if (n.status === 'online') return false;
+    } else if (state.region !== 'all' && n.region !== state.region) {
+      return false;
+    }
+    if (q) {
+      const hay = `${n.name} ${n.city} ${n.cc} ${n.isp} ${n.ip} ${n.linkLabel} ${n.group}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  const rank = { down: 0, warn: 1, online: 2 };
+  list.sort((a, b) => {
+    if (state.sortBy === 'status') return (rank[a.status] - rank[b.status]) || ((a.rtt ?? 9999) - (b.rtt ?? 9999));
+    if (state.sortBy === 'rtt') return (a.rtt ?? 9999) - (b.rtt ?? 9999);
+    if (state.sortBy === 'cpu') return b.cpu - a.cpu;
+    if (state.sortBy === 'traffic') return (b.rxMB + b.txMB) - (a.rxMB + a.txMB);
+    return a.name.localeCompare(b.name);
+  });
+  return list;
+}
+
+function formatTotalGB(gb) {
+  return gb >= 1024 ? (gb / 1024).toFixed(2) + 'T' : Math.round(gb) + 'G';
+}
+
+function buildSparklineSVG(data, color, w = 200, h = 48, fill = true, maxVal = null) {
+  const max = maxVal != null ? maxVal : Math.max(...data, 1) * 1.15;
+  const pts = data.map((v, i) => {
+    const x = (i / Math.max(data.length - 1, 1)) * w;
+    const y = h - (Math.min(v, max) / max) * (h - 6) - 3;
+    return [x.toFixed(1), y.toFixed(1)];
+  });
+  const line = pts.map((p, i) => `${i === 0 ? 'M' : 'L'}${p[0]},${p[1]}`).join(' ');
+  const area = `${line} L${w},${h} L0,${h} Z`;
+  const gid = 'g' + Math.random().toString(36).slice(2, 8);
+  return `
+    <svg viewBox="0 0 ${w} ${h}" width="100%" height="${h}" preserveAspectRatio="none" style="display:block">
+      ${fill ? `<defs><linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="${color}" stop-opacity="0.28"/>
+        <stop offset="100%" stop-color="${color}" stop-opacity="0.01"/>
+      </linearGradient></defs><path d="${area}" fill="url(#${gid})"/>` : ''}
+      <path d="${line}" fill="none" stroke="${color}" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/>
+    </svg>`;
+}
+
+function buildDualAreaSVG(dn, up, w = 400, h = 64) {
+  const max = Math.max(...dn, ...up, 1) * 1.2;
+  const mk = (arr) => arr.map((v, i) => {
+    const x = (i / Math.max(arr.length - 1, 1)) * w;
+    const y = h - (v / max) * (h - 8) - 4;
+    return [x.toFixed(1), y.toFixed(1)];
+  });
+  const p1 = mk(dn), p2 = mk(up);
+  const l1 = p1.map((p, i) => `${i===0?'M':'L'}${p[0]},${p[1]}`).join(' ');
+  const l2 = p2.map((p, i) => `${i===0?'M':'L'}${p[0]},${p[1]}`).join(' ');
+  return `
+    <svg viewBox="0 0 ${w} ${h}" width="100%" height="${h}" preserveAspectRatio="none" style="display:block">
+      <line x1="0" y1="${h*0.33}" x2="${w}" y2="${h*0.33}" stroke="var(--hairline)" stroke-dasharray="3 3"/>
+      <line x1="0" y1="${h*0.66}" x2="${w}" y2="${h*0.66}" stroke="var(--hairline)" stroke-dasharray="3 3"/>
+      <path d="${l1} L${w},${h} L0,${h} Z" fill="var(--teal)" fill-opacity="0.14"/>
+      <path d="${l2} L${w},${h} L0,${h} Z" fill="var(--sky)" fill-opacity="0.11"/>
+      <path d="${l1}" fill="none" stroke="var(--teal)" stroke-width="1.6"/>
+      <path d="${l2}" fill="none" stroke="var(--sky)" stroke-width="1.5" stroke-dasharray="4 2"/>
+    </svg>`;
+}
+
+function showToast(msg) {
+  const el = $('#toast');
+  $('#toast-msg').textContent = msg;
+  el.classList.add('show');
+  clearTimeout(showToast._t);
+  showToast._t = setTimeout(() => el.classList.remove('show'), 2400);
+}
+
+/* ═══════════════════════════════════════════════════════════════════════
+   5. 渲染左侧边栏 (ProbeView)
+   ═══════════════════════════════════════════════════════════════════════ */
+function renderSidebar() {
+  const online = NODES.filter(n => n.status === 'online').length;
+  const warn = NODES.filter(n => n.status === 'warn').length;
+  const down = NODES.filter(n => n.status === 'down').length;
+  const alive = online + warn;
+  const rtts = NODES.filter(n => n.rtt != null).map(n => n.rtt);
+  const avgRtt = Math.round(rtts.reduce((a, b) => a + b, 0) / Math.max(rtts.length, 1));
+
+  $('#tb-summary').textContent = `${alive}/${NODES.length} 在线 · ${avgRtt}ms`;
+  const activeAlerts = ALERTS.filter(a => !a.muted).length;
+  $('#rail-alert-cnt').textContent = activeAlerts;
+  $('#rail-alert-cnt').style.display = activeAlerts > 0 ? 'block' : 'none';
+  $('#tab-alert-badge').textContent = activeAlerts;
+  $('#tab-alert-badge').style.display = activeAlerts > 0 ? 'inline-block' : 'none';
+
+  $('#sb-status-pills').innerHTML = `
+    <span class="sb-stat" onclick="setRegion('all')"><span class="dot ok"></span><b class="mono">${alive}</b> 在线</span>
+    <span class="sb-stat" onclick="setRegion('alert')"><span class="dot warn"></span><b class="mono">${warn}</b> 告警</span>
+    <span class="sb-stat" onclick="setRegion('alert')"><span class="dot down"></span><b class="mono">${down}</b> 离线</span>
+  `;
+
+  const counts = {
+    all: NODES.length,
+    alert: warn + down,
+    apac: NODES.filter(n => n.region === 'apac').length,
+    eu: NODES.filter(n => n.region === 'eu').length,
+    na: NODES.filter(n => n.region === 'na').length,
+    cn: NODES.filter(n => n.region === 'cn').length
+  };
+  const chips = [
+    ['all', '全部'], ['alert', '异常'], ['apac', '亚太'], ['eu', '欧洲'], ['na', '北美'], ['cn', '境内']
+  ];
+  $('#sb-region-chips').innerHTML = chips.map(([k, lbl]) => `
+    <button class="chip ${state.region === k ? 'active' : ''}" onclick="setRegion('${k}')">
+      ${lbl}<span class="cnt">${counts[k]}</span>
+    </button>
+  `).join('');
+
+  const list = filteredNodes();
+  const groups = [
+    { key: 'apac', label: '亚太节点' },
+    { key: 'cn',   label: '中国大陆' },
+    { key: 'eu',   label: '欧洲节点' },
+    { key: 'na',   label: '北美节点' }
+  ];
+
+  let html = '';
+  for (const g of groups) {
+    const items = list.filter(n => n.region === g.key);
+    if (!items.length) continue;
+    html += `
+      <div class="sb-group-head">
+        <svg class="ic" width="11" height="11"><use href="#i-chev-down"/></svg>
+        <span>${g.label}</span>
+        <span class="gcnt">${items.length}</span>
+      </div>
+    `;
+    for (const n of items) {
+      const sel = state.selectedNodeId === n.id && state.drawerOpen;
+      const dotCls = n.status === 'down' ? 'down' : (n.status === 'warn' ? 'warn' : 'ok');
+      const rttTxt = n.rtt != null ? `${n.rtt}ms` : '离线';
+      html += `
+        <div class="sb-item ${sel ? 'selected' : ''} ${n.status === 'down' ? 'offline' : ''}" onclick="openNodeDrawer('${n.id}')">
+          <div class="cc-badge">
+            ${n.cc}
+            <span class="st-dot dot ${dotCls}"></span>
+          </div>
+          <div class="sb-item-main">
+            <div class="sb-item-top">
+              <span class="sb-item-name">${n.name}</span>
+              ${n.link !== 'direct' ? `<span class="src-pill ${n.link}">${n.linkLabel}</span>` : ''}
+            </div>
+            <div class="sb-item-sub">
+              <span>${n.city}</span>
+              ${n.status !== 'down' ? `
+                <span class="micro-bars" title="CPU ${n.cpu.toFixed(0)}% / RAM ${n.ram.toFixed(0)}%">
+                  <span class="mbar"><i style="width:${n.cpu}%;background:${pctColor(n.cpu)}"></i></span>
+                  <span class="mbar"><i style="width:${n.ram}%;background:${ramColor(n.ram)}"></i></span>
+                </span>
+              ` : `<span style="color:var(--red)">失联 14m</span>`}
+            </div>
+          </div>
+          <div class="sb-item-right">
+            <span class="rtt-val ${rttClass(n.rtt)}">${rttTxt}</span>
+            <span class="mono" style="font-size:10px;color:var(--faint)">${n.status !== 'down' ? n.cpu.toFixed(0)+'%' : '—'}</span>
+          </div>
+          <button class="sb-item-ssh" title="打开 SSH 终端 (${n.name})" onclick="event.stopPropagation(); openSsh('${n.name}')">
+            <svg class="ic" width="12" height="12"><use href="#i-terminal"/></svg>
+          </button>
+        </div>
+      `;
+    }
+  }
+  if (!html) {
+    html = `<div style="padding:28px 14px;text-align:center;color:var(--faint);font-size:12px">没有匹配的探针节点</div>`;
+  }
+  $('#sb-node-list').innerHTML = html;
+
+  const viaProxy = NODES.filter(n => n.link !== 'direct').length;
+  $('#sb-footer-meta').textContent = `${NODES.length} 台主机 · 含 ${viaProxy} 代理/组网`;
+}
+
+/* ═══════════════════════════════════════════════════════════════════════
+   6. 渲染中心面板 (GlobalProbePanel)
+   ═══════════════════════════════════════════════════════════════════════ */
+function renderCenterPanel() {
+  document.querySelectorAll('#main-tabs .mtab').forEach(b => {
+    b.classList.toggle('active', b.dataset.tab === state.mainTab);
+  });
+  if (state.mainTab === 'fleet') renderFleetTab();
+  else if (state.mainTab === 'network') renderNetworkTab();
+  else renderAlertsTab();
+}
+
+function renderFleetTab() {
+  const online = NODES.filter(n => n.status === 'online').length;
+  const warn = NODES.filter(n => n.status === 'warn').length;
+  const down = NODES.filter(n => n.status === 'down').length;
+  const aliveNodes = NODES.filter(n => n.status !== 'down');
+  const avgRtt = Math.round(aliveNodes.reduce((s, n) => s + n.rtt, 0) / Math.max(aliveNodes.length, 1));
+  const minRtt = Math.min(...aliveNodes.map(n => n.rtt));
+  const maxRtt = Math.max(...aliveNodes.map(n => n.rtt));
+  const avgCpu = (aliveNodes.reduce((s, n) => s + n.cpu, 0) / Math.max(aliveNodes.length, 1)).toFixed(1);
+  const avgRam = (aliveNodes.reduce((s, n) => s + n.ram, 0) / Math.max(aliveNodes.length, 1)).toFixed(1);
+  const totalVcpu = NODES.reduce((s, n) => s + n.vcpu, 0);
+  const totalRam = NODES.reduce((s, n) => s + n.ramTotal, 0);
+  const totalRx = aliveNodes.reduce((s, n) => s + n.rxMB, 0).toFixed(1);
+  const totalTx = aliveNodes.reduce((s, n) => s + n.txMB, 0).toFixed(1);
+  const totalBootTB = (NODES.reduce((s, n) => s + n.bootRxGB + n.bootTxGB, 0) / 1024).toFixed(1);
+  const pctOk = (online / NODES.length * 100).toFixed(1);
+  const pctWarn = (warn / NODES.length * 100).toFixed(1);
+  const pctDown = (down / NODES.length * 100).toFixed(1);
+
+  const list = filteredNodes();
+
+  // 世界点阵图 SVG
+  const localPt = project(LOCAL_COORD.lon, LOCAL_COORD.lat);
+  const dotCircles = LAND_DOTS.map(([x, y]) => `<circle cx="${x}" cy="${y}" r="1.55" fill="var(--map-dot)"/>`).join('');
+
+  const arcs = NODES.filter(n => n.status !== 'down').map(n => {
+    const [nx, ny] = project(n.lon, n.lat);
+    if (Math.hypot(nx - localPt[0], ny - localPt[1]) < 15) return '';
+    const mx = (localPt[0] + nx) / 2;
+    const my = Math.min(localPt[1], ny) - Math.min(48, Math.hypot(nx - localPt[0], ny - localPt[1]) * 0.14);
+    const col = n.status === 'warn' ? 'var(--amber)' : (n.rtt < 60 ? 'var(--teal)' : 'var(--sky)');
+    const active = state.selectedNodeId === n.id;
+    return `<path class="map-arc" d="M${localPt[0]},${localPt[1]} Q${mx.toFixed(1)},${my.toFixed(1)} ${nx},${ny}" stroke="${col}" style="opacity:${active ? 0.95 : 0.28};stroke-width:${active ? 2 : 1.1}"/>`;
+  }).join('');
+
+  const pins = NODES.map(n => {
+    const [nx, ny] = project(n.lon, n.lat);
+    const col = n.status === 'down' ? 'var(--red)' : (n.status === 'warn' ? 'var(--amber)' : 'var(--teal)');
+    const isSel = state.selectedNodeId === n.id && state.drawerOpen;
+    return `
+      <g class="map-pin" transform="translate(${nx},${ny})"
+         onmouseenter="showMapTip(event,'${n.id}')"
+         onmouseleave="hideMapTip()"
+         onclick="openNodeDrawer('${n.id}')">
+        <circle class="pin-halo" r="${isSel ? 13 : (n.status !== 'online' ? 10 : 8)}" fill="${col}" opacity="${isSel ? 0.34 : 0.18}"/>
+        <circle r="${isSel ? 5.2 : 4}" fill="${col}" stroke="var(--recessed)" stroke-width="1.5"/>
+        <text x="8" y="3.5" fill="var(--soft)" font-size="9.5" font-family="var(--mono)" style="pointer-events:none;opacity:${isSel || n.status !== 'online' ? 0.95 : 0.65}">${n.cc}</text>
+      </g>
+    `;
+  }).join('');
+
+  const regionChips = [
+    ['all', `全部 (${NODES.length})`],
+    ['apac', `亚太 (${NODES.filter(n=>n.region==='apac').length})`],
+    ['cn', `中国大陆 (${NODES.filter(n=>n.region==='cn').length})`],
+    ['eu', `欧洲 (${NODES.filter(n=>n.region==='eu').length})`],
+    ['na', `北美 (${NODES.filter(n=>n.region==='na').length})`],
+    ['alert', `仅异常 (${warn + down})`]
+  ];
+
+  $('#panel-body').innerHTML = `
+    <!-- 4 格核心 KPI -->
+    <div class="kpi-grid">
+      <div class="kpi-card">
+        <div class="kpi-head">
+          <span>节点在线率</span>
+          <span class="mono" style="color:var(--green)">${((aliveNodes.length/NODES.length)*100).toFixed(1)}%</span>
+        </div>
+        <div class="kpi-val-row">
+          <div class="kpi-val mono">${aliveNodes.length} <span style="font-size:13px;color:var(--idle);font-weight:400">/ ${NODES.length}</span></div>
+          <span style="font-size:11px;color:var(--idle)">${warn} 告警 · ${down} 离线</span>
+        </div>
+        <div class="kpi-bar">
+          <span style="width:${pctOk}%;background:var(--green)"></span>
+          <span style="width:${pctWarn}%;background:var(--amber)"></span>
+          <span style="width:${pctDown}%;background:var(--red)"></span>
+        </div>
+      </div>
+
+      <div class="kpi-card">
+        <div class="kpi-head">
+          <span>全球平均 RTT</span>
+          <span class="mono" style="color:var(--teal)">本机直测</span>
+        </div>
+        <div class="kpi-val-row">
+          <div class="kpi-val mono">${avgRtt} <span style="font-size:12px;color:var(--idle);font-weight:400">ms</span></div>
+          <span class="mono" style="font-size:11px;color:var(--idle)">${minRtt} ~ ${maxRtt}ms</span>
+        </div>
+        <div class="kpi-sub">
+          <span>最优：上海 11ms · 香港 24ms</span>
+          <span style="color:var(--red)">丢包节点 1</span>
+        </div>
+      </div>
+
+      <div class="kpi-card">
+        <div class="kpi-head">
+          <span>集群算力 / 内存</span>
+          <span class="mono">${totalVcpu} vCPU · ${totalRam} GB</span>
+        </div>
+        <div class="kpi-val-row">
+          <div class="kpi-val mono">${avgCpu}% <span style="font-size:13px;color:var(--sky);font-weight:500">/ ${avgRam}%</span></div>
+          <span style="font-size:11px;color:var(--amber)">峰值 93.6%</span>
+        </div>
+        <div class="kpi-bar">
+          <span style="width:${avgCpu}%;background:var(--teal)"></span>
+          <span style="width:${Math.max(0, avgRam - avgCpu)}%;background:var(--sky);opacity:.55"></span>
+        </div>
+      </div>
+
+      <div class="kpi-card">
+        <div class="kpi-head">
+          <span>聚合实时吞吐</span>
+          <span class="mono">开机累计 ${totalBootTB} TB</span>
+        </div>
+        <div class="kpi-val-row">
+          <div class="kpi-val mono" style="font-size:16.5px">
+            <span class="net-dn">↓ ${totalRx}</span>
+            <span style="color:var(--faint);font-weight:400;margin:0 4px">/</span>
+            <span class="net-up">↑ ${totalTx}</span>
+            <span style="font-size:11px;color:var(--idle);font-weight:400">MB/s</span>
+          </div>
+        </div>
+        <div class="kpi-sub">
+          <span>${aliveNodes.length} 台主机 SSH 通道实时汇总</span>
+          <span class="mono" style="color:var(--teal)">8 并发复用</span>
+        </div>
+      </div>
+    </div>
+
+    <!-- 可折叠全球点阵地图 -->
+    <div class="map-card ${state.mapCollapsed ? 'collapsed' : ''}" id="map-card">
+      <div class="map-head">
+        <div class="map-head-left">
+          <svg class="ic" width="14" height="14" style="color:var(--teal)"><use href="#i-globe"/></svg>
+          全球节点地理分布与链路态势
+        </div>
+        <div style="display:flex;align-items:center;gap:14px">
+          <div class="map-legend">
+            <span><i class="dot ok"></i>正常</span>
+            <span><i class="dot warn"></i>告警</span>
+            <span><i class="dot down"></i>离线</span>
+            <span><i class="dot" style="background:var(--blue)"></i>本机观测点</span>
+          </div>
+          <button class="btn sm ghost" onclick="toggleMapCollapse()">
+            ${state.mapCollapsed ? '展开地图' : '收起地图'}
+          </button>
+        </div>
+      </div>
+      <div class="map-stage">
+        <svg class="map-svg" viewBox="0 0 ${MAP_W} ${MAP_H}" preserveAspectRatio="xMidYMid meet">
+          <!-- 经纬参考细线 -->
+          <line x1="0" y1="${MAP_H*0.28}" x2="${MAP_W}" y2="${MAP_H*0.28}" stroke="var(--map-grid)"/>
+          <line x1="0" y1="${MAP_H*0.58}" x2="${MAP_W}" y2="${MAP_H*0.58}" stroke="var(--map-grid)" stroke-dasharray="3 4"/>
+          <line x1="${MAP_W*0.25}" y1="0" x2="${MAP_W*0.25}" y2="${MAP_H}" stroke="var(--map-grid)"/>
+          <line x1="${MAP_W*0.5}" y1="0" x2="${MAP_W*0.5}" y2="${MAP_H}" stroke="var(--map-grid)"/>
+          <line x1="${MAP_W*0.75}" y1="0" x2="${MAP_W*0.75}" y2="${MAP_H}" stroke="var(--map-grid)"/>
+          <!-- 点阵大陆 -->
+          <g>${dotCircles}</g>
+          <!-- 链路弧线 -->
+          <g>${arcs}</g>
+          <!-- 本机观测锚点 -->
+          <g transform="translate(${localPt[0]},${localPt[1]})">
+            <circle r="9" fill="var(--blue)" opacity="0.22"/>
+            <circle r="3.6" fill="var(--blue)" stroke="#fff" stroke-width="1.3"/>
+          </g>
+          <!-- 节点坐标点 -->
+          <g>${pins}</g>
+        </svg>
+        <div class="map-tooltip" id="map-tooltip"></div>
+      </div>
+    </div>
+
+    <!-- 筛选、排序与视图切换条 -->
+    <div class="fleet-toolbar">
+      <div class="ft-left">
+        ${regionChips.map(([k, lbl]) => `
+          <button class="chip ${state.region === k ? 'active' : ''}" onclick="setRegion('${k}')">${lbl}</button>
+        `).join('')}
+      </div>
+      <div class="ft-right">
+        <select class="select-pill" onchange="setSort(this.value)">
+          <option value="status" ${state.sortBy==='status'?'selected':''}>排序：异常优先</option>
+          <option value="rtt" ${state.sortBy==='rtt'?'selected':''}>排序：延迟升序</option>
+          <option value="cpu" ${state.sortBy==='cpu'?'selected':''}>排序：CPU 降序</option>
+          <option value="traffic" ${state.sortBy==='traffic'?'selected':''}>排序：实时吞吐降序</option>
+          <option value="name" ${state.sortBy==='name'?'selected':''}>排序：主机名</option>
+        </select>
+        <div class="view-toggle">
+          <button class="vt-btn ${state.fleetView==='cards'?'active':''}" onclick="setFleetView('cards')">
+            <svg class="ic" width="12" height="12"><use href="#i-grid"/></svg>卡片墙
+          </button>
+          <button class="vt-btn ${state.fleetView==='table'?'active':''}" onclick="setFleetView('table')">
+            <svg class="ic" width="12" height="12"><use href="#i-list"/></svg>紧凑列表
+          </button>
+        </div>
+      </div>
+    </div>
+
+    ${state.fleetView === 'cards' ? renderCardsView(list) : renderTableView(list)}
+  `;
+}
+
+function renderCardsView(list) {
+  if (!list.length) {
+    return `<div style="padding:48px;text-align:center;color:var(--faint)">当前筛选条件下没有节点</div>`;
+  }
+  return `<div class="node-grid">${list.map(n => {
+    const isSel = state.selectedNodeId === n.id && state.drawerOpen;
+    const dotCls = n.status === 'down' ? 'down' : (n.status === 'warn' ? 'warn' : 'ok');
+    const cardCls = n.status === 'down' ? 'status-down' : (n.status === 'warn' ? 'status-warn' : '');
+    return `
+      <div class="node-card ${cardCls} ${isSel ? 'selected' : ''}" onclick="openNodeDrawer('${n.id}')">
+        <div>
+          <div class="nc-head">
+            <div class="nc-id">
+              <span class="dot ${dotCls}"></span>
+              <span class="mono" style="font-size:10.5px;color:var(--idle);font-weight:600">${n.cc}</span>
+              <span class="nc-name">${n.name}</span>
+              ${n.link !== 'direct' ? `<span class="src-pill ${n.link}">${n.linkLabel}</span>` : ''}
+            </div>
+            <div class="nc-head-right">
+              <span class="rtt-chip hide-hover ${rttClass(n.rtt)}">${n.rtt != null ? n.rtt + 'ms' : '离线'}</span>
+              <span class="nc-quick">
+                <button class="btn sm primary" onclick="event.stopPropagation(); openSsh('${n.name}')" title="打开 SSH 终端">
+                  <svg class="ic" width="11" height="11"><use href="#i-terminal"/></svg>SSH
+                </button>
+                <button class="btn sm" onclick="event.stopPropagation(); showToast('打开 ${n.name} 的 SFTP 文件管理')" title="打开 SFTP">
+                  <svg class="ic" width="11" height="11"><use href="#i-folder"/></svg>
+                </button>
+              </span>
+            </div>
+          </div>
+          <div class="nc-meta">${n.city} · ${n.isp} · ${n.vcpu}C ${n.ramTotal}G · Up ${n.uptime}</div>
+        </div>
+
+        ${n.status === 'down' ? `
+          <div class="nc-offline-banner">
+            <span>${n.alertReason}</span>
+            <button class="btn sm" onclick="event.stopPropagation(); showToast('正在对 ${n.name} 发起 TCP 重连检测…')">重试</button>
+          </div>
+        ` : `
+          <div class="nc-metrics">
+            <div class="metric-row">
+              <span class="mlab">CPU</span>
+              <div class="prog-track"><div class="prog-fill" style="width:${n.cpu}%;background:${pctColor(n.cpu)}"></div></div>
+              <span class="mval" style="color:${n.cpu>=85?'var(--red)':'var(--fg)'}">${n.cpu.toFixed(1)}%</span>
+            </div>
+            <div class="metric-row">
+              <span class="mlab">RAM</span>
+              <div class="prog-track"><div class="prog-fill" style="width:${n.ram}%;background:${ramColor(n.ram)}"></div></div>
+              <span class="mval">${n.ram.toFixed(1)}%</span>
+            </div>
+            <div class="metric-row">
+              <span class="mlab">DSK</span>
+              <div class="prog-track"><div class="prog-fill" style="width:${n.disk}%;background:${diskColor(n.disk)}"></div></div>
+              <span class="mval" style="color:${n.disk>=85?'var(--red)':'var(--soft)'}">${n.disk.toFixed(1)}%</span>
+            </div>
+          </div>
+        `}
+
+        <div class="nc-foot">
+          <div class="nc-net">
+            <span class="net-dn">↓ ${n.rxMB.toFixed(1)}M</span>
+            <span class="net-up">↑ ${n.txMB.toFixed(1)}M</span>
+          </div>
+          <span class="nc-quota">累计 ${formatTotalGB(n.bootRxGB + n.bootTxGB)}</span>
+        </div>
+      </div>
+    `;
+  }).join('')}</div>`;
+}
+
+function renderTableView(list) {
+  return `
+    <div class="table-wrap">
+      <table class="probe-table">
+        <thead>
+          <tr>
+            <th>节点 / 地区</th>
+            <th>路径</th>
+            <th>RTT / 丢包</th>
+            <th>CPU</th>
+            <th>内存</th>
+            <th>磁盘</th>
+            <th>负载 (1m)</th>
+            <th>实时吞吐</th>
+            <th>开机累计</th>
+            <th>在线</th>
+            <th style="text-align:right">操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${list.map(n => {
+            const dotCls = n.status === 'down' ? 'down' : (n.status === 'warn' ? 'warn' : 'ok');
+            const isSel = state.selectedNodeId === n.id && state.drawerOpen;
+            return `
+              <tr class="${isSel ? 'selected' : ''} ${n.status === 'down' ? 'offline' : ''}" onclick="openNodeDrawer('${n.id}')">
+                <td>
+                  <div style="display:flex;align-items:center;gap:7px">
+                    <span class="dot ${dotCls}"></span>
+                    <span class="mono" style="font-size:10.5px;color:var(--idle)">${n.cc}</span>
+                    <span style="font-weight:500;color:var(--fg)">${n.name}</span>
+                    <span style="font-size:11px;color:var(--faint)">${n.city}</span>
+                  </div>
+                </td>
+                <td><span class="src-pill ${n.link}">${n.linkLabel}</span></td>
+                <td class="mono">
+                  <span class="${rttClass(n.rtt)}">${n.rtt != null ? n.rtt + 'ms' : '超时'}</span>
+                  <span style="color:var(--faint);font-size:10.5px"> · ${n.loss.toFixed(1)}%</span>
+                </td>
+                <td class="mono">
+                  <span class="tbl-bar-cell">
+                    <span class="tbl-bar"><i style="width:${n.cpu}%;background:${pctColor(n.cpu)}"></i></span>
+                    <span style="color:${n.cpu>=85?'var(--red)':'var(--fg)'}">${n.status==='down'?'—':n.cpu.toFixed(1)+'%'}</span>
+                  </span>
+                </td>
+                <td class="mono">
+                  <span class="tbl-bar-cell">
+                    <span class="tbl-bar"><i style="width:${n.ram}%;background:${ramColor(n.ram)}"></i></span>
+                    <span>${n.status==='down'?'—':n.ram.toFixed(0)+'%'}</span>
+                  </span>
+                </td>
+                <td class="mono" style="color:${n.disk>=85?'var(--red)':'var(--soft)'}">${n.disk.toFixed(0)}%</td>
+                <td class="mono" style="color:var(--idle)">${n.status==='down'?'—':n.load[0].toFixed(2)}</td>
+                <td class="mono" style="font-size:11px">
+                  <span class="net-dn">↓${n.rxMB.toFixed(1)}</span>
+                  <span style="color:var(--faint)"> / </span>
+                  <span class="net-up">↑${n.txMB.toFixed(1)}</span>
+                </td>
+                <td class="mono" style="font-size:11px;color:var(--idle)">${formatTotalGB(n.bootRxGB + n.bootTxGB)}</td>
+                <td class="mono" style="font-size:11px;color:var(--idle)">${n.uptime}</td>
+                <td style="text-align:right">
+                  <button class="btn sm" onclick="event.stopPropagation(); openSsh('${n.name}')">SSH</button>
+                </td>
+              </tr>
+            `;
+          }).join('')}
+        </tbody>
+      </table>
+    </div>
+  `;
+}
+
+/* ── Tab 2: 网络拨测 ── */
+function renderNetworkTab() {
+  const m = SERVICE_MONITORS.find(x => x.id === state.selectedMonitorId) || SERVICE_MONITORS[0];
+  const instantRes = state.instantResults || NODES.filter(n => n.status !== 'down').slice(0, 8).map(n => ({
+    cc: n.cc, name: n.name, city: n.city,
+    rtt: Math.max(8, Math.round(n.rtt * 0.42 + 12)),
+    ok: true
+  }));
+  const maxInst = Math.max(...instantRes.map(r => r.rtt || 0), 80);
+
+  // 多折线 SVG（对应 gpui-kit AreaChart/LineChart 多系列）
+  const W = 520, H = 195, padL = 34, padR = 10, padT = 12, padB = 22;
+  const visibleSeries = m.series.filter(s => !state.hiddenSeries.has(s.id));
+  const allVals = visibleSeries.flatMap(s => s.data);
+  const yMax = Math.max(...allVals, 40) * 1.18;
+  const chartLines = visibleSeries.map(s => {
+    const pts = s.data.map((v, i) => {
+      const x = padL + (i / (s.data.length - 1)) * (W - padL - padR);
+      const y = padT + (1 - v / yMax) * (H - padT - padB);
+      return `${i===0?'M':'L'}${x.toFixed(1)},${y.toFixed(1)}`;
+    }).join(' ');
+    return `<path d="${pts}" fill="none" stroke="${s.color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
+  }).join('');
+
+  const yTicks = [0, 0.33, 0.66, 1].map(f => {
+    const y = padT + (1 - f) * (H - padT - padB);
+    const val = Math.round(yMax * f);
+    return `
+      <line x1="${padL}" y1="${y.toFixed(1)}" x2="${W-padR}" y2="${y.toFixed(1)}" stroke="var(--hairline)" stroke-dasharray="3 3"/>
+      <text x="${padL-6}" y="${(y+3.5).toFixed(1)}" text-anchor="end" fill="var(--faint)" font-size="9.5" font-family="var(--mono)">${val}</text>
+    `;
+  }).join('');
+
+  $('#panel-body').innerHTML = `
+    <!-- 一次性全球多点速测 -->
+    <div class="instant-probe-card">
+      <div class="sec-head" style="margin-bottom:10px">
+        <h3>
+          <svg class="ic" width="14" height="14" style="color:var(--magenta)"><use href="#i-zap"/></svg>
+          全球即时拨测（借用已纳管 SSH 节点作为多地探针点）
+        </h3>
+        <span class="sub">无需三方网站，直接通过现有全球 SSH 节点并发探测</span>
+      </div>
+      <div class="ip-bar">
+        <select class="ip-select" id="ip-proto" onchange="state.instantProto=this.value">
+          <option ${state.instantProto==='TCP'?'selected':''}>TCP</option>
+          <option ${state.instantProto==='HTTPS'?'selected':''}>HTTPS</option>
+          <option ${state.instantProto==='ICMP'?'selected':''}>ICMP</option>
+          <option ${state.instantProto==='DNS'?'selected':''}>DNS</option>
+        </select>
+        <input class="ip-input" id="ip-target" value="${state.instantTarget}" oninput="state.instantTarget=this.value" placeholder="输入域名、IP:Port 或 URL，例如 api.github.com:443">
+        <select class="ip-select">
+          <option>观测点：全部在线节点 (12)</option>
+          <option>观测点：仅亚太节点 (6)</option>
+          <option>观测点：仅欧美节点 (5)</option>
+          <option>观测点：仅本机直测</option>
+        </select>
+        <button class="btn primary" onclick="runInstantProbe()">
+          <svg class="ic" width="13" height="13"><use href="#i-zap"/></svg>
+          立即全球拨测
+        </button>
+      </div>
+      <div class="instant-results">
+        ${instantRes.map(r => {
+          const pct = r.ok ? Math.min(100, (r.rtt / maxInst) * 100) : 100;
+          const col = !r.ok ? 'var(--red)' : (r.rtt < 50 ? 'var(--teal)' : (r.rtt < 120 ? 'var(--amber)' : 'var(--coral)'));
+          return `
+            <div class="ir-cell">
+              <div class="ir-top">
+                <span class="ir-node"><span class="mono" style="color:var(--idle);font-size:10px">${r.cc}</span>${r.city}</span>
+                <span class="mono" style="color:${col};font-weight:600">${r.ok ? r.rtt + ' ms' : '超时'}</span>
+              </div>
+              <div class="ir-bar"><i style="width:${pct}%;background:${col}"></i></div>
+            </div>
+          `;
+        }).join('')}
+      </div>
+    </div>
+
+    <!-- 持续拨测任务 + 多点延迟对比曲线 -->
+    <div class="probe-split">
+      <div class="sec-card">
+        <div class="sec-head">
+          <h3>持续可用性与服务拨测 (${SERVICE_MONITORS.length})</h3>
+          <button class="btn sm" onclick="openAddModal('probe')">
+            <svg class="ic" width="11" height="11"><use href="#i-plus"/></svg>新建拨测
+          </button>
+        </div>
+        ${SERVICE_MONITORS.map(item => {
+          const dotCls = item.status === 'down' ? 'down' : (item.status === 'warn' ? 'warn' : 'ok');
+          return `
+            <div class="monitor-item ${item.id === m.id ? 'active' : ''}" onclick="selectMonitor('${item.id}')">
+              <div class="mi-top">
+                <span class="mi-name">
+                  <span class="dot ${dotCls}"></span>
+                  ${item.name}
+                  <span class="proto-tag">${item.proto}</span>
+                </span>
+                <span class="mono" style="font-size:12px;font-weight:600;color:${item.status==='down'?'var(--red)':'var(--green)'}">${item.uptime}</span>
+              </div>
+              <div class="mi-meta">
+                <span class="mono">${item.target}</span>
+                <span class="mono">
+                  ${item.certDays != null ? `<span style="color:${item.certDays<25?'var(--amber)':'var(--idle)'}">TLS ${item.certDays}d</span> · ` : ''}
+                  ${item.avgRtt != null ? `均 ${item.avgRtt}ms` : '不可达'} · 每 ${item.interval}
+                </span>
+              </div>
+              <div class="uptime-strip">
+                ${item.bars.map((b, idx) => `<span class="u-bar ${b.s === 'ok' ? '' : b.s}" title="T-${48-idx}m · ${b.rtt != null ? b.rtt+'ms' : '超时'}"></span>`).join('')}
+              </div>
+            </div>
+          `;
+        }).join('')}
+      </div>
+
+      <div class="sec-card">
+        <div class="sec-head">
+          <div>
+            <h3>${m.name} · 各地延迟对比 (ms)</h3>
+            <div class="sub mono" style="margin-top:2px">${m.target} · 点击下方图例筛选观测点</div>
+          </div>
+          <span class="proto-tag">${m.proto}</span>
+        </div>
+        <div class="chart-legend">
+          ${m.series.map(s => `
+            <span class="leg-pill ${state.hiddenSeries.has(s.id) ? 'off' : ''}" onclick="toggleSeries('${s.id}')">
+              <span class="dot" style="background:${s.color}"></span>
+              ${s.label}
+              <b class="mono">${s.data[s.data.length-1]}ms</b>
+            </span>
+          `).join('')}
+        </div>
+        <div class="chart-box">
+          <svg viewBox="0 0 ${W} ${H}" width="100%" height="205" style="display:block">
+            ${yTicks}
+            ${chartLines}
+            <text x="${padL}" y="${H-5}" fill="var(--faint)" font-size="9.5" font-family="var(--mono)">-15m</text>
+            <text x="${(W+padL)/2}" y="${H-5}" text-anchor="middle" fill="var(--faint)" font-size="9.5" font-family="var(--mono)">-7m</text>
+            <text x="${W-padR}" y="${H-5}" text-anchor="end" fill="var(--faint)" font-size="9.5" font-family="var(--mono)">刚刚</text>
+          </svg>
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px">
+          <div class="kv-box"><div class="k">24h 可用率</div><div class="v mono" style="color:var(--green)">${m.uptime}</div></div>
+          <div class="kv-box"><div class="k">观测点数量</div><div class="v mono">${m.vantages.length} 个地域</div></div>
+          <div class="kv-box"><div class="k">TLS 证书余期</div><div class="v mono">${m.certDays != null ? m.certDays + ' 天' : '非 HTTPS'}</div></div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+/* ── Tab 3: 告警事件 ── */
+function renderAlertsTab() {
+  $('#panel-body').innerHTML = `
+    <div class="sec-head" style="margin-bottom:10px">
+      <h3 style="font-size:13px;font-weight:600;color:var(--fg)">活跃告警 (${ALERTS.filter(a=>!a.muted).length})</h3>
+      <span class="sub" style="font-size:11.5px;color:var(--idle)">异常可直接一键拉起 SSH 终端排查</span>
+    </div>
+
+    <div class="alert-banner-list">
+      ${ALERTS.map(a => `
+        <div class="alert-row ${a.sev === 'crit' ? 'critical' : ''} ${a.muted ? 'muted-row' : ''}">
+          <div class="ar-info">
+            <div class="ar-title">
+              <span class="sev-tag ${a.sev}">${a.sev === 'crit' ? '严重' : '警告'}</span>
+              <span>${a.title}</span>
+              <span class="mono" style="font-size:11px;color:var(--faint);font-weight:400">${a.time}</span>
+            </div>
+            <div class="ar-desc">${a.desc}</div>
+          </div>
+          <div class="ar-actions">
+            <button class="btn sm" onclick="openNodeDrawer('${a.nodeId}')">查看详情</button>
+            <button class="btn sm primary" onclick="openSsh('${a.nodeId}')">
+              <svg class="ic" width="11" height="11"><use href="#i-terminal"/></svg>连终端排查
+            </button>
+            <button class="btn sm ghost" onclick="toggleMuteAlert('${a.id}')">${a.muted ? '取消静默' : '静默 1h'}</button>
+          </div>
+        </div>
+      `).join('')}
+    </div>
+
+    <div class="probe-split">
+      <div class="sec-card">
+        <div class="sec-head">
+          <h3>阈值告警规则</h3>
+          <span class="sub">本地评估 · 支持原生系统通知 / Webhook</span>
+        </div>
+        ${ALERT_RULES.map(r => `
+          <div class="rule-item">
+            <div class="rule-meta">
+              <span class="rule-name">${r.name}</span>
+              <span class="rule-cond">${r.cond} · ${r.channel}</span>
+            </div>
+            <button class="switch ${r.enabled ? 'on' : ''}" onclick="toggleRule('${r.id}')" aria-label="${r.name}"></button>
+          </div>
+        `).join('')}
+      </div>
+
+      <div class="sec-card">
+        <div class="sec-head">
+          <h3>监测事件时间线</h3>
+          <button class="btn sm ghost" onclick="showToast('已导出监测事件日志')">导出日志</button>
+        </div>
+        <div>
+          ${EVENTS.map(e => `
+            <div class="timeline-item">
+              <span class="tl-time">${e.time}</span>
+              <span class="dot ${e.sev === 'crit' ? 'down' : (e.sev === 'warn' ? 'warn' : 'ok')}" style="margin-top:6px"></span>
+              <span class="tl-body">${e.text}</span>
+            </div>
+          `).join('')}
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+/* ═══════════════════════════════════════════════════════════════════════
+   7. 节点滑出详情抽屉 (Sheet)
+   ═══════════════════════════════════════════════════════════════════════ */
+function openNodeDrawer(id) {
+  state.selectedNodeId = id;
+  state.drawerOpen = true;
+  state.ipRevealed = false;
+  renderDrawer();
+  $('#detail-drawer').classList.add('open');
+  $('#drawer-backdrop').classList.add('open');
+  renderSidebar();
+  if (state.mainTab === 'fleet') renderFleetTab();
+}
+
+function closeDrawer() {
+  state.drawerOpen = false;
+  $('#detail-drawer').classList.remove('open');
+  $('#drawer-backdrop').classList.remove('open');
+  renderSidebar();
+  if (state.mainTab === 'fleet') renderFleetTab();
+}
+
+function maskIp(ip) {
+  const p = ip.split('.');
+  return p.length === 4 ? `${p[0]}.${p[1]}.***.${p[3]}` : ip;
+}
+
+function renderDrawer() {
+  const n = NODES.find(x => x.id === state.selectedNodeId);
+  if (!n) return;
+  const dotCls = n.status === 'down' ? 'down' : (n.status === 'warn' ? 'warn' : 'ok');
+  const totalBoot = n.bootRxGB + n.bootTxGB;
+  const rxRatio = totalBoot > 0 ? (n.bootRxGB / totalBoot) * 100 : 50;
+  const ramUsedGB = (n.ramTotal * n.ram / 100).toFixed(1);
+  const diskUsedGB = (n.diskTotal * n.disk / 100).toFixed(0);
+  const coreCount = Math.min(n.vcpu, 8);
+  const cores = Array.from({length: coreCount}, (_, i) => {
+    const v = n.status === 'down' ? 0 : Math.min(99, Math.max(4, n.cpu + ((i * 13) % 19) - 9));
+    return { idx: i, val: v };
+  });
+
+  $('#detail-drawer').innerHTML = `
+    <div class="drawer-head">
+      <div>
+        <div class="dh-title">
+          <span class="dot ${dotCls}"></span>
+          <span>${n.name}</span>
+          <span class="src-pill ${n.link}">${n.linkLabel} · ${n.group}</span>
+        </div>
+        <div class="dh-sub">
+          <span>${n.cc} · ${n.city} · ${n.isp} (${n.asn})</span>
+          <span class="ip-mask" onclick="state.ipRevealed=!state.ipRevealed; renderDrawer()" title="点击显示/隐藏完整 IP">
+            ${state.ipRevealed ? n.ip : maskIp(n.ip)}
+          </span>
+        </div>
+      </div>
+      <button class="icon-btn" onclick="closeDrawer()">
+        <svg class="ic" width="15" height="15"><use href="#i-x"/></svg>
+      </button>
+    </div>
+
+    <div class="drawer-actions">
+      <button class="btn primary sm" onclick="openSsh('${n.name}')">
+        <svg class="ic" width="12" height="12"><use href="#i-terminal"/></svg>打开 SSH 终端
+      </button>
+      <button class="btn sm" onclick="showToast('打开 ${n.name} 的 SFTP 文件浏览')">
+        <svg class="ic" width="12" height="12"><use href="#i-folder"/></svg>SFTP
+      </button>
+      <button class="btn sm" onclick="showToast('打开 ${n.name} 的 Docker 容器管理')">
+        <svg class="ic" width="12" height="12"><use href="#i-docker"/></svg>Docker
+      </button>
+      <button class="btn sm ghost" style="margin-left:auto" onclick="showToast('已触发 ${n.name} 立即采样')">
+        <svg class="ic" width="12" height="12"><use href="#i-refresh"/></svg>刷新
+      </button>
+    </div>
+
+    <div class="drawer-body">
+      ${n.alertReason ? `
+        <div class="alert-row ${n.status==='down'?'critical':''}" style="padding:8px 10px">
+          <div class="ar-info">
+            <div class="ar-title" style="font-size:12px">
+              <span class="sev-tag ${n.status==='down'?'crit':'warn'}">${n.status==='down'?'离线':'告警'}</span>
+              ${n.alertReason}
+            </div>
+          </div>
+        </div>
+      ` : ''}
+
+      <div class="spec-kv-grid">
+        <div class="kv-box"><div class="k">系统 / 内核</div><div class="v">${n.os} · ${n.kernel.split('-')[0]}</div></div>
+        <div class="kv-box"><div class="k">处理器 / 虚拟化</div><div class="v">${n.vcpu}C · ${n.cpuModel}</div></div>
+        <div class="kv-box"><div class="k">在线时长 / Load</div><div class="v mono">${n.uptime} · ${n.load.map(x=>x.toFixed(2)).join(' ')}</div></div>
+        <div class="kv-box"><div class="k">本机 RTT / 丢包</div><div class="v mono ${rttClass(n.rtt)}">${n.rtt != null ? `${n.rtt} ms · ${n.loss.toFixed(1)}%` : '超时 · 100%'}</div></div>
+      </div>
+
+      <!-- CPU 趋势 + 每核负载 -->
+      <div class="d-chart-card">
+        <div class="dc-head">
+          <span class="lbl">CPU 使用率（近 5 分钟）</span>
+          <span class="val" style="color:${pctColor(n.cpu)}">${n.cpu.toFixed(1)}%</span>
+        </div>
+        ${buildSparklineSVG(n.cpuHist, pctColor(n.cpu), 410, 56, true, 100)}
+        <div class="cores-grid">
+          ${cores.map(c => `
+            <div class="core-cell">
+              <div class="ctop"><span>C${c.idx}</span><b>${c.val.toFixed(0)}%</b></div>
+              <div class="prog-track" style="height:3px"><div class="prog-fill" style="width:${c.val}%;background:${pctColor(c.val)}"></div></div>
+            </div>
+          `).join('')}
+        </div>
+      </div>
+
+      <!-- 内存趋势 -->
+      <div class="d-chart-card">
+        <div class="dc-head">
+          <span class="lbl">内存占用</span>
+          <span class="val" style="color:var(--sky)">${ramUsedGB} / ${n.ramTotal} GB (${n.ram.toFixed(1)}%)</span>
+        </div>
+        ${buildSparklineSVG(n.ramHist, 'var(--sky)', 410, 44, true, 100)}
+      </div>
+
+      <!-- 网络上下行速率 -->
+      <div class="d-chart-card">
+        <div class="dc-head">
+          <span class="lbl">网络实时吞吐</span>
+          <span class="val" style="font-size:11.5px">
+            <span class="net-dn">↓ ${n.rxMB.toFixed(1)} MB/s</span>
+            <span style="color:var(--faint);margin:0 4px">/</span>
+            <span class="net-up">↑ ${n.txMB.toFixed(1)} MB/s</span>
+          </span>
+        </div>
+        ${buildDualAreaSVG(n.netDnHist, n.netUpHist, 410, 54)}
+      </div>
+
+      <!-- RTT 趋势 -->
+      <div class="d-chart-card">
+        <div class="dc-head">
+          <span class="lbl">本机链路 RTT 波动</span>
+          <span class="val ${rttClass(n.rtt)}">${n.rtt != null ? n.rtt + ' ms' : '超时'}</span>
+        </div>
+        ${buildSparklineSVG(n.rttHist, 'var(--amber)', 410, 40, true)}
+      </div>
+
+      <!-- 磁盘与网卡开机累计收发 -->
+      <div class="d-chart-card" style="display:flex;flex-direction:column;gap:9px">
+        <div>
+          <div class="dc-head" style="margin-bottom:4px">
+            <span class="lbl">根分区磁盘用量</span>
+            <span class="val mono" style="font-size:11.5px">${diskUsedGB} / ${n.diskTotal} GB (${n.disk.toFixed(1)}%)</span>
+          </div>
+          <div class="prog-track"><div class="prog-fill" style="width:${n.disk}%;background:${diskColor(n.disk)}"></div></div>
+        </div>
+        <div>
+          <div class="dc-head" style="margin-bottom:4px">
+            <span class="lbl">网卡累计收发（本次开机 · /proc/net/dev）</span>
+            <span class="val mono" style="font-size:11.5px">
+              <span class="net-dn">↓ ${formatTotalGB(n.bootRxGB)}</span>
+              <span style="color:var(--faint);margin:0 3px">/</span>
+              <span class="net-up">↑ ${formatTotalGB(n.bootTxGB)}</span>
+            </span>
+          </div>
+          <div class="kpi-bar" style="height:5px">
+            <span style="width:${rxRatio.toFixed(1)}%;background:var(--teal)"></span>
+            <span style="width:${(100 - rxRatio).toFixed(1)}%;background:var(--sky)"></span>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+/* ═══════════════════════════════════════════════════════════════════════
+   8. 地图悬停提示
+   ═══════════════════════════════════════════════════════════════════════ */
+function showMapTip(ev, id) {
+  state.mapHovering = true;
+  const n = NODES.find(x => x.id === id);
+  if (!n) return;
+  const tip = $('#map-tooltip');
+  const stage = tip.parentElement.getBoundingClientRect();
+  const x = Math.min(stage.width - 236, Math.max(10, ev.clientX - stage.left + 14));
+  const y = Math.min(stage.height - 108, Math.max(10, ev.clientY - stage.top - 24));
+  tip.style.left = x + 'px';
+  tip.style.top = y + 'px';
+  tip.innerHTML = `
+    <div class="mt-top">
+      <span class="mt-name">${n.name}</span>
+      <span class="rtt-val ${rttClass(n.rtt)}">${n.rtt != null ? n.rtt + 'ms' : '离线'}</span>
+    </div>
+    <div class="mt-loc">${n.cc} · ${n.city} · ${n.isp} · ${n.linkLabel}</div>
+    <div class="mt-grid">
+      <div><div class="k">CPU</div><div class="v">${n.status==='down'?'—':n.cpu.toFixed(1)+'%'}</div></div>
+      <div><div class="k">RAM</div><div class="v">${n.status==='down'?'—':n.ram.toFixed(0)+'%'}</div></div>
+      <div><div class="k">吞吐</div><div class="v">↓${n.rxMB.toFixed(1)}M</div></div>
+    </div>
+  `;
+  tip.classList.add('show');
+}
+function hideMapTip() {
+  state.mapHovering = false;
+  const tip = $('#map-tooltip');
+  if (tip) tip.classList.remove('show');
+}
+
+/* ═══════════════════════════════════════════════════════════════════════
+   9. 选择主机 / 拨测 / 采集策略弹窗
+   ═══════════════════════════════════════════════════════════════════════ */
+function openAddModal(tab = 'hosts') {
+  state.modalTab = tab;
+  $('#add-modal').classList.add('open');
+  renderModal();
+}
+function closeAddModal() { $('#add-modal').classList.remove('open'); }
+function switchModalTab(tab) { state.modalTab = tab; renderModal(); }
+
+function renderModal() {
+  document.querySelectorAll('#modal-tabs .modal-tab').forEach(b => {
+    b.classList.toggle('active', b.dataset.mt === state.modalTab);
+  });
+  const body = $('#modal-body');
+  const foot = $('#modal-foot');
+
+  if (state.modalTab === 'hosts') {
+    body.innerHTML = `
+      <div style="font-size:12px;color:var(--idle)">
+        直接复用 WinSSH Pro 主机库里的 SSH 凭据、ProxyJump 跳板与 EasyTier 虚拟网，后台执行轻量 <code class="mono" style="color:var(--teal)">/proc</code> 探针脚本，<b>无需在服务器安装任何 Agent</b>。
+      </div>
+      <div style="display:flex;flex-direction:column;gap:6px">
+        ${UNMONITORED_HOSTS.map((h, i) => `
+          <label class="host-pick-row">
+            <div class="host-pick-left">
+              <input type="checkbox" ${h.checked ? 'checked' : ''} onchange="UNMONITORED_HOSTS[${i}].checked=this.checked; renderModal()">
+              <div>
+                <div style="font-size:12.5px;font-weight:500;color:var(--fg)">${h.name}</div>
+                <div class="mono" style="font-size:11px;color:var(--idle)">${h.host} · ${h.group} · ${h.proxy}</div>
+              </div>
+            </div>
+            <span class="src-pill easytier">SSH 零侵入</span>
+          </label>
+        `).join('')}
+      </div>
+      <div class="field-row">
+        <div class="field-group">
+          <label>采集间隔</label>
+          <select class="ip-select"><option>每 3 秒（推荐）</option><option>每 5 秒（省带宽）</option><option>每 10 秒（低开销）</option></select>
+        </div>
+        <div class="field-group">
+          <label>最大并发 SSH 探针通道</label>
+          <select class="ip-select"><option>8 并发（自动连接池复用）</option><option>16 并发</option><option>4 并发</option></select>
+        </div>
+      </div>
+    `;
+    foot.innerHTML = `
+      <span style="font-size:11.5px;color:var(--idle)">已选 ${UNMONITORED_HOSTS.filter(x=>x.checked).length} 台主机</span>
+      <div style="display:flex;gap:8px">
+        <button class="btn" onclick="closeAddModal()">取消</button>
+        <button class="btn primary" onclick="confirmAddHosts()">纳入全球监测</button>
+      </div>
+    `;
+  } else if (state.modalTab === 'probe') {
+    body.innerHTML = `
+      <div class="field-group">
+        <label>监测名称</label>
+        <input class="ip-input" id="new-probe-name" placeholder="例如：官网首页与证书监控" value="主站 HTTPS 可用性">
+      </div>
+      <div class="field-row">
+        <div class="field-group">
+          <label>探测协议</label>
+          <select class="ip-select" id="new-probe-proto"><option>HTTPS</option><option>TCP</option><option>ICMP</option><option>DNS</option></select>
+        </div>
+        <div class="field-group">
+          <label>探测周期</label>
+          <select class="ip-select"><option>每 30 秒</option><option>每 15 秒</option><option>每 60 秒</option></select>
+        </div>
+      </div>
+      <div class="field-group">
+        <label>目标地址 (URL 或 Host:Port)</label>
+        <input class="ip-input" id="new-probe-target" value="https://winssh.net">
+      </div>
+      <div class="field-group">
+        <label>拨测观测点（Vantage Points）</label>
+        <select class="ip-select">
+          <option>全球多节点并发（本机 + 亚太 + 欧美）</option>
+          <option>仅本机直测</option>
+          <option>自定义指定 SSH 节点</option>
+        </select>
+      </div>
+    `;
+    foot.innerHTML = `
+      <span style="font-size:11.5px;color:var(--idle)">HTTPS 拨测自动附带 TLS 证书到期检测</span>
+      <div style="display:flex;gap:8px">
+        <button class="btn" onclick="closeAddModal()">取消</button>
+        <button class="btn primary" onclick="confirmAddProbe()">创建拨测任务</button>
+      </div>
+    `;
+  } else {
+    body.innerHTML = `
+      <div style="font-size:12px;color:var(--idle)">
+        所有监控数据均由本机 WinSSH Pro 通过 SSH 连接池直采，不依赖任何外部服务端或第三方 Agent，隐私与凭据完全留在本地。
+      </div>
+      <div class="field-row">
+        <div class="field-group">
+          <label>全局采集周期（大盘打开时）</label>
+          <select class="ip-select"><option>每 3 秒（推荐）</option><option>每 5 秒（均衡）</option><option>每 10 秒（低开销）</option></select>
+        </div>
+        <div class="field-group">
+          <label>最大并发 SSH 探针通道</label>
+          <select class="ip-select"><option>8 并发（连接池复用）</option><option>16 并发</option><option>4 并发</option></select>
+        </div>
+      </div>
+      <div class="field-row">
+        <div class="field-group">
+          <label>本地历史采样保留时长</label>
+          <select class="ip-select"><option>仅内存保留（近 1 小时）</option><option>本地 SQLite 保留 24 小时</option><option>本地 SQLite 保留 7 天</option></select>
+        </div>
+        <div class="field-group">
+          <label>节点地理坐标解析</label>
+          <select class="ip-select"><option>离线 GeoIP 自动识别（可手动覆盖）</option><option>仅使用手动填写的地区标签</option></select>
+        </div>
+      </div>
+      <div class="rule-item">
+        <div class="rule-meta">
+          <span class="rule-name">优先复用已打开的终端 SSH 会话</span>
+          <span class="rule-cond">同一主机已有活跃终端时，直接共享 SSH 通道不重复握手</span>
+        </div>
+        <button class="switch on" onclick="this.classList.toggle('on')"></button>
+      </div>
+      <div class="rule-item">
+        <div class="rule-meta">
+          <span class="rule-name">关闭「全球监测」标签后保持低频后台监测</span>
+          <span class="rule-cond">降频至每 30 秒静默采集一次，维持离线与高负载桌面告警</span>
+        </div>
+        <button class="switch" onclick="this.classList.toggle('on')"></button>
+      </div>
+    `;
+    foot.innerHTML = `
+      <span style="font-size:11.5px;color:var(--idle)">仅本机运行 · 退出应用后自动释放全部连接</span>
+      <div style="display:flex;gap:8px">
+        <button class="btn" onclick="closeAddModal()">取消</button>
+        <button class="btn primary" onclick="closeAddModal(); showToast('已保存全球监测采集策略')">保存策略</button>
+      </div>
+    `;
+  }
+}
+
+function confirmAddHosts() {
+  const picked = UNMONITORED_HOSTS.filter(h => h.checked);
+  if (!picked.length) {
+    showToast('请至少勾选一台主机');
+    return;
+  }
+  for (const h of picked) {
+    if (!NODES.some(n => n.id === h.id)) {
+      NODES.push({
+        id: h.id, name: h.name, cc: h.cc, region: h.region, regionLabel: h.regionLabel,
+        city: h.city, isp: h.isp, asn: 'Local Host', link: h.link, linkLabel: h.linkLabel, group: h.group,
+        status: 'online', lon: h.lon, lat: h.lat,
+        ip: h.host.split(':')[0], os: 'Debian 12.8', kernel: '6.1.0-28-amd64', virt: 'KVM · x86_64',
+        cpuModel: 'AMD EPYC', vcpu: 4, ramTotal: 8, diskTotal: 160,
+        cpu: 18.4, ram: 44.0, disk: 31.5, load: [0.38, 0.34, 0.30],
+        rxMB: 3.4, txMB: 2.1, bootRxGB: 320, bootTxGB: 190,
+        rtt: h.rtt, loss: 0.0, uptime: '19d 06h',
+        cpuHist: [16,17,18,19,17,18,19,18,17,18,19,18,17,18,18.4],
+        ramHist: [43,43,44,44,44,44,44,44,44,44,44,44,44,44,44.0],
+        netDnHist: [3,3.2,3.5,3.1,3.4,3.3,3.2,3.4,3.5,3.3,3.2,3.4,3.3,3.4,3.4],
+        netUpHist: [1.8,2.0,2.2,1.9,2.1,2.0,1.9,2.1,2.2,2.0,1.9,2.1,2.0,2.1,2.1],
+        rttHist: Array(15).fill(h.rtt)
+      });
+    }
+  }
+  for (let i = UNMONITORED_HOSTS.length - 1; i >= 0; i--) {
+    if (UNMONITORED_HOSTS[i].checked) UNMONITORED_HOSTS.splice(i, 1);
+  }
+  closeAddModal();
+  renderSidebar();
+  renderCenterPanel();
+  showToast(`已将 ${picked.length} 台本机主机纳入全球监测（SSH 零侵入复用）`);
+}
+
+function confirmAddProbe() {
+  const name = ($('#new-probe-name')?.value || '新建拨测').trim();
+  const target = ($('#new-probe-target')?.value || 'https://winssh.net').trim();
+  const proto = $('#new-probe-proto')?.value || 'HTTPS';
+  SERVICE_MONITORS.unshift({
+    id: 'm' + Date.now(), name, target, proto,
+    interval: '30s', uptime: '100.0%', avgRtt: 38, certDays: proto === 'HTTPS' ? 84 : null, status: 'online',
+    vantages: ['本机', '香港', '东京', '法兰克福'],
+    bars: Array.from({length: 48}, (_, i) => ({ s: 'ok', rtt: 32 + (i * 5 % 14) })),
+    series: [
+      { id: 'local', label: '本机 · 上海', color: '#43c1a0', data: [35,38,37,39,36,38,37,39,38,36,38,37,38,39,38] },
+      { id: 'hk', label: '香港 CN2', color: '#4c8dc0', data: [16,17,18,16,17,16,17,18,17,16,17,18,17,16,17] }
+    ]
+  });
+  state.mainTab = 'network';
+  state.selectedMonitorId = SERVICE_MONITORS[0].id;
+  closeAddModal();
+  renderCenterPanel();
+  showToast(`已创建持续拨测任务：${name}`);
+}
+
+/* ═══════════════════════════════════════════════════════════════════════
+   10. 交互控制与实时模拟跳动
+   ═══════════════════════════════════════════════════════════════════════ */
+function setRegion(r) { state.region = r; renderSidebar(); if (state.mainTab === 'fleet') renderFleetTab(); }
+function setSort(v) { state.sortBy = v; renderFleetTab(); }
+function setFleetView(v) { state.fleetView = v; renderFleetTab(); }
+function onSearchInput(v) { state.search = v; renderSidebar(); if (state.mainTab === 'fleet') renderFleetTab(); }
+function toggleMapCollapse() { state.mapCollapsed = !state.mapCollapsed; renderFleetTab(); }
+function toggleSidebar() { $('#left-sidebar').classList.toggle('collapsed'); }
+function switchMainTab(t) { state.mainTab = t; renderCenterPanel(); }
+function selectMonitor(id) { state.selectedMonitorId = id; state.hiddenSeries.clear(); renderNetworkTab(); }
+function toggleSeries(id) {
+  if (state.hiddenSeries.has(id)) state.hiddenSeries.delete(id);
+  else state.hiddenSeries.add(id);
+  renderNetworkTab();
+}
+function toggleMuteAlert(id) {
+  const a = ALERTS.find(x => x.id === id);
+  if (a) a.muted = !a.muted;
+  renderSidebar();
+  renderAlertsTab();
+  showToast(a.muted ? '已静默该告警 1 小时' : '已恢复该告警提醒');
+}
+function toggleRule(id) {
+  const r = ALERT_RULES.find(x => x.id === id);
+  if (r) r.enabled = !r.enabled;
+  renderAlertsTab();
+  showToast(`${r.name} 已${r.enabled ? '开启' : '关闭'}`);
+}
+function openSsh(name) { showToast(`已在中心 Dock 打开 SSH 终端：${name}`); }
+
+function runInstantProbe() {
+  const target = state.instantTarget || 'api.github.com:443';
+  state.instantResults = NODES.filter(n => n.status !== 'down').slice(0, 8).map(n => ({
+    cc: n.cc, name: n.name, city: n.city,
+    rtt: Math.max(6, Math.round(n.rtt * 0.38 + 10 + Math.random() * 26)),
+    ok: true
+  }));
+  renderNetworkTab();
+  showToast(`已完成 8 个全球节点对 ${target} 的 ${state.instantProto} 拨测`);
+}
+
+function manualRefresh() {
+  tickTelemetry();
+  showToast('已刷新全部 14 个探针节点最新采样');
+}
+
+function toggleLiveTick() {
+  state.liveTick = !state.liveTick;
+  const btn = $('#live-tick-btn');
+  btn.classList.toggle('active', state.liveTick);
+  $('#live-tick-text').textContent = state.liveTick ? '实时跳动: 开' : '实时跳动: 暂停';
+  [$('#live-tick-dot'), $('#tb-dot'), $('#ph-dot')].forEach(d => {
+    d.classList.toggle('pulsing', state.liveTick);
+    d.classList.toggle('paused', !state.liveTick);
+  });
+  $('#sb-pause-ic').innerHTML = state.liveTick ? '<use href="#i-pause"/>' : '<use href="#i-play"/>';
+  $('#ph-last-sync').textContent = state.liveTick ? '更新于 刚刚' : '已暂停采集';
+}
+
+function tickTelemetry() {
+  for (const n of NODES) {
+    if (n.status === 'down') continue;
+    const dCpu = (Math.random() - 0.48) * 3.4;
+    n.cpu = Math.max(3, Math.min(99, +(n.cpu + dCpu).toFixed(1)));
+    n.ram = Math.max(12, Math.min(96, +(n.ram + (Math.random() - 0.5) * 0.8).toFixed(1)));
+    n.rxMB = Math.max(0.2, +(n.rxMB + (Math.random() - 0.48) * 1.4).toFixed(1));
+    n.txMB = Math.max(0.1, +(n.txMB + (Math.random() - 0.48) * 1.1).toFixed(1));
+    n.rtt = Math.max(8, Math.round(n.rtt + (Math.random() - 0.5) * 4));
+    n.cpuHist.push(n.cpu); if (n.cpuHist.length > 15) n.cpuHist.shift();
+    n.ramHist.push(n.ram); if (n.ramHist.length > 15) n.ramHist.shift();
+    n.netDnHist.push(n.rxMB); if (n.netDnHist.length > 15) n.netDnHist.shift();
+    n.netUpHist.push(n.txMB); if (n.netUpHist.length > 15) n.netUpHist.shift();
+    n.rttHist.push(n.rtt); if (n.rttHist.length > 15) n.rttHist.shift();
+  }
+  const sbScroll = $('#sb-node-list')?.scrollTop || 0;
+  const pbScroll = $('#panel-body')?.scrollTop || 0;
+  const drScroll = $('.drawer-body')?.scrollTop || 0;
+
+  renderSidebar();
+  if ($('#sb-node-list')) $('#sb-node-list').scrollTop = sbScroll;
+
+  if (state.mainTab === 'fleet' && !state.mapHovering) {
+    renderFleetTab();
+    if ($('#panel-body')) $('#panel-body').scrollTop = pbScroll;
+  }
+  if (state.drawerOpen) {
+    renderDrawer();
+    if ($('.drawer-body')) $('.drawer-body').scrollTop = drScroll;
+  }
+}
+
+/* 顶部控制台切换 */
+document.querySelectorAll('#view-switch .seg-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('#view-switch .seg-btn').forEach(b => b.classList.toggle('active', b === btn));
+    const win = $('#app-window');
+    win.classList.remove('view-center', 'view-sidebar');
+    if (btn.dataset.view === 'center') win.classList.add('view-center');
+    if (btn.dataset.view === 'sidebar') win.classList.add('view-sidebar');
+  });
+});
+
+document.querySelectorAll('#theme-switch .seg-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('#theme-switch .seg-btn').forEach(b => b.classList.toggle('active', b === btn));
+    document.body.classList.toggle('light', btn.dataset.theme === 'light');
+  });
+});
+
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') {
+    if ($('#add-modal').classList.contains('open')) closeAddModal();
+    else if (state.drawerOpen) closeDrawer();
+  }
+});
+
+/* 初始化渲染 + 定时实时采样模拟 */
+renderSidebar();
+renderCenterPanel();
+setInterval(() => { if (state.liveTick) tickTelemetry(); }, 2500);
+</script>
+</body>
+</html>

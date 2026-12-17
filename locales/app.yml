@@ -7872,3 +7872,483 @@ session_group.confirm:
 command_palette.new_session_group:
   en: New SSH Session Group
   zh-CN: 新建 SSH 会话组
+sidebar.probe:
+  en: Global Probe
+  zh-CN: 全球监测
+probe.panel_title:
+  en: Global Probe Overview
+  zh-CN: 全球探针总览
+probe.panel_subtitle:
+  en: Local saved hosts · Zero-agent SSH pool reuse
+  zh-CN: 仅采集本机主机库服务器 · SSH 零侵入复用 · 无需部署 Agent
+probe.tab_fleet:
+  en: Fleet
+  zh-CN: 节点大盘
+probe.tab_network:
+  en: Network Probe
+  zh-CN: 网络拨测
+probe.tab_alerts:
+  en: Alerts
+  zh-CN: 告警事件
+probe.local_vantage:
+  en: Local
+  zh-CN: 本机
+probe.local_tag:
+  en: Local
+  zh-CN: 本机
+probe.region_all:
+  en: All
+  zh-CN: 全部
+probe.region_alert:
+  en: Abnormal
+  zh-CN: 异常
+probe.region_apac:
+  en: APAC
+  zh-CN: 亚太
+probe.region_cn:
+  en: China
+  zh-CN: 中国大陆
+probe.region_eu:
+  en: Europe
+  zh-CN: 欧洲
+probe.region_na:
+  en: North America
+  zh-CN: 北美
+probe.region_other:
+  en: Other
+  zh-CN: 其他
+probe.link_direct:
+  en: Direct
+  zh-CN: 直连
+probe.link_jump:
+  en: Jump
+  zh-CN: 跳板
+probe.vantage_all:
+  en: Local + All online SSH nodes
+  zh-CN: 本机 + 全部在线 SSH 节点
+probe.vantage_local:
+  en: Local machine only
+  zh-CN: 仅本机直测
+probe.vantage_apac:
+  en: APAC & China nodes
+  zh-CN: 亚太与境内节点
+probe.vantage_western:
+  en: Europe & North America nodes
+  zh-CN: 欧美节点
+probe.status_online:
+  en: Online
+  zh-CN: 在线
+probe.status_warn:
+  en: Warning
+  zh-CN: 告警
+probe.status_offline:
+  en: Offline
+  zh-CN: 离线
+probe.status_pending:
+  en: Pending
+  zh-CN: 采集中
+probe.search_placeholder:
+  en: Filter hosts, region, IP…
+  zh-CN: 筛选节点名、地区、ISP、IP…
+probe.btn_select_hosts:
+  en: Select Hosts
+  zh-CN: 选择主机
+probe.btn_policy:
+  en: Policy
+  zh-CN: 采集策略
+probe.btn_refresh:
+  en: Refresh All
+  zh-CN: 立即刷新
+probe.btn_pause:
+  en: Pause Polling
+  zh-CN: 暂停采集
+probe.btn_resume:
+  en: Resume Polling
+  zh-CN: 恢复采集
+probe.updated_at:
+  en: "Synced %{time}"
+  zh-CN: "更新于 %{time}"
+probe.paused_label:
+  en: Polling paused
+  zh-CN: 已暂停采集
+probe.kpi_online_rate:
+  en: Host Availability
+  zh-CN: 节点在线率
+probe.kpi_avg_rtt:
+  en: Global Avg RTT
+  zh-CN: 全球平均 RTT
+probe.kpi_local_direct:
+  en: Local measured
+  zh-CN: 本机实测
+probe.kpi_cluster_load:
+  en: Cluster CPU / RAM
+  zh-CN: 集群算力 / 内存
+probe.kpi_throughput:
+  en: Aggregate Throughput
+  zh-CN: 聚合实时吞吐
+probe.kpi_boot_total:
+  en: "Boot total %{size}"
+  zh-CN: "开机累计 %{size}"
+probe.map_title:
+  en: Global Node Distribution & Link Status
+  zh-CN: 全球节点地理分布与链路态势
+probe.map_collapse:
+  en: Collapse Map
+  zh-CN: 收起地图
+probe.map_expand:
+  en: Expand Map
+  zh-CN: 展开地图
+probe.map_legend_ok:
+  en: Normal
+  zh-CN: 正常
+probe.map_legend_warn:
+  en: Alert
+  zh-CN: 告警
+probe.map_legend_down:
+  en: Offline
+  zh-CN: 离线
+probe.map_legend_local:
+  en: Local
+  zh-CN: 本机观测点
+probe.view_cards:
+  en: Cards
+  zh-CN: 卡片墙
+probe.view_table:
+  en: Table
+  zh-CN: 紧凑列表
+probe.sort_status:
+  en: Alerts First
+  zh-CN: 异常优先
+probe.sort_rtt:
+  en: Latency Asc
+  zh-CN: 延迟升序
+probe.sort_cpu:
+  en: CPU Desc
+  zh-CN: CPU 降序
+probe.sort_throughput:
+  en: Throughput Desc
+  zh-CN: 实时吞吐降序
+probe.sort_name:
+  en: Hostname
+  zh-CN: 主机名
+probe.empty_title:
+  en: No Monitored Hosts Yet
+  zh-CN: 尚未纳入任何监控主机
+probe.empty_desc:
+  en: Select saved SSH hosts from your local host inventory. Credentials, proxies, and EasyTier networks are reused automatically without deploying any agent.
+  zh-CN: 从本机已保存的服务器中选择纳入全球监测。将自动复用凭据、代理与 EasyTier 虚拟网，无需在服务器安装任何 Agent。
+probe.empty_filtered:
+  en: No matching monitored hosts
+  zh-CN: 当前筛选条件下没有匹配节点
+probe.instant_probe_title:
+  en: Instant Global Probe (via monitored SSH nodes)
+  zh-CN: 全球即时拨测（借用已纳管 SSH 节点并发探测）
+probe.instant_probe_sub:
+  en: Probe targets concurrently from local & remote SSH hosts
+  zh-CN: 直接通过本机与已连上的全球 SSH 主机并发探测目标
+probe.instant_target_placeholder:
+  en: "Target URL or host:port, e.g. api.github.com:443"
+  zh-CN: "输入域名、IP:Port 或 URL，例如 api.github.com:443"
+probe.instant_probe_run:
+  en: Probe Now
+  zh-CN: 立即全球拨测
+probe.instant_probe_running:
+  en: Probing…
+  zh-CN: 拨测中…
+probe.continuous_probes_title:
+  en: "Continuous Service & Endpoint Probes (%{count})"
+  zh-CN: "持续可用性与服务拨测 (%{count})"
+probe.btn_add_probe:
+  en: New Probe
+  zh-CN: 新建拨测
+probe.no_net_probes:
+  en: No continuous network probes yet. Create a TCP / HTTPS / ICMP / DNS target to track availability and TLS expiry.
+  zh-CN: 尚未配置持续拨测任务。可新建 TCP / HTTPS / ICMP / DNS 监测项追踪可用率与 TLS 证书余期。
+probe.latency_compare_title:
+  en: Regional Latency Trend (ms)
+  zh-CN: 各地延迟对比 (ms)
+probe.active_alerts_title:
+  en: "Active Alerts (%{count})"
+  zh-CN: "活跃告警 (%{count})"
+probe.no_active_alerts:
+  en: All monitored hosts and endpoints are healthy.
+  zh-CN: 当前全部纳管主机与拨测任务运行正常，无活跃告警。
+probe.alert_rules_title:
+  en: Threshold Alert Rules
+  zh-CN: 阈值告警规则
+probe.alert_events_title:
+  en: Monitoring Event Timeline
+  zh-CN: 监测事件时间线
+probe.no_events:
+  en: No monitoring events recorded yet.
+  zh-CN: 暂无监测事件记录。
+probe.btn_view_detail:
+  en: Details
+  zh-CN: 查看详情
+probe.btn_open_ssh:
+  en: Open SSH
+  zh-CN: 打开 SSH 终端
+probe.btn_troubleshoot_ssh:
+  en: Troubleshoot SSH
+  zh-CN: 连终端排查
+probe.btn_mute_1h:
+  en: Mute 1h
+  zh-CN: 静默 1h
+probe.btn_unmute:
+  en: Unmute
+  zh-CN: 取消静默
+probe.sev_critical:
+  en: Critical
+  zh-CN: 严重
+probe.sev_warning:
+  en: Warning
+  zh-CN: 警告
+probe.sev_info:
+  en: Info
+  zh-CN: 恢复
+probe.drawer_ip_hint:
+  en: Click to show/hide full IP
+  zh-CN: 点击显示/隐藏完整地址
+probe.drawer_sys_kernel:
+  en: OS / Kernel
+  zh-CN: 系统 / 内核
+probe.drawer_cpu_spec:
+  en: Processor
+  zh-CN: 处理器 / 核心
+probe.drawer_uptime_load:
+  en: Uptime / Load
+  zh-CN: 在线时长 / Load
+probe.drawer_rtt_loss:
+  en: Local RTT / Loss
+  zh-CN: 本机 RTT / 丢包
+probe.drawer_cpu_trend:
+  en: CPU Usage
+  zh-CN: CPU 使用率趋势
+probe.drawer_mem_trend:
+  en: Memory Usage
+  zh-CN: 内存占用趋势
+probe.drawer_net_trend:
+  en: Network Throughput
+  zh-CN: 网络实时吞吐
+probe.drawer_rtt_trend:
+  en: Link RTT Fluctuation
+  zh-CN: 本机链路 RTT 波动
+probe.drawer_disk_usage:
+  en: Root Disk Usage
+  zh-CN: 根分区磁盘用量
+probe.drawer_boot_traffic:
+  en: Cumulative NIC Traffic (Since Boot · /proc/net/dev)
+  zh-CN: 网卡累计收发（本次开机 · /proc/net/dev）
+probe.drawer_geo_label:
+  en: Region / Map Location
+  zh-CN: 地理大区与地图落点
+probe.drawer_geo_auto:
+  en: Auto Detect
+  zh-CN: 自动识别
+probe.dialog_title:
+  en: Monitored Hosts & Probe Policy
+  zh-CN: 监控主机与采集配置
+probe.dialog_tab_hosts:
+  en: Local Hosts (Zero-Agent)
+  zh-CN: 从主机库选择（零部署）
+probe.dialog_tab_probe:
+  en: New Network Probe
+  zh-CN: 新增网络拨测
+probe.dialog_tab_policy:
+  en: Polling Policy
+  zh-CN: 采集与保活策略
+probe.dialog_hosts_hint:
+  en: Reuse saved SSH credentials, ProxyJump, SOCKS5, and EasyTier networks directly via lightweight /proc scripts.
+  zh-CN: 直接复用本机主机库里的 SSH 凭据、跳板机、代理与 EasyTier 虚拟网，后台跑轻量 /proc 脚本，无需安装任何 Agent。
+probe.dialog_no_saved_hosts:
+  en: No saved hosts available yet. Create a host in the Hosts sidebar first.
+  zh-CN: 主机库中还没有已保存的服务器，请先在「主机」侧边栏创建主机。
+probe.dialog_selected_count:
+  en: "Selected %{count} hosts"
+  zh-CN: "已选 %{count} 台主机"
+probe.dialog_save_hosts:
+  en: Save Monitored Hosts
+  zh-CN: 保存监控列表
+probe.dialog_probe_name:
+  en: Monitor Name
+  zh-CN: 监测名称
+probe.dialog_probe_proto:
+  en: Protocol
+  zh-CN: 探测协议
+probe.dialog_probe_interval:
+  en: Interval (secs)
+  zh-CN: 探测周期（秒）
+probe.dialog_probe_target:
+  en: Target (URL or host:port)
+  zh-CN: 目标地址（URL 或 host:port）
+probe.dialog_probe_vantage:
+  en: Vantage Points
+  zh-CN: 拨测观测点
+probe.dialog_create_probe:
+  en: Create Probe
+  zh-CN: 创建拨测任务
+probe.dialog_policy_hint:
+  en: All telemetry is collected locally via SSH connection pool without external servers or agents.
+  zh-CN: 所有监控数据均由本机通过 SSH 连接池直采，不依赖任何外部服务端或第三方 Agent。
+probe.dialog_interval_secs:
+  en: Polling Interval (secs)
+  zh-CN: 采集周期（秒）
+probe.dialog_concurrency:
+  en: Max Concurrent SSH Channels
+  zh-CN: 最大并发 SSH 探针通道
+probe.dialog_reuse_sessions:
+  en: Reuse active terminal SSH sessions
+  zh-CN: 优先复用已打开的终端 SSH 会话
+probe.dialog_reuse_sessions_desc:
+  en: Share existing SSH handle when a host already has an open terminal tab
+  zh-CN: 同一主机已有活跃终端时直接共享通道，不再重复握手
+probe.dialog_bg_monitor:
+  en: Keep low-frequency monitoring when tab closed
+  zh-CN: 关闭「全球监测」标签后保持低频后台监测
+probe.dialog_bg_monitor_desc:
+  en: Poll every 30s silently to preserve offline and high-load alerts
+  zh-CN: 降频至每 30 秒静默采集一次，维持离线与高负载告警
+probe.dialog_auto_geo:
+  en: Offline region & coordinate detection
+  zh-CN: 离线自动识别节点大区与坐标
+probe.dialog_auto_geo_desc:
+  en: Match city keywords locally from host name, group, and tags (override anytime)
+  zh-CN: 本地按主机名、分组与标签匹配机房坐标，随时可手动覆盖
+probe.dialog_save_policy:
+  en: Save Policy
+  zh-CN: 保存策略
+probe.rule_offline:
+  en: Host Offline Alert
+  zh-CN: 节点离线告警
+probe.rule_cpu_high:
+  en: Sustained High CPU
+  zh-CN: CPU 持续高负载
+probe.rule_mem_high:
+  en: High Memory Usage
+  zh-CN: 内存占用过高
+probe.rule_disk_high:
+  en: Low Disk Space
+  zh-CN: 磁盘空间不足
+probe.rule_latency_high:
+  en: High Link Latency
+  zh-CN: 链路延迟突增
+probe.rule_tls_expiry:
+  en: TLS Certificate Expiry
+  zh-CN: TLS 证书临期提醒
+probe.rule_cond_offline:
+  en: "Consecutive failures >= %{count}"
+  zh-CN: "连续 %{count} 次采样超时"
+probe.rule_cond_cpu:
+  en: "CPU >= %{pct}% for %{secs}s"
+  zh-CN: "CPU > %{pct}% 持续 %{secs}s"
+probe.rule_cond_mem:
+  en: "RAM >= %{pct}% for %{secs}s"
+  zh-CN: "RAM > %{pct}% 持续 %{secs}s"
+probe.rule_cond_disk:
+  en: "Disk >= %{pct}%"
+  zh-CN: "根分区或挂载点 > %{pct}%"
+probe.rule_cond_latency:
+  en: "RTT >= %{ms}ms"
+  zh-CN: "RTT > %{ms}ms"
+probe.rule_cond_tls:
+  en: "HTTPS cert remaining <= %{days} days"
+  zh-CN: "HTTPS 证书剩余 < %{days} 天"
+probe.alert_offline_title:
+  en: "%{name} unreachable"
+  zh-CN: "%{name} 节点失联"
+probe.alert_offline_detail:
+  en: "%{city} · %{count} failed probes (~%{mins}m offline)"
+  zh-CN: "%{city} · 连续 %{count} 次采集失败（约 %{mins} 分钟）"
+probe.alert_cpu_title:
+  en: "%{name} high CPU (%{pct}%)"
+  zh-CN: "%{name} CPU 持续高负载（%{pct}%）"
+probe.alert_cpu_detail:
+  en: "%{city} · Exceeded %{threshold}% for %{secs}s"
+  zh-CN: "%{city} · 触发阈值 > %{threshold}% 持续 %{secs}s"
+probe.alert_mem_title:
+  en: "%{name} high memory (%{pct}%)"
+  zh-CN: "%{name} 内存占用过高（%{pct}%）"
+probe.alert_mem_detail:
+  en: "%{city} · Exceeded %{threshold}% for %{secs}s"
+  zh-CN: "%{city} · 触发阈值 > %{threshold}% 持续 %{secs}s"
+probe.alert_disk_title:
+  en: "%{name} disk usage high (%{pct}%)"
+  zh-CN: "%{name} 磁盘使用率过高（%{pct}%）"
+probe.alert_disk_detail:
+  en: "%{city} · Root disk exceeded %{threshold}%"
+  zh-CN: "%{city} · 根分区使用率超过阈值 %{threshold}%"
+probe.alert_rtt_title:
+  en: "%{name} high RTT (%{ms}ms)"
+  zh-CN: "%{name} 链路延迟突增（%{ms}ms）"
+probe.alert_rtt_detail:
+  en: "%{city} · RTT exceeded %{threshold}ms"
+  zh-CN: "%{city} · 往返时延超过阈值 %{threshold}ms"
+probe.alert_tls_title:
+  en: "%{name} TLS cert expiring (%{days}d)"
+  zh-CN: "%{name} TLS 证书即将到期（剩余 %{days} 天）"
+probe.alert_tls_detail:
+  en: "%{target} · Threshold <= %{threshold} days"
+  zh-CN: "%{target} · 剩余天数低于阈值 %{threshold} 天"
+probe.event_recovered:
+  en: "%{rule} recovered"
+  zh-CN: "%{rule} 已恢复正常"
+probe.err_untrusted_host:
+  en: Untrusted host key — open SSH once to confirm fingerprint
+  zh-CN: 待首次信任：请先点 SSH 连一次确认主机指纹
+probe.err_dial_timeout:
+  en: SSH dial timed out
+  zh-CN: SSH 建连超时
+probe.err_tcp_timeout:
+  en: TCP handshake timed out
+  zh-CN: TCP 握手超时
+probe.toast_hosts_saved:
+  en: "Updated monitored hosts (%{count})"
+  zh-CN: "已更新全局监测列表（%{count} 台主机）"
+probe.toast_policy_saved:
+  en: Saved global probe policy
+  zh-CN: 已保存全球监测采集策略
+probe.toast_probe_created:
+  en: "Created network probe: %{name}"
+  zh-CN: "已创建持续拨测任务：%{name}"
+probe.toast_instant_done:
+  en: "Probed %{target} from %{count} vantage points"
+  zh-CN: "已完成 %{count} 个观测点对 %{target} 的拨测"
+probe.toast_refreshed:
+  en: Triggered global probe refresh
+  zh-CN: 已触发全部节点立即采集
+probe.footer_summary:
+  en: "%{total} hosts · %{proxied} proxied"
+  zh-CN: "%{total} 台主机 · 含 %{proxied} 代理/组网"
+probe.col_node:
+  en: Host / Region
+  zh-CN: 节点 / 地区
+probe.col_link:
+  en: Route
+  zh-CN: 路径
+probe.col_rtt:
+  en: RTT / Loss
+  zh-CN: RTT / 丢包
+probe.col_cpu:
+  en: CPU
+  zh-CN: CPU
+probe.col_mem:
+  en: RAM
+  zh-CN: 内存
+probe.col_disk:
+  en: Disk
+  zh-CN: 磁盘
+probe.col_load:
+  en: Load
+  zh-CN: 负载
+probe.col_net:
+  en: Throughput
+  zh-CN: 实时吞吐
+probe.col_boot_total:
+  en: Boot Total
+  zh-CN: 开机累计
+probe.col_uptime:
+  en: Uptime
+  zh-CN: 在线
+probe.col_action:
+  en: Action
+  zh-CN: 操作

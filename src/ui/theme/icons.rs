@@ -129,6 +129,12 @@ pub enum AppIcon {
     Ungroup,
     /// 闪电：快速连接这类即时动作。
     Zap,
+    /// 雷达扫描：全球监测（探针）导航与大盘。
+    Radar,
+    /// 铃铛：告警规则与告警事件页签。
+    Bell,
+    /// 紧凑列表：卡片墙与紧凑表格视图切换。
+    List,
     /// 品牌主徽标（带深色圆角底座与发光效果）。
     Logo,
     /// 标题栏跟随应用图标样式的单色透明标。
@@ -188,6 +194,9 @@ impl IconNamed for AppIcon {
             Self::RadioOff => "icons/radio-off.svg",
             Self::Ungroup => "icons/ungroup.svg",
             Self::Zap => "icons/zap.svg",
+            Self::Radar => "icons/radar.svg",
+            Self::Bell => "icons/bell.svg",
+            Self::List => "icons/list.svg",
             Self::Logo => "icons/logo.svg",
             Self::LogoSlim(LogoStyle::Classic) => "icons/logo-slim.svg",
             Self::LogoSlim(LogoStyle::Porcelain) => "icons/logo-slim-porcelain.svg",

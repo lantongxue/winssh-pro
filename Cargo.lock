@@ -15378,6 +15378,7 @@ dependencies = [
  "winssh-localfs",
  "winssh-monitor",
  "winssh-netstats",
+ "winssh-probe",
  "winssh-proxy",
  "winssh-rdp",
  "winssh-s3",
@@ -15394,6 +15395,27 @@ dependencies = [
  "x509-cert 0.2.5",
  "zip 9.5.1",
  "zmodem2",
+]
+
+[[package]]
+name = "winssh-probe"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "gpui-kit",
+ "log",
+ "reqwest 0.13.5",
+ "russh",
+ "rust-i18n",
+ "rustls",
+ "tokio",
+ "url",
+ "winssh-domain",
+ "winssh-monitor",
+ "winssh-proxy",
+ "winssh-ssh",
+ "x509-cert 0.2.5",
 ]
 
 [[package]]
@@ -15524,6 +15546,7 @@ dependencies = [
  "winssh-localfs",
  "winssh-monitor",
  "winssh-netstats",
+ "winssh-probe",
  "winssh-proxy",
  "winssh-repository",
  "winssh-s3",

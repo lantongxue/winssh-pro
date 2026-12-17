@@ -94,6 +94,7 @@ winssh-vnc = { path = "crates/winssh-vnc" }
 winssh-rdp = { path = "crates/winssh-rdp" }
 winssh-backup = { path = "crates/winssh-backup" }
 winssh-monitor = { path = "crates/winssh-monitor" }
+winssh-probe = { path = "crates/winssh-probe" }
 winssh-docker = { path = "crates/winssh-docker" }
 winssh-service = { path = "crates/winssh-service" }
 winssh-updater = { path = "crates/winssh-updater" }
@@ -636,6 +637,7 @@ winssh-vnc = { workspace = true }
 winssh-rdp = { workspace = true }
 winssh-backup = { workspace = true }
 winssh-monitor = { workspace = true }
+winssh-probe = { workspace = true }
 winssh-docker = { workspace = true }
 winssh-service = { workspace = true }
 anyhow = { workspace = true }

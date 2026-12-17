@@ -13,6 +13,7 @@ pub mod command_history;
 pub mod credential;
 pub mod forward;
 pub mod host;
+pub mod probe;
 pub mod proxy;
 pub mod session;
 pub mod settings;

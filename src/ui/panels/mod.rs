@@ -15,6 +15,7 @@ mod easytier;
 #[allow(dead_code)]
 mod event_log;
 mod ftp_host;
+mod global_probe;
 mod monitor;
 mod s3_host;
 mod rdp;
@@ -34,6 +35,7 @@ pub use docker_node::DockerNodePanel;
 pub use docker_service::DockerServicePanel;
 pub use easytier::EasyTierPanel;
 pub use ftp_host::DockedFtpPanel;
+pub use global_probe::{GlobalProbePanel, GlobalProbePanelEvent, RegionFilter};
 pub use monitor::{MonitorEvent, MonitorPanel};
 pub use rdp::RdpPanel;
 pub use s3_host::DockedS3Panel;

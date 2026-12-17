@@ -31,8 +31,8 @@ use gpui_kit::{
 };
 
 use crate::service::{
-    AssistantService, ClashSubscriptionService, CredentialService, HostService, SnippetService,
-    TrustedHostService, ui_logo,
+    AssistantService, ClashSubscriptionService, CredentialService, HostService, ProbeService,
+    SnippetService, TrustedHostService, ui_logo,
 };
 use crate::ui::{
     bars::{ActivityAction, ActivityBar, CommandBar, SessionActivityBar},
@@ -40,11 +40,15 @@ use crate::ui::{
         CommandPaletteDialog, CommandPaletteEvent, SessionGroupCandidate,
         SessionGroupCreateRequest, SessionGroupDialog,
     },
-    panels::{AssistantPanel, SessionGroupPanel, TerminalPanel, WelcomeEvent, WelcomePanel},
+    panels::{
+        ActiveCenterPanel, AssistantPanel, SessionGroupPanel, TerminalPanel, WelcomeEvent,
+        WelcomePanel,
+    },
     theme::AppIcon,
     views::{
         ClashView, ClashViewEvent, CredentialVaultEvent, CredentialVaultView, HostExplorerEvent,
-        HostExplorerView, SessionTool, SidebarView, SnippetVaultEvent, SnippetVaultView,
+        HostExplorerView, ProbeView, ProbeViewEvent, SessionTool, SidebarView, SnippetVaultEvent,
+        SnippetVaultView,
     },
     windows::{
         CredentialVaultWindow, LlmConfigWindow, SettingsWindow, TrustedHostsWindow,
@@ -164,6 +168,8 @@ pub struct Workspace {
     /// Clash 订阅视图。同样常驻：它持有搜索词、那份订阅快照，以及中心区
     /// 那块详情面板的实体（换订阅时换的是它看哪一条，不另开一页）。
     clash_view: Entity<ClashView>,
+    /// 全球监测（探针）视图。同样常驻：仅采集本机主机库服务器，中心区持有一块单例大盘。
+    probe_view: Entity<ProbeView>,
     /// 命令面板。它常驻在这里而不是每次现搭：面板的搜索状态归它自己，
     /// 外壳只在打开时把当前的主机递过去。
     command_palette: Entity<CommandPaletteDialog>,
@@ -261,7 +267,7 @@ impl Workspace {
                 WelcomeEvent::NewSessionGroup => {
                     this.open_new_session_group(Vec::new(), window, cx);
                 }
-                WelcomeEvent::ShowHosts => this.show_view(SidebarView::Hosts, cx),
+                WelcomeEvent::ShowHosts => this.show_view(SidebarView::Hosts, window, cx),
                 WelcomeEvent::ToggleSidebar => this.toggle_sidebar(cx),
                 WelcomeEvent::OpenVault => this.open_vault_window(cx),
                 WelcomeEvent::OpenSettings => this.open_settings_window(cx),
@@ -289,7 +295,9 @@ impl Workspace {
                 HostExplorerEvent::HostsChanged => {
                     let groups = this.host_explorer.read(cx).groups().to_vec();
                     welcome_for_hosts
-                        .update(cx, |welcome, cx| welcome.set_groups(groups, cx));
+                        .update(cx, |welcome, cx| welcome.set_groups(groups.clone(), cx));
+                    this.probe_view
+                        .update(cx, |probe, cx| probe.set_host_groups(groups, cx));
                 }
                 HostExplorerEvent::SessionsChanged => {
                     let (live_ids, recent_ids) = {
@@ -302,6 +310,7 @@ impl Workspace {
                     welcome_for_hosts.update(cx, |welcome, cx| {
                         welcome.set_sessions(live_ids, recent_ids, cx);
                     });
+                    this.sync_probe_sessions(cx);
                 }
             },
         )
@@ -353,6 +362,48 @@ impl Workspace {
         )
         .detach();
 
+        // 全球监测（探针）视图：共享进程级 ProbeRuntime，仅监控本机主机库里的服务器。
+        let probe_view = cx.new(|cx| {
+            ProbeView::new(
+                ProbeService::open(),
+                dock_area.downgrade(),
+                window,
+                cx,
+            )
+        });
+        let initial_groups = host_explorer.read(cx).groups().to_vec();
+        probe_view.update(cx, |probe, cx| probe.set_host_groups(initial_groups, cx));
+        cx.subscribe_in(
+            &probe_view,
+            window,
+            |this, _, event: &ProbeViewEvent, window, cx| match event {
+                ProbeViewEvent::Collapse => this.toggle_sidebar(cx),
+                ProbeViewEvent::OpenHost(host_id) => {
+                    let host = {
+                        let explorer = this.host_explorer.read(cx);
+                        ProbeService::find_host(explorer.groups(), host_id)
+                    };
+                    if let Some(host) = host {
+                        this.host_explorer.update(cx, |explorer, cx| {
+                            explorer.focus_or_open_host(&host, window, cx);
+                        });
+                    }
+                }
+                ProbeViewEvent::OpenHostSftp(host_id) => {
+                    let host = {
+                        let explorer = this.host_explorer.read(cx);
+                        ProbeService::find_host(explorer.groups(), host_id)
+                    };
+                    if let Some(host) = host {
+                        this.host_explorer.update(cx, |explorer, cx| {
+                            explorer.open_host_sftp(&host, window, cx);
+                        });
+                    }
+                }
+            },
+        )
+        .detach();
+
         // 智能助手。对话存在同一座库里（`ai_conversations` / `ai_messages`）；
         // 要一份 Dock 的弱引用：助手只操作中心区当前那条会话，标签页换了
         // 它得跟着换（面板自己订 Dock 的布局事件）。它自己也是 Dock 的面板，
@@ -372,7 +423,7 @@ impl Workspace {
                 CommandPaletteEvent::OpenHost(host) => this
                     .host_explorer
                     .update(cx, |explorer, cx| explorer.open_host(host, window, cx)),
-                CommandPaletteEvent::ShowView(view) => this.show_view(*view, cx),
+                CommandPaletteEvent::ShowView(view) => this.show_view(*view, window, cx),
                 CommandPaletteEvent::ShowTool(tool) => this.toggle_tool(*tool, window, cx),
                 CommandPaletteEvent::NewHost => this
                     .host_explorer
@@ -380,13 +431,13 @@ impl Workspace {
                 CommandPaletteEvent::NewCredential => {
                     // 先把侧边栏切到保险箱：新建完之后那条凭据要有个地方
                     // 落下来，不然表单一关就像什么都没发生。
-                    this.show_view(SidebarView::Keys, cx);
+                    this.show_view(SidebarView::Keys, window, cx);
                     this.credential_vault
                         .update(cx, |vault, cx| vault.new_credential(window, cx));
                 }
                 CommandPaletteEvent::NewSnippet => {
                     // 同上：先切到命令片段，存完的那一条才看得见。
-                    this.show_view(SidebarView::Snippets, cx);
+                    this.show_view(SidebarView::Snippets, window, cx);
                     this.snippet_vault
                         .update(cx, |vault, cx| vault.new_snippet(window, cx));
                 }
@@ -416,6 +467,7 @@ impl Workspace {
             |this, _, event: &DockEvent, window, cx| {
                 if matches!(event, DockEvent::LayoutChanged) {
                     this.sync_shown_tool(window, cx);
+                    this.sync_probe_sessions(cx);
                     cx.notify();
                 }
             },
@@ -447,6 +499,7 @@ impl Workspace {
             credential_service,
             snippet_vault,
             clash_view,
+            probe_view,
             command_palette,
             view: SidebarView::Hosts,
             sidebar_open: true,
@@ -552,21 +605,44 @@ impl Workspace {
 
     /// 选中活动栏条目：切换侧边栏视图。
     /// 再次点击当前条目等于收起侧边栏 —— 同一个键既是“去这儿”也是“别看了”。
-    fn select_view(&mut self, view: SidebarView, cx: &mut Context<Self>) {
+    fn select_view(&mut self, view: SidebarView, window: &mut Window, cx: &mut Context<Self>) {
         if self.view == view {
+            if view == SidebarView::Probe {
+                self.probe_view
+                    .update(cx, |probe, cx| probe.ensure_panel_open(window, cx));
+            }
             self.toggle_sidebar(cx);
             return;
         }
 
-        self.show_view(view, cx);
+        self.show_view(view, window, cx);
     }
 
     /// 显示某个侧边栏视图。和 [`Self::select_view`] 不同，选中当前视图不会收起 ——
     /// 命令面板里挑的是“去这儿”，没有“再按一次”那层意思。
-    fn show_view(&mut self, view: SidebarView, cx: &mut Context<Self>) {
+    fn show_view(&mut self, view: SidebarView, window: &mut Window, cx: &mut Context<Self>) {
         self.view = view;
         self.sidebar_open = true;
+        if view == SidebarView::Probe {
+            self.probe_view
+                .update(cx, |probe, cx| probe.ensure_panel_open(window, cx));
+        }
         cx.notify();
+    }
+
+    /// 把中心区活跃 SSH 终端句柄同步给全球监测，实现同一主机零额外握手复用。
+    fn sync_probe_sessions(&self, cx: &App) {
+        let (sessions, _) = ActiveCenterPanel::all_open_sessions(&self.dock_area, cx);
+        let mut map = std::collections::HashMap::with_capacity(sessions.len());
+        for open in sessions {
+            if !open.target.handle.is_closed() {
+                map.insert(open.target.id, open.target.handle);
+            }
+        }
+        self.probe_view
+            .read(cx)
+            .service()
+            .update_active_sessions(map);
     }
 
     /// 打开命令面板；已经开着就收起。条目按当前的主机现搭，面板不留旧的一份。
@@ -998,6 +1074,7 @@ impl Workspace {
             SidebarView::Hosts => self.host_explorer.clone().into_any_element(),
             SidebarView::Snippets => self.snippet_vault.clone().into_any_element(),
             SidebarView::Clash => self.clash_view.clone().into_any_element(),
+            SidebarView::Probe => self.probe_view.clone().into_any_element(),
             SidebarView::Keys => self.credential_vault.clone().into_any_element(),
         }
     }
@@ -1104,8 +1181,9 @@ impl Render for Workspace {
                     .items_stretch()
                     .child(
                         ActivityBar::new(self.view)
-                            .on_select(cx.listener(|this, view: &SidebarView, _, cx| {
-                                this.select_view(*view, cx);
+                            .probe_alerts(self.probe_view.read(cx).active_alert_count())
+                            .on_select(cx.listener(|this, view: &SidebarView, window, cx| {
+                                this.select_view(*view, window, cx);
                             }))
                             .on_action(cx.listener(|this, action: &ActivityAction, window, cx| {
                                 this.run_action(*action, window, cx);

@@ -24,6 +24,7 @@ mod host;
 mod i18n;
 mod monitor;
 mod netstats;
+mod probe;
 mod proxy;
 mod rdp;
 mod serial;

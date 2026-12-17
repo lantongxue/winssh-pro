@@ -316,6 +316,9 @@ const OWNED: &[(&str, &[u8])] = &[
         include_bytes!("../assets/icons/ungroup.svg"),
     ),
     ("icons/zap.svg", include_bytes!("../assets/icons/zap.svg")),
+    ("icons/radar.svg", include_bytes!("../assets/icons/radar.svg")),
+    ("icons/bell.svg", include_bytes!("../assets/icons/bell.svg")),
+    ("icons/list.svg", include_bytes!("../assets/icons/list.svg")),
     // 操作系统的品牌标识，见 [`crate::ui::OsIcon`]。单独放一层 `os/`：
     // 上面那些是 Lucide 的线条图标，这一组是各家自己的商标，两套东西
     // 画法不同（一个描边、一个实心），混在一个目录里迟早有人照错样子加。

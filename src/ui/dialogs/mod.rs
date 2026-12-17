@@ -25,6 +25,7 @@ mod key_generator;
 mod mihomo_download;
 mod password_generator;
 mod persistent_session;
+mod probe_form;
 mod remote_copy;
 mod session_group;
 mod sftp_chmod;
@@ -53,6 +54,7 @@ pub use key_generator::KeyGeneratorDialog;
 pub use mihomo_download::MihomoDownloadDialog;
 pub use password_generator::PasswordGeneratorDialog;
 pub use persistent_session::PersistentSessionDialog;
+pub use probe_form::{ProbeFormDialog, ProbeFormTab};
 pub use remote_copy::{
     RemoteCopyChannel, RemoteCopyDialog, RemoteCopyHandler, RemoteCopyRequest, RemoteCopyTarget,
     RemoteTransferKind,

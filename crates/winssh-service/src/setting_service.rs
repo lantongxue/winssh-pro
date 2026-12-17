@@ -70,6 +70,9 @@ const TUN_SETTINGS_KEY: &str = crate::clash::tun_settings::SETTING_KEY;
 /// 自动更新偏好在 `settings` 表里的键。存的是一份 JSON
 /// （[`crate::update::UpdatePreferences`]）。
 const UPDATE_PREFERENCES_KEY: &str = "update.preferences";
+/// 全球监测配置在 `settings` 表里的键。存的是一份 JSON
+/// （[`crate::probe_domain::GlobalProbeConfig`]）。
+const PROBE_CONFIG_KEY: &str = winssh_domain::probe::SETTING_KEY;
 
 /// 应用级偏好的业务入口。廉价克隆：界面各处各拿一份，共享同一条连接。
 #[derive(Clone)]
@@ -569,6 +572,34 @@ impl SettingService {
         db::run(async move {
             this.repo
                 .set(&this.db, UPDATE_PREFERENCES_KEY, &encoded)
+                .await
+                .map_err(Into::into)
+        })
+        .await
+    }
+
+    /// 库里那份全球监测配置（纳入监测的本机主机清单、持续网络拨测、告警规则与采集策略）。
+    pub async fn load_probe_config(&self) -> Result<winssh_domain::probe::GlobalProbeConfig> {
+        let this = self.clone();
+        db::run(async move {
+            let raw = this.repo.get(&this.db, PROBE_CONFIG_KEY).await?;
+            Ok(winssh_domain::probe::GlobalProbeConfig::decode(
+                &raw.unwrap_or_default(),
+            ))
+        })
+        .await
+    }
+
+    /// 写回全球监测配置。
+    pub async fn save_probe_config(
+        &self,
+        config: &winssh_domain::probe::GlobalProbeConfig,
+    ) -> Result<()> {
+        let this = self.clone();
+        let encoded = config.encode();
+        db::run(async move {
+            this.repo
+                .set(&this.db, PROBE_CONFIG_KEY, &encoded)
                 .await
                 .map_err(Into::into)
         })

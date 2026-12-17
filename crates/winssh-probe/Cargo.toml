@@ -1,0 +1,23 @@
+[package]
+name = "winssh-probe"
+version = "0.1.0"
+edition = "2024"
+description = "WinSSH Pro 全球监测（探针）后端：本机主机 SSH 零侵入复用采集、全球多点网络拨测、离线地理定位与阈值告警"
+license = "Apache-2.0"
+
+[dependencies]
+winssh-domain = { workspace = true }
+winssh-monitor = { workspace = true }
+winssh-ssh = { workspace = true }
+winssh-proxy = { workspace = true }
+gpui-kit = { workspace = true }
+anyhow = { workspace = true }
+tokio = { workspace = true }
+russh = { workspace = true }
+reqwest = { workspace = true }
+rustls = { workspace = true }
+x509-cert = { workspace = true }
+chrono = { workspace = true }
+log = { workspace = true }
+rust-i18n = { workspace = true }
+url = { workspace = true }

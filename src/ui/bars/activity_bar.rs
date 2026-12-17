@@ -12,7 +12,7 @@
 use std::rc::Rc;
 
 use gpui_kit::component::{
-    ActiveTheme as _, Icon, IconName, Selectable as _, Sizable as _,
+    ActiveTheme as _, Icon, IconName, Selectable as _, Sizable as _, StyledExt as _,
     button::{Button, ButtonCustomVariant, ButtonRounded, ButtonVariants as _},
     separator::Separator,
     v_flex,
@@ -92,6 +92,7 @@ type VaultHandler = Rc<dyn Fn(&(), &mut Window, &mut App)>;
 #[derive(IntoElement)]
 pub struct ActivityBar {
     active: SidebarView,
+    probe_alerts: usize,
     on_select: Option<ViewHandler>,
     on_action: Option<ActionHandler>,
     on_open_vault: Option<VaultHandler>,
@@ -105,12 +106,19 @@ impl ActivityBar {
     pub fn new(active: SidebarView) -> Self {
         Self {
             active,
+            probe_alerts: 0,
             on_select: None,
             on_action: None,
             on_open_vault: None,
             on_open_trusted_hosts: None,
             on_open_llm_config: None,
         }
+    }
+
+    /// 全球监测当前的活跃告警数量，大于 0 时在探针图标右上角画计数徽标。
+    pub fn probe_alerts(mut self, count: usize) -> Self {
+        self.probe_alerts = count;
+        self
     }
 
     /// 选中某个侧边栏视图。再次选中当前视图由宿主决定语义（这里是收起侧边栏）。
@@ -164,19 +172,48 @@ impl ActivityBar {
             palette::idle(cx)
         };
 
-        slot(
-            selected.then(palette::blue),
-            pill(ElementId::Name(view.id().into()), view.icon(), tone, cx)
-                .tooltip(view.label())
-                .accessibility_id(view.label())
-                .selected(selected)
-                .toggled(selected)
-                .on_click(move |_, window, cx| {
-                    if let Some(on_select) = on_select.as_ref() {
-                        on_select(&view, window, cx);
-                    }
-                }),
-        )
+        let badge = (view == SidebarView::Probe && self.probe_alerts > 0).then_some(self.probe_alerts);
+        let button = pill(ElementId::Name(view.id().into()), view.icon(), tone, cx)
+            .tooltip(view.label())
+            .accessibility_id(view.label())
+            .selected(selected)
+            .toggled(selected)
+            .on_click(move |_, window, cx| {
+                if let Some(on_select) = on_select.as_ref() {
+                    on_select(&view, window, cx);
+                }
+            });
+
+        let item = div()
+            .relative()
+            .child(button)
+            .when_some(badge, |this, count| {
+                let text: SharedString = if count > 99 {
+                    "99+".into()
+                } else {
+                    count.to_string().into()
+                };
+                this.child(
+                    div()
+                        .absolute()
+                        .top(px(2.))
+                        .right(px(2.))
+                        .min_w(px(14.))
+                        .h(px(14.))
+                        .px(px(3.))
+                        .rounded_full()
+                        .bg(palette::amber())
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .text_size(px(9.))
+                        .font_semibold()
+                        .text_color(gpui_kit::rgb(0x0a0a0c))
+                        .child(text),
+                )
+            });
+
+        slot(selected.then(palette::blue), item)
     }
 
     fn render_action(&self, action: ActivityAction, cx: &App) -> impl IntoElement {
