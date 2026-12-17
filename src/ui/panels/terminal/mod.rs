@@ -179,6 +179,8 @@ const SFTP_MAX_HEIGHT: gpui_kit::Pixels = px(560.);
 enum Source {
     /// SSH：第一个窗格拨号，之后的在同一条连接上开 shell。
     Ssh,
+    /// SSH + tmux：每次拨号后创建或接管用户选中的服务器端持久化会话。
+    Persistent(SharedString),
     /// 本机 PTY，系统默认的登录 shell。
     Local,
     /// 本机 PTY 里跑一条 WSL 发行版。名字随标签页带着，分屏出来的
@@ -200,7 +202,7 @@ impl Source {
     /// [`Self::has_monitor`] 与 [`Self::has_file_panel`]。
     fn over_ssh(&self) -> bool {
         match self {
-            Self::Ssh => true,
+            Self::Ssh | Self::Persistent(_) => true,
             Self::Local | Self::Wsl(_) => false,
             // 测试里那个壳按 SSH 会话算：整帧渲染那个测试要能走到信息栏按钮
             // 与快捷键分支。
@@ -217,7 +219,7 @@ impl Source {
     /// Alt+M 也照旧进 shell。
     fn has_monitor(&self) -> bool {
         match self {
-            Self::Ssh | Self::Wsl(_) => true,
+            Self::Ssh | Self::Persistent(_) | Self::Wsl(_) => true,
             Self::Local => false,
             #[cfg(test)]
             Self::Detached => true,
@@ -229,7 +231,7 @@ impl Source {
     /// 附属通道，重连里清监控 / 转发 / SFTP 的那几下对它们是空操作。
     fn can_reconnect(&self) -> bool {
         match self {
-            Self::Ssh => true,
+            Self::Ssh | Self::Persistent(_) => true,
             Self::Local | Self::Wsl(_) => false,
             #[cfg(test)]
             Self::Detached => true,
@@ -241,7 +243,7 @@ impl Source {
     /// 都有主机记录可照；本机 shell 与 WSL 没有，复制出来的那扇不知道去连谁。
     fn can_duplicate(&self) -> bool {
         match self {
-            Self::Ssh => true,
+            Self::Ssh | Self::Persistent(_) => true,
             Self::Local | Self::Wsl(_) => false,
             #[cfg(test)]
             Self::Detached => true,
@@ -256,7 +258,7 @@ impl Source {
     /// 可管理的"远端"，这一栏不画。
     fn has_file_panel(&self) -> bool {
         match self {
-            Self::Ssh | Self::Wsl(_) => true,
+            Self::Ssh | Self::Persistent(_) | Self::Wsl(_) => true,
             Self::Local => false,
             #[cfg(test)]
             Self::Detached => true,
@@ -679,6 +681,28 @@ impl TerminalPanel {
         Self::build(host, Source::Ssh, Some(hosts), dock_area, window, cx)
     }
 
+    /// 打开这台主机上指定名称的持久化 tmux 终端。
+    ///
+    /// 关闭标签页、断线重连或下次从菜单选中同名会话时，都会执行同一条
+    /// `tmux new-session -A -s NAME`，因此接管的是服务器上的同一份终端状态。
+    pub fn new_persistent(
+        host: Host,
+        session: SharedString,
+        hosts: HostService,
+        dock_area: WeakEntity<DockArea>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Entity<Self> {
+        Self::build(
+            host,
+            Source::Persistent(session),
+            Some(hosts),
+            dock_area,
+            window,
+            cx,
+        )
+    }
+
     /// 直接在本机开一条登录 shell，不经过 SSH。
     ///
     /// 用于标题栏"本地 Shell"按钮。`Host` 仅用于展示（名字、地址、状态栏读数），
@@ -809,6 +833,7 @@ impl TerminalPanel {
             // 那两档在 [`PaneOrigin`] 里各自带话。
             let origin = match &source {
                 Source::Ssh => PaneOrigin::Dial,
+                Source::Persistent(session) => PaneOrigin::DialPersistent(session.clone()),
                 Source::Local => PaneOrigin::Local,
                 Source::Wsl(distro) => PaneOrigin::Wsl(distro.clone()),
                 #[cfg(test)]
@@ -971,7 +996,14 @@ impl TerminalPanel {
         self.sftp_opening = false;
         self.sftp_panel.update(cx, |panel, cx| panel.detach(cx));
 
-        let origins: Vec<PaneOrigin> = self.panes.iter().map(|_| PaneOrigin::Dial).collect();
+        let origins: Vec<PaneOrigin> = self
+            .panes
+            .iter()
+            .map(|_| match &self.source {
+                Source::Persistent(session) => PaneOrigin::DialPersistent(session.clone()),
+                _ => PaneOrigin::Dial,
+            })
+            .collect();
         self.panes.clear();
         self.active = 0;
         for origin in origins {
@@ -1223,6 +1255,7 @@ impl TerminalPanel {
                 Some(session) => PaneOrigin::Share(session),
                 None => PaneOrigin::Dial,
             },
+            Source::Persistent(session) => PaneOrigin::DialPersistent(session.clone()),
         }
     }
 
@@ -2515,6 +2548,10 @@ impl Panel for TerminalPanel {
     /// 里那三段。
     fn title(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let connected = self.connected(cx);
+        let title: SharedString = match &self.source {
+            Source::Persistent(session) => format!("{} · {}", self.host.name, session).into(),
+            _ => self.host.name.clone(),
+        };
 
         h_flex()
             .items_center()
@@ -2531,7 +2568,7 @@ impl Panel for TerminalPanel {
                         false => palette::idle(cx),
                     }),
             )
-            .child(div().min_w_0().truncate().child(self.host.name.clone()))
+            .child(div().min_w_0().truncate().child(title))
             .child(
                 Button::new("terminal-panel-close")
                     .ghost()

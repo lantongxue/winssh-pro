@@ -50,6 +50,7 @@ use crate::{
     service::{CredentialService, HostService},
     ui::{
         cards::{HOST_CARD_HEIGHT, HostCard},
+        dialogs::PersistentSessionDialog,
         menus::HostAction,
         panels::{
             DockedFtpPanel, DockedS3Panel, DockedSftpPanel, DockedWebdavPanel, EasyTierPanel,
@@ -684,7 +685,18 @@ impl HostExplorerView {
     /// 打开一台主机：在中心区新开一个终端标签页。
     /// 列表里双击是这条路，命令面板选中一台主机也是。
     pub fn open_host(&mut self, host: &Host, window: &mut Window, cx: &mut Context<Self>) {
-        let _ = self.open_host_returns(host, window, cx);
+        let _ = self.open_host_returns(host, None, window, cx);
+    }
+
+    /// 打开一条指定名称的服务器端 tmux 持久化终端。
+    pub fn open_persistent_host(
+        &mut self,
+        host: &Host,
+        session: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let _ = self.open_host_returns(host, Some(session), window, cx);
     }
 
     /// 已有活跃会话就直接切到那一扇标签页，否则照 [`Self::open_host`] 新开一扇。
@@ -875,6 +887,7 @@ impl HostExplorerView {
     fn open_host_returns(
         &mut self,
         host: &Host,
+        persistent_session: Option<SharedString>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<PanelId> {
@@ -904,15 +917,33 @@ impl HostExplorerView {
         if let Some(network) = self.network_of(host) {
             self.join_network(&network, window, cx);
         }
+        // 这个入口只对 SSH 菜单开放。保留协议检查，避免未来其它调用方误把
+        // Telnet 或串口主机当成能运行 tmux 的 SSH 主机。
+        let persistent_session = if host.kind == HostKind::Ssh {
+            persistent_session
+        } else {
+            None
+        };
         let panel = match host.kind {
             HostKind::Ssh | HostKind::Telnet | HostKind::Serial => {
-                let panel = TerminalPanel::new(
-                    host.clone(),
-                    self.service.clone(),
-                    self.dock_area.clone(),
-                    window,
-                    cx,
-                );
+                let panel = if let Some(session) = persistent_session {
+                    TerminalPanel::new_persistent(
+                        host.clone(),
+                        session,
+                        self.service.clone(),
+                        self.dock_area.clone(),
+                        window,
+                        cx,
+                    )
+                } else {
+                    TerminalPanel::new(
+                        host.clone(),
+                        self.service.clone(),
+                        self.dock_area.clone(),
+                        window,
+                        cx,
+                    )
+                };
                 self.track_panel(host.id.clone(), &panel, TrackedPanel::Terminal, window, cx);
                 panel_handle(panel)
             }
@@ -995,7 +1026,7 @@ impl HostExplorerView {
             .host(&host.id)
             .map(|(_, host)| host.clone())
             .unwrap_or(host);
-        let Some(duplicate) = self.open_host_returns(&host, window, cx) else {
+        let Some(duplicate) = self.open_host_returns(&host, None, window, cx) else {
             return;
         };
         self.place_after(PanelId::from(source), duplicate, window, cx);
@@ -1165,10 +1196,41 @@ impl HostExplorerView {
     ) {
         match action {
             HostAction::OpenTerminal => self.open_host(host, window, cx),
+            HostAction::NewPersistentSession => {
+                self.open_new_persistent_session_dialog(host, window, cx)
+            }
+            HostAction::AttachPersistentSession(session) => {
+                self.open_persistent_host(host, session, window, cx)
+            }
             HostAction::EditConfig => self.edit_host(host, window, cx),
             HostAction::Duplicate => self.duplicate_host(host, window, cx),
             HostAction::Delete => self.confirm_delete(host, window, cx),
         }
+    }
+
+    fn open_new_persistent_session_dialog(
+        &mut self,
+        host: &Host,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let explorer = cx.entity().downgrade();
+        let host_for_connect = host.clone();
+        PersistentSessionDialog::open(
+            Rc::new(move |session, window, cx| {
+                let explorer = explorer.clone();
+                let host = host_for_connect.clone();
+                window
+                    .spawn(cx, async move |cx| {
+                        _ = explorer.update_in(cx, |this, window, cx| {
+                            this.open_persistent_host(&host, session, window, cx);
+                        });
+                    })
+                    .detach();
+            }),
+            window,
+            cx,
+        );
     }
 
     /// 新建一台主机：空表单，提交后由 [`Self::host_created`] 收尾。
@@ -2086,7 +2148,7 @@ impl HostExplorerView {
                         }
                     }))
                     .on_action(cx.listener(move |this, action: &HostAction, window, cx| {
-                        this.run_host_action(*action, &actioned, window, cx);
+                        this.run_host_action(action.clone(), &actioned, window, cx);
                     })),
             )
     }

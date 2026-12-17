@@ -164,6 +164,8 @@ const INITIAL_PTY: (u32, u32, u32, u32) = (80, 24, 640, 384);
 pub enum PaneOrigin {
     /// 按主机配置拨一条新的 SSH。标签页里的第一个窗格走这条。
     Dial,
+    /// 按主机配置拨号，并在登录 shell 中接管这台主机的 tmux 会话。
+    DialPersistent(SharedString),
     /// 在一条已经认证过的连接上再开一条 shell。分屏出来的窗格走这条 ——
     /// 用户要的是"同一台机器上的另一个 shell"，不是再登录一次。
     Share(SshSession),
@@ -240,8 +242,8 @@ pub struct TerminalPane {
     /// 的本机 shell 也都"连着"，但它们都不是用户点头要往里装东西的那台机器。
     /// 往对端打字之前问的是这一个。
     remote_shell: bool,
-    /// 连上之后要自动打进这个 shell 的一行命令（容器终端用：新窗格还在拨号时
-    /// 先把 `docker exec -it …` 记在这儿，[`Self::adopt`] 成功那一刻再发，
+    /// 连上之后要自动打进这个 shell 的一行命令（容器终端与持久化终端用：
+    /// 新窗格还在拨号时先把命令记在这儿，[`Self::adopt`] 成功那一刻再发，
     /// 免得命令打进占位终端被替换掉）。发过即清。
     pending_line: Option<String>,
     /// 这条会话的终端。开不出来时是 `None`，[`Self::error`] 说明原因。
@@ -329,6 +331,10 @@ impl TerminalPane {
                 PaneOrigin::Local => this.spawn_local(cx),
                 PaneOrigin::Wsl(distro) => this.spawn_wsl(&distro, cx),
                 PaneOrigin::Dial => this.dial(window, cx),
+                PaneOrigin::DialPersistent(session) => {
+                    this.pending_line = Some(crate::ssh::tmux::attach_command(&session));
+                    this.dial(window, cx);
+                }
                 PaneOrigin::Share(session) => this.share(session, window, cx),
                 #[cfg(test)]
                 PaneOrigin::Detached => {
@@ -901,10 +907,6 @@ impl TerminalPane {
         self.emulator = Some(emulator);
         self.error = None;
         self.remote_shell = true;
-        // 容器终端那一下：连上这一刻才把记着的命令发进去（见 [`Self::pending_line`]）。
-        if let Some(cmd) = self.pending_line.take() {
-            self.send_line(&cmd, cx);
-        }
         // 这台主机上开着开关就在这儿装。只有这条路会走到 —— SSH 拨不通时
         // 错误直接留在占位终端里（见 [`Self::show_ssh_failure`]），不会拿到
         // 别处机器去自作主张地装集成。
@@ -913,6 +915,11 @@ impl TerminalPane {
         // 开关扳开，[`Self::set_shell_integration`] 已经把新值推下来了。
         if self.host.shell_integration {
             self.install_shell_integration(cx);
+        }
+        // 容器终端和持久化终端都要在登录 shell 已经装好集成后再发送自己的命令。
+        // 否则 shell 集成脚本可能被送进 tmux 客户端，污染用户正在恢复的会话。
+        if let Some(cmd) = self.pending_line.take() {
+            self.send_line(&cmd, cx);
         }
         cx.emit(TerminalPaneEvent::Connected(session));
         cx.notify();
@@ -1233,7 +1240,7 @@ impl TerminalPane {
     }
 
     /// 记一行"连上就发"的命令。已经连着就立刻发；还在拨号就记到
-    /// [`Self::pending_line`]，[`Self::adopt`] 成功那一刻发。容器终端走它。
+    /// [`Self::pending_line`]，[`Self::adopt`] 成功那一刻发。容器终端与持久化终端走它。
     pub fn set_pending_line(&mut self, cmd: String, cx: &mut Context<Self>) {
         if self.remote_shell {
             self.send_line(&cmd, cx);

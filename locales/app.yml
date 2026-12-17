@@ -1523,6 +1523,36 @@ terminal_menu.close:
 host_menu.open_terminal:
   en: Open Terminal
   zh-CN: 打开终端
+host_menu.new_persistent_session:
+  en: New Persistent Session
+  zh-CN: 新建持久化会话
+host_menu.existing_sessions:
+  en: Existing Sessions
+  zh-CN: 已有会话
+host_menu.existing_sessions_count:
+  en: Existing Sessions (%{count})
+  zh-CN: 已有会话 (%{count})
+host_menu.sessions_loading:
+  en: Loading sessions…
+  zh-CN: 正在读取已有会话…
+host_menu.sessions_need_trust:
+  en: Connect once to trust this host and view its sessions
+  zh-CN: 连接并信任此主机后可查看已有会话
+host_menu.sessions_missing_tmux:
+  en: tmux is not installed on this server
+  zh-CN: 服务器未安装 tmux
+host_menu.sessions_unavailable:
+  en: Unable to read existing sessions
+  zh-CN: 无法读取已有会话
+host_menu.sessions_empty:
+  en: No persistent sessions
+  zh-CN: 暂无持久化会话
+host_menu.session_running:
+  en: Running %{duration}
+  zh-CN: 运行 %{duration}
+host_menu.session_detached:
+  en: Detached
+  zh-CN: 已分离
 host_menu.edit_config:
   en: Edit Configuration
   zh-CN: 编辑配置
@@ -1532,6 +1562,26 @@ host_menu.duplicate:
 host_menu.delete:
   en: Delete Host
   zh-CN: 删除主机
+
+# ── 新建持久化会话弹窗 ───────────────────────────────────────────────────
+persistent_session.dialog.title:
+  en: New Persistent Session
+  zh-CN: 新建持久化会话
+persistent_session.dialog.placeholder:
+  en: e.g. Project Build
+  zh-CN: 例如：项目编译
+persistent_session.dialog.cancel:
+  en: Cancel
+  zh-CN: 取消
+persistent_session.dialog.create:
+  en: Create and Connect
+  zh-CN: 创建并连接
+persistent_session.dialog.empty:
+  en: Enter a session name
+  zh-CN: 请输入会话名称
+persistent_session.dialog.reserved:
+  en: Session names cannot contain ":" or "."
+  zh-CN: 会话名称不能包含半角冒号（:）或句点（.）
 
 # ── SFTP 远端条目右键菜单 ────────────────────────────────────────────────
 sftp_menu.edit:

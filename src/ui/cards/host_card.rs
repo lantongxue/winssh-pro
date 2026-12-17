@@ -15,7 +15,7 @@
 //!    与左端 26×26 图标呈水平中轴对称；浮层使用与行底色实色混合后的不透明底，
 //!    无半透明叠加色差，且每枚按钮各自保留清晰的悬停反馈。
 //!
-//! 操作菜单有两个入口，内容是同一份 [`HostMenu::items`]：右端的 ⋮ 按钮，
+//! 操作菜单有两个入口，内容是同一份 [`HostMenu::items_for`]：右端的 ⋮ 按钮，
 //! 以及在行上右键。
 
 use std::rc::Rc;
@@ -413,6 +413,9 @@ impl HostCard {
                     "host-card-menu:{}",
                     self.host.id
                 )))
+                .when(self.host.kind == HostKind::Ssh, |menu| {
+                    menu.persistent_host(self.host.clone())
+                })
                 .transparent()
                 .when_some(menu_action, |this, on_action| {
                     this.on_action(move |action, window, cx| on_action(action, window, cx))
@@ -461,6 +464,7 @@ impl RenderOnce for HostCard {
         );
         let quick_connected_row = quick_connected.clone();
         let card_probe_id = self.host.id.clone();
+        let session_host = (self.host.kind == HostKind::Ssh).then(|| self.host.clone());
 
         h_flex()
             .id(self.id.clone())
@@ -505,7 +509,7 @@ impl RenderOnce for HostCard {
                 })
             })
             // 右键菜单挂在整行链尾，与悬停浮层里的 ⋮ 共用同一份菜单项。
-            .context_menu(HostMenu::items(on_action))
+            .context_menu(HostMenu::items_for(on_action, session_host))
     }
 }
 

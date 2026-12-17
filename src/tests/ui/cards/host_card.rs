@@ -143,7 +143,7 @@ mod ui_interactions {
                         }
                     })
                     .on_action(move |action, _, _| {
-                        if *action == HostAction::OpenTerminal {
+                        if action == &HostAction::OpenTerminal {
                             connect_by_action.set(connect_by_action.get() + 1);
                         }
                     }),

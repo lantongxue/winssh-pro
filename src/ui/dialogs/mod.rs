@@ -24,6 +24,7 @@ mod host_trust;
 mod key_generator;
 mod mihomo_download;
 mod password_generator;
+mod persistent_session;
 mod remote_copy;
 mod session_group;
 mod sftp_chmod;
@@ -51,6 +52,7 @@ pub use host_trust::{HostTrustDialog, TrustDecision, TrustDecisionHandler};
 pub use key_generator::KeyGeneratorDialog;
 pub use mihomo_download::MihomoDownloadDialog;
 pub use password_generator::PasswordGeneratorDialog;
+pub use persistent_session::PersistentSessionDialog;
 pub use remote_copy::{
     RemoteCopyChannel, RemoteCopyDialog, RemoteCopyHandler, RemoteCopyRequest, RemoteCopyTarget,
     RemoteTransferKind,

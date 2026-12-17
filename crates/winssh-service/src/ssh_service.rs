@@ -12,6 +12,7 @@ use crate::{
     ssh::{
         GeneratedKey, KeyFacts, SshConnection, SshSession, WindowSize, decode_private_key,
         generate_key, inspect_private_key,
+        tmux::{self, SessionList},
     },
     trusted_host::TrustPolicy,
 };
@@ -70,6 +71,15 @@ impl SshService {
         let host = host.clone();
         crate::db::run(async move { SshConnection::connect_session_trusted(&host, trust).await })
             .await
+    }
+
+    /// 在一条已认证的 SSH 连接上读取服务器端 tmux 会话。
+    ///
+    /// 菜单用它展示已有会话；终端和持久化面板用同一套 `SshSession`，因此这里
+    /// 只需要借共享句柄另开一条 exec 通道，不会碰用户正在使用的交互式 Shell。
+    pub async fn list_persistent_sessions(&self, session: &SshSession) -> Result<SessionList> {
+        let handle = session.handle.clone();
+        crate::db::run(async move { tmux::list_sessions(&handle).await }).await
     }
 
     /// 在一条已经建立好的连接上再开一条交互式 Shell。

@@ -17,6 +17,8 @@
 //! 端口转发里的远端转发（`-R`）是唯一一档**对端主动开通道**的用法，那条通道
 //! 只落在 [`client::SshHandler`] 上；因此连接凭据是 [`SshSession`]（句柄 +
 //! 那份转发登记处）而不是一个裸的句柄。
+//!
+//! [`tmux`] 提供服务器端持久化终端所需的纯命令构造，不会在服务器上安装额外服务。
 
 // 面向用户的错误文案（代理没配全、私钥解密失败……）走多语言查表，`t!` 展开成
 // 本 crate 的 `_rust_i18n_t!`，所以这份语言表要在本 crate 根上装一次。
@@ -34,6 +36,7 @@ pub mod exec;
 pub mod forward;
 pub mod keygen;
 pub mod sftp;
+pub mod tmux;
 
 pub use bridge::{SshBridge, SshOutputReceiver, spawn_bridge};
 pub use client::SshHandler;
