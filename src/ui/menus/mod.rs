@@ -11,6 +11,7 @@ mod execution_mode_menu;
 mod host_menu;
 mod local_entry_menu;
 mod model_menu;
+mod probe_node_menu;
 mod session_group_menu;
 mod settings_menu;
 mod sftp_entry_menu;
@@ -26,6 +27,7 @@ pub use execution_mode_menu::{ExecutionMode, ExecutionModeMenu};
 pub use host_menu::{HostAction, HostActionHandler, HostMenu};
 pub use local_entry_menu::{LocalEntryAction, LocalEntryActionHandler, LocalEntryMenu};
 pub use model_menu::{ModelGroup, ModelMenu};
+pub use probe_node_menu::{ProbeNodeAction, ProbeNodeActionHandler, ProbeNodeMenu};
 pub use session_group_menu::{SessionGroupAction, SessionGroupMenu};
 #[allow(unused_imports)]
 pub use settings_menu::SettingsMenuActionHandler;

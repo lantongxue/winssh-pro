@@ -4,7 +4,7 @@
 //! 中心 Dock 区域只开一块单例 [`GlobalProbePanel`] 大盘。点击任意主机行即在中心大盘
 //! 滑出该节点的详情抽屉；点击行尾 `>_` 图标可直接打开该主机的 SSH 终端。
 
-use std::sync::Arc;
+use std::{rc::Rc, sync::Arc};
 
 use gpui_kit::component::{
     ActiveTheme as _, IconName, Sizable as _, StyledExt as _, WindowExt as _,
@@ -12,6 +12,7 @@ use gpui_kit::component::{
     dock::{DockArea, DockPlacement, panel_handle},
     h_flex,
     input::{Input, InputEvent, InputState},
+    menu::ContextMenuExt as _,
     scroll::ScrollableElement as _,
     v_flex,
 };
@@ -31,6 +32,7 @@ use crate::{
     ui::{
         cards::{link_badge_tone, probe_rtt_color, status_dot_color},
         dialogs::{ProbeFormDialog, ProbeFormTab},
+        menus::{ProbeNodeAction, ProbeNodeActionHandler, ProbeNodeMenu},
         panels::{GlobalProbePanel, GlobalProbePanelEvent, RegionFilter},
         theme::{AppIcon, palette},
     },
@@ -86,6 +88,11 @@ impl ProbeView {
                 if view
                     .update(cx, |this, cx| {
                         this.snapshot = next;
+                        if let Some(sel) = this.selected.as_ref()
+                            && !this.snapshot.nodes.iter().any(|n| &n.host_id == sel)
+                        {
+                            this.selected = None;
+                        }
                         cx.notify();
                     })
                     .is_err()
@@ -199,6 +206,32 @@ impl ProbeView {
         cx.notify();
     }
 
+    fn remove_host(
+        &mut self,
+        host_id: SharedString,
+        host_name: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.selected.as_ref() == Some(&host_id) {
+            self.selected = None;
+        }
+        let service = self.service.clone();
+        cx.spawn_in(window, async move |_, cx| {
+            let res = service.remove_monitored_host(&host_id).await;
+            let _ = cx.update(|window, cx| match res {
+                Ok(true) => window.push_notification(
+                    t!("probe.toast_host_removed", name => host_name),
+                    cx,
+                ),
+                Ok(false) => {}
+                Err(err) => window.push_notification(format!("{err:#}"), cx),
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
     fn set_region(&mut self, region: RegionFilter, cx: &mut Context<Self>) {
         self.region = region;
         let query = self.search.read(cx).value();
@@ -246,6 +279,23 @@ impl ProbeView {
         let selected = self.selected.as_ref() == Some(&n.host_id);
         let id_sel = n.host_id.clone();
         let id_ssh = n.host_id.clone();
+        let id_remove = n.host_id.clone();
+        let name_remove = n.name.clone();
+        let id_menu = n.host_id.clone();
+        let name_menu = n.name.clone();
+        let view_menu = cx.weak_entity();
+        let menu_handler: ProbeNodeActionHandler = Rc::new(move |action, window, cx| {
+            let _ = view_menu.update(cx, |this, cx| match action {
+                ProbeNodeAction::ViewDetail => this.select_node(id_menu.clone(), window, cx),
+                ProbeNodeAction::OpenSsh => cx.emit(ProbeViewEvent::OpenHost(id_menu.clone())),
+                ProbeNodeAction::OpenSftp => {
+                    cx.emit(ProbeViewEvent::OpenHostSftp(id_menu.clone()))
+                }
+                ProbeNodeAction::Remove => {
+                    this.remove_host(id_menu.clone(), name_menu.clone(), window, cx)
+                }
+            });
+        });
         let rtt_txt: SharedString = match (n.status, n.rtt_ms) {
             (NodeStatus::Offline, _) => t!("probe.status_offline").into(),
             (_, Some(ms)) => format!("{ms}ms").into(),
@@ -391,14 +441,15 @@ impl ProbeView {
                             }),
                     ),
             )
-            // 右侧：RTT + 快捷 SSH 图标
+            // 右侧：RTT + 快捷 SSH / 移出监测图标
             .child(
                 h_flex()
                     .flex_shrink_0()
                     .items_center()
-                    .gap_1()
+                    .gap_0p5()
                     .child(
                         div()
+                            .mr_0p5()
                             .font_family(mono)
                             .text_size(px(11.))
                             .text_color(probe_rtt_color(n.rtt_ms, cx))
@@ -416,8 +467,23 @@ impl ProbeView {
                             cx.stop_propagation();
                             cx.emit(ProbeViewEvent::OpenHost(id_ssh.clone()));
                         })),
+                    )
+                    .child(
+                        Button::new(ElementId::Name(
+                            format!("probe-sb-remove-{}", n.host_id).into(),
+                        ))
+                        .ghost()
+                        .xsmall()
+                        .icon(AppIcon::Trash)
+                        .tooltip(t!("probe.btn_remove_host"))
+                        .accessibility_id(t!("probe.btn_remove_host"))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            cx.stop_propagation();
+                            this.remove_host(id_remove.clone(), name_remove.clone(), window, cx);
+                        })),
                     ),
             )
+            .context_menu(ProbeNodeMenu::items_for(Some(menu_handler)))
     }
 }
 

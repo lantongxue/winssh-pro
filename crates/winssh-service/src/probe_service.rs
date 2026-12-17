@@ -137,6 +137,16 @@ impl ProbeService {
         self.save_config(cfg).await
     }
 
+    /// 将指定主机移出全球监测清单并落库（不删除主机库里的主机配置）。
+    pub async fn remove_monitored_host(&self, host_id: &str) -> Result<bool> {
+        let mut cfg = self.config();
+        if !cfg.remove_monitored_host(host_id) {
+            return Ok(false);
+        }
+        self.save_config(cfg).await?;
+        Ok(true)
+    }
+
     /// 为某台被监测主机更新手动地理覆盖并落库。
     pub async fn set_host_geo(&self, host_id: &str, geo: Option<ProbeGeo>) -> Result<()> {
         let mut cfg = self.config();

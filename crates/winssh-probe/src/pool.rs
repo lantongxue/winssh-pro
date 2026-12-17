@@ -308,6 +308,37 @@ impl ProbeRuntime {
             .unwrap_or_default()
     }
 
+    fn is_host_monitored(&self, host_id: &str) -> bool {
+        self.config
+            .read()
+            .map(|cfg| cfg.is_host_monitored(host_id))
+            .unwrap_or(false)
+    }
+
+    fn prune_runtime_state(
+        &self,
+        valid_hosts: &HashSet<SharedString>,
+        valid_probes: &HashSet<SharedString>,
+    ) {
+        if let Ok(mut nodes) = self.nodes.lock() {
+            nodes.retain(|id, _| valid_hosts.contains(id));
+        }
+        if let Ok(mut probes) = self.net_probes.lock() {
+            probes.retain(|id, _| valid_probes.contains(id));
+        }
+        if let Ok(mut alerts) = self.alerts.lock() {
+            alerts.retain_targets(valid_hosts, valid_probes);
+        }
+        if let Ok(mut pool) = self.ssh_pool.try_lock() {
+            pool.retain(|id, conn| valid_hosts.contains(id) && !conn.handle.is_closed());
+        }
+    }
+
+    async fn prune_ssh_pool(&self, valid_hosts: &HashSet<SharedString>) {
+        let mut pool = self.ssh_pool.lock().await;
+        pool.retain(|id, conn| valid_hosts.contains(id) && !conn.handle.is_closed());
+    }
+
     /// 更新持久化配置并立刻重算快照、唤醒采集。
     pub fn apply_config(&self, mut next: GlobalProbeConfig) {
         next.policy = next.policy.clamped();
@@ -317,12 +348,7 @@ impl ProbeRuntime {
         if let Ok(mut cfg) = self.config.write() {
             *cfg = next;
         }
-        if let Ok(mut nodes) = self.nodes.lock() {
-            nodes.retain(|id, _| valid_hosts.contains(id));
-        }
-        if let Ok(mut probes) = self.net_probes.lock() {
-            probes.retain(|id, _| valid_probes.contains(id));
-        }
+        self.prune_runtime_state(&valid_hosts, &valid_probes);
         self.rebuild_snapshot();
         self.wake.notify_one();
     }
@@ -338,8 +364,21 @@ impl ProbeRuntime {
                 map.insert(host.id.clone(), (host, group));
             }
         }
-        if let Ok(mut cfg) = self.config.write() {
+        let pruned_targets = self.config.write().ok().map(|mut cfg| {
             cfg.retain_existing_hosts(&valid_ids);
+            (
+                cfg.hosts
+                    .iter()
+                    .map(|h| h.host_id.clone())
+                    .collect::<HashSet<_>>(),
+                cfg.net_probes
+                    .iter()
+                    .map(|p| p.id.clone())
+                    .collect::<HashSet<_>>(),
+            )
+        });
+        if let Some((valid_hosts, valid_probes)) = pruned_targets {
+            self.prune_runtime_state(&valid_hosts, &valid_probes);
         }
         self.rebuild_snapshot();
     }
@@ -448,6 +487,11 @@ impl ProbeRuntime {
 
             if should_poll && (!cfg.hosts.is_empty() || !cfg.net_probes.is_empty()) {
                 self.poll_once(&cfg).await;
+            } else {
+                // 即使暂停或全部主机已被移出监测，也要释放残留的后台 SSH 连接池句柄。
+                let monitored_ids: HashSet<SharedString> =
+                    cfg.hosts.iter().map(|h| h.host_id.clone()).collect();
+                self.prune_ssh_pool(&monitored_ids).await;
             }
 
             let wait_secs = if !should_poll {
@@ -502,16 +546,22 @@ impl ProbeRuntime {
             let _ = task.await;
         }
 
-        // 2. 清理不再被监测的后台 SSH 连接，及时释放句柄。
+        // 2. 用最新配置清理已移出监测的节点态、告警与后台 SSH 连接，避免采集中途移出后回写残留。
+        let latest_cfg = self.config();
         let monitored_ids: HashSet<SharedString> =
-            cfg.hosts.iter().map(|h| h.host_id.clone()).collect();
-        {
-            let mut pool = self.ssh_pool.lock().await;
-            pool.retain(|id, conn| monitored_ids.contains(id) && !conn.handle.is_closed());
+            latest_cfg.hosts.iter().map(|h| h.host_id.clone()).collect();
+        let probe_ids: HashSet<SharedString> =
+            latest_cfg.net_probes.iter().map(|p| p.id.clone()).collect();
+        if let Ok(mut nodes) = self.nodes.lock() {
+            nodes.retain(|id, _| monitored_ids.contains(id));
         }
+        if let Ok(mut alerts) = self.alerts.lock() {
+            alerts.retain_targets(&monitored_ids, &probe_ids);
+        }
+        self.prune_ssh_pool(&monitored_ids).await;
 
         // 3. 调度到期的持续网络拨测任务。
-        self.poll_due_net_probes(cfg).await;
+        self.poll_due_net_probes(&latest_cfg).await;
 
         // 4. 评估阈值告警并发布不可变快照。
         self.evaluate_alerts_and_publish();
@@ -723,13 +773,15 @@ impl ProbeRuntime {
         .map_err(|err| format!("{err:#}"))?;
 
         let handle = session.handle;
-        self.ssh_pool.lock().await.insert(
-            host.id.clone(),
-            PooledConn {
-                addr_key,
-                handle: handle.clone(),
-            },
-        );
+        if self.is_host_monitored(&host.id) {
+            self.ssh_pool.lock().await.insert(
+                host.id.clone(),
+                PooledConn {
+                    addr_key,
+                    handle: handle.clone(),
+                },
+            );
+        }
         Ok((handle, false))
     }
 
@@ -1190,3 +1242,7 @@ fn push_ring(ring: &mut VecDeque<f32>, value: f32, cap: usize) {
     }
     ring.push_back(value);
 }
+
+#[cfg(test)]
+#[path = "tests/pool.rs"]
+mod tests;

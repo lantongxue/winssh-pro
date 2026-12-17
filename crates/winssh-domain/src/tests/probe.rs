@@ -90,6 +90,32 @@ fn retain_existing_hosts_prunes_deleted_entries() {
     assert_eq!(ids, vec!["a", "c"]);
 }
 
+#[test]
+fn remove_monitored_host_drops_target_and_preserves_other_overrides() {
+    let mut cfg = GlobalProbeConfig::default();
+    cfg.hosts.push(MonitoredHostConfig {
+        host_id: "hk-1".into(),
+        geo_override: Some(ProbeGeo {
+            country_code: "HK".into(),
+            city: "Hong Kong".into(),
+            region: ProbeRegion::Apac,
+            lat: 22.3,
+            lon: 114.2,
+            isp: "DMIT".into(),
+        }),
+    });
+    cfg.hosts.push(MonitoredHostConfig {
+        host_id: "sg-1".into(),
+        geo_override: None,
+    });
+
+    assert!(cfg.remove_monitored_host("sg-1"));
+    assert!(!cfg.remove_monitored_host("sg-1"));
+    assert_eq!(cfg.hosts.len(), 1);
+    assert_eq!(cfg.hosts[0].host_id.as_ref(), "hk-1");
+    assert!(cfg.hosts[0].geo_override.is_some());
+}
+
 fn sample_host() -> Host {
     Host {
         id: "h1".into(),

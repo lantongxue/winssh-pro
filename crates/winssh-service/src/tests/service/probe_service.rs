@@ -100,3 +100,35 @@ fn add_and_remove_net_probe_and_toggle_alert_rule() {
         assert!(service.config().net_probes.is_empty());
     });
 }
+
+#[test]
+fn remove_monitored_host_persists_and_updates_snapshot() {
+    crate::db::runtime().block_on(async {
+        let service = ProbeService::in_memory().await.unwrap();
+        let groups = vec![HostGroup {
+            name: "APAC".into(),
+            hosts: vec![
+                test_host("h-tokyo", "tokyo-edge-01", "45.76.10.20"),
+                test_host("h-sg", "sg-core-01", "45.77.20.30"),
+            ],
+        }];
+        service.sync_host_groups(&groups);
+        service
+            .set_monitored_hosts(vec!["h-tokyo".into(), "h-sg".into()])
+            .await
+            .unwrap();
+        assert_eq!(service.snapshot().nodes.len(), 2);
+
+        let removed = service.remove_monitored_host("h-tokyo").await.unwrap();
+        assert!(removed);
+        assert!(!service.remove_monitored_host("h-tokyo").await.unwrap());
+
+        let snap = service.snapshot();
+        assert_eq!(snap.nodes.len(), 1);
+        assert_eq!(snap.nodes[0].host_id.as_ref(), "h-sg");
+
+        let reloaded = service.settings.load_probe_config().await.unwrap();
+        assert_eq!(reloaded.hosts.len(), 1);
+        assert_eq!(reloaded.hosts[0].host_id.as_ref(), "h-sg");
+    });
+}

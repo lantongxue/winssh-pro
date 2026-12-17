@@ -8088,6 +8088,15 @@ probe.btn_view_detail:
 probe.btn_open_ssh:
   en: Open SSH
   zh-CN: 打开 SSH 终端
+probe.btn_open_sftp:
+  en: Open SFTP
+  zh-CN: 打开 SFTP
+probe.btn_remove_host:
+  en: Remove from Monitoring
+  zh-CN: 移出全球监测
+probe.btn_remove_short:
+  en: Remove
+  zh-CN: 移出监测
 probe.btn_troubleshoot_ssh:
   en: Troubleshoot SSH
   zh-CN: 连终端排查
@@ -8169,6 +8178,9 @@ probe.dialog_selected_count:
 probe.dialog_save_hosts:
   en: Save Monitored Hosts
   zh-CN: 保存监控列表
+probe.dialog_clear_selection:
+  en: Clear All
+  zh-CN: 清空已选
 probe.dialog_probe_name:
   en: Monitor Name
   zh-CN: 监测名称
@@ -8304,6 +8316,9 @@ probe.err_tcp_timeout:
 probe.toast_hosts_saved:
   en: "Updated monitored hosts (%{count})"
   zh-CN: "已更新全局监测列表（%{count} 台主机）"
+probe.toast_host_removed:
+  en: "Removed %{name} from global monitoring"
+  zh-CN: "已将 %{name} 移出全球监测"
 probe.toast_policy_saved:
   en: Saved global probe policy
   zh-CN: 已保存全球监测采集策略

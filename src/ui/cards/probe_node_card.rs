@@ -9,6 +9,7 @@ use gpui_kit::component::{
     ActiveTheme as _, IconName, Sizable as _, StyledExt as _,
     button::{Button, ButtonVariants as _},
     h_flex,
+    menu::ContextMenuExt as _,
 };
 use gpui_kit::{
     App, ElementId, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
@@ -20,6 +21,7 @@ use crate::{
     probe::{NodeStatus, ProbeLinkKind, ProbeNodeSnapshot},
     ui::{
         bars::format_rate,
+        menus::{ProbeNodeAction, ProbeNodeActionHandler, ProbeNodeMenu},
         theme::{AppIcon, palette},
     },
 };
@@ -97,6 +99,7 @@ pub struct ProbeNodeCard {
     on_select: Option<HostActionHandler>,
     on_open_ssh: Option<HostActionHandler>,
     on_open_sftp: Option<HostActionHandler>,
+    on_remove: Option<HostActionHandler>,
 }
 
 impl ProbeNodeCard {
@@ -107,6 +110,7 @@ impl ProbeNodeCard {
             on_select: None,
             on_open_ssh: None,
             on_open_sftp: None,
+            on_remove: None,
         }
     }
 
@@ -136,6 +140,14 @@ impl ProbeNodeCard {
         handler: impl Fn(SharedString, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.on_open_sftp = Some(Rc::new(handler));
+        self
+    }
+
+    pub fn on_remove(
+        mut self,
+        handler: impl Fn(SharedString, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_remove = Some(Rc::new(handler));
         self
     }
 }
@@ -168,9 +180,39 @@ impl RenderOnce for ProbeNodeCard {
         let on_select = self.on_select.clone();
         let on_open_ssh = self.on_open_ssh.clone();
         let on_open_sftp = self.on_open_sftp.clone();
+        let on_remove = self.on_remove.clone();
         let id_select = host_id.clone();
         let id_ssh = host_id.clone();
         let id_sftp = host_id.clone();
+        let id_remove = host_id.clone();
+
+        let menu_select = self.on_select.clone();
+        let menu_ssh = self.on_open_ssh.clone();
+        let menu_sftp = self.on_open_sftp.clone();
+        let menu_remove = self.on_remove.clone();
+        let id_menu = host_id.clone();
+        let menu_handler: ProbeNodeActionHandler = Rc::new(move |action, window, cx| match action {
+            ProbeNodeAction::ViewDetail => {
+                if let Some(cb) = menu_select.as_ref() {
+                    cb(id_menu.clone(), window, cx);
+                }
+            }
+            ProbeNodeAction::OpenSsh => {
+                if let Some(cb) = menu_ssh.as_ref() {
+                    cb(id_menu.clone(), window, cx);
+                }
+            }
+            ProbeNodeAction::OpenSftp => {
+                if let Some(cb) = menu_sftp.as_ref() {
+                    cb(id_menu.clone(), window, cx);
+                }
+            }
+            ProbeNodeAction::Remove => {
+                if let Some(cb) = menu_remove.as_ref() {
+                    cb(id_menu.clone(), window, cx);
+                }
+            }
+        });
 
         let boot_total = format_boot_bytes(n.boot_rx_bytes.saturating_add(n.boot_tx_bytes));
 
@@ -202,7 +244,7 @@ impl RenderOnce for ProbeNodeCard {
                         h_flex()
                             .w_full()
                             .items_center()
-                            .gap_1p5()
+                            .gap_1()
                             .child(
                                 div()
                                     .flex_shrink_0()
@@ -287,7 +329,23 @@ impl RenderOnce for ProbeNodeCard {
                                         cb(id_sftp.clone(), window, cx);
                                     }
                                 }),
-                            ),
+                            )
+                            .when_some(on_remove, |row, on_remove| {
+                                row.child(
+                                    Button::new(ElementId::Name(
+                                        format!("probe-card-remove-{}", n.host_id).into(),
+                                    ))
+                                    .ghost()
+                                    .xsmall()
+                                    .icon(AppIcon::Trash)
+                                    .tooltip(rust_i18n::t!("probe.btn_remove_host"))
+                                    .accessibility_id(rust_i18n::t!("probe.btn_remove_host"))
+                                    .on_click(move |_, window, cx| {
+                                        cx.stop_propagation();
+                                        on_remove(id_remove.clone(), window, cx);
+                                    }),
+                                )
+                            }),
                     )
                     .child(
                         div()
@@ -385,6 +443,7 @@ impl RenderOnce for ProbeNodeCard {
                             ))),
                     ),
             )
+            .context_menu(ProbeNodeMenu::items_for(Some(menu_handler)))
     }
 }
 

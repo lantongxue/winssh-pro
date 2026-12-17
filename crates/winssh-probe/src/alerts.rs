@@ -3,7 +3,7 @@
 //! 纯状态机，无 I/O，支持按持续时间窗口防抖（例如 `CPU > 90% 持续 30s`）
 //! 以及单条告警的 1 小时静默。
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::time::{Duration, Instant};
 
 use chrono::Local;
@@ -134,6 +134,28 @@ impl AlertEngine {
             }
             true
         }
+    }
+
+    /// 清理已移出监测的主机或拨测任务遗留的活跃告警、防抖窗口与静默记录。
+    ///
+    /// 即使采集暂停或最后一台主机被移出（不再触发 `poll_once`），也应立即消除其告警状态。
+    pub fn retain_targets(
+        &mut self,
+        valid_hosts: &HashSet<SharedString>,
+        valid_probes: &HashSet<SharedString>,
+    ) {
+        let keep_key = |key: &str| -> bool {
+            if let Some(probe_id) = key.strip_prefix("tls:") {
+                valid_probes.contains(probe_id)
+            } else if let Some((_, host_id)) = key.split_once(':') {
+                valid_hosts.contains(host_id)
+            } else {
+                true
+            }
+        };
+        self.active.retain(|key, _| keep_key(key));
+        self.pending_since.retain(|key, _| keep_key(key));
+        self.muted_until.retain(|key, _| keep_key(key));
     }
 
     /// 按当前规则集与采样快照重算全部活跃告警。返回新触发的告警（供桌面通知去重使用）。

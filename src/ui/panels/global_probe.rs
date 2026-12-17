@@ -18,11 +18,12 @@ use std::{
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, StyledExt as _,
     VirtualListScrollHandle, WindowExt as _,
-    button::{Button, ButtonVariants as _},
+    button::{Button, ButtonCustomVariant, ButtonVariants as _},
     chart::AreaChart,
     dock::{BasePanel, DockArea, Panel, PanelEvent, TabGroup},
     h_flex,
     input::{Input, InputState},
+    menu::ContextMenuExt as _,
     scroll::{ScrollableElement as _, ScrollbarAxis},
     switch::Switch,
     v_flex, v_virtual_list,
@@ -32,6 +33,7 @@ use gpui_kit::{
     Focusable, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point, Render,
     SharedString, Size, StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div,
     linear_color_stop, linear_gradient, prelude::FluentBuilder as _, px, relative, rgb, size,
+    transparent_black,
 };
 use rust_i18n::t;
 
@@ -49,6 +51,7 @@ use crate::{
         },
         dialogs::ProbeFormTab,
         elements::{MapPin, WorldMapElement},
+        menus::{ProbeNodeAction, ProbeNodeActionHandler, ProbeNodeMenu},
         theme::{AppIcon, palette},
     },
 };
@@ -210,6 +213,17 @@ impl GlobalProbePanel {
                 let next = svc_for_watch.snapshot();
                 let updated = panel.update(cx, |this, cx| {
                     this.snapshot = next;
+                    if let Some(id) = this.drawer_host_id.as_ref()
+                        && !this.snapshot.nodes.iter().any(|n| &n.host_id == id)
+                    {
+                        this.drawer_host_id = None;
+                        this.geo_picker_open = false;
+                    }
+                    if let Some((id, _)) = this.hovered_pin.as_ref()
+                        && !this.snapshot.nodes.iter().any(|n| &n.host_id == id)
+                    {
+                        this.hovered_pin = None;
+                    }
                     this.rebuild_table_rows();
                     cx.notify();
                 });
@@ -263,6 +277,41 @@ impl GlobalProbePanel {
         self.region = region;
         self.search_filter = search;
         self.rebuild_table_rows();
+        cx.notify();
+    }
+
+    /// 将指定主机移出全球监测列表（不删除本机主机库配置）。
+    fn remove_host(
+        &mut self,
+        host_id: SharedString,
+        host_name: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.drawer_host_id.as_ref() == Some(&host_id) {
+            self.drawer_host_id = None;
+            self.geo_picker_open = false;
+        }
+        if self
+            .hovered_pin
+            .as_ref()
+            .is_some_and(|(id, _)| id == &host_id)
+        {
+            self.hovered_pin = None;
+        }
+        let service = self.service.clone();
+        cx.spawn_in(window, async move |_, cx| {
+            let res = service.remove_monitored_host(&host_id).await;
+            let _ = cx.update(|window, cx| match res {
+                Ok(true) => window.push_notification(
+                    t!("probe.toast_host_removed", name => host_name),
+                    cx,
+                ),
+                Ok(false) => {}
+                Err(err) => window.push_notification(format!("{err:#}"), cx),
+            });
+        })
+        .detach();
         cx.notify();
     }
 
@@ -1190,6 +1239,7 @@ impl GlobalProbePanel {
         let panel_select = cx.weak_entity();
         let panel_ssh = cx.weak_entity();
         let panel_sftp = cx.weak_entity();
+        let panel_remove = cx.weak_entity();
 
         v_flex()
             .w_full()
@@ -1201,9 +1251,11 @@ impl GlobalProbePanel {
                     .gap_2p5();
                 for node in chunk {
                     let selected = self.drawer_host_id.as_ref() == Some(&node.host_id);
+                    let node_name = node.name.clone();
                     let ps = panel_select.clone();
                     let pssh = panel_ssh.clone();
                     let psftp = panel_sftp.clone();
+                    let premove = panel_remove.clone();
                     row = row.child(
                         div().flex_1().min_w_0().child(
                             ProbeNodeCard::new(node.clone())
@@ -1219,6 +1271,12 @@ impl GlobalProbePanel {
                                 .on_open_sftp(move |id, _, cx| {
                                     let _ = psftp.update(cx, |_, cx| {
                                         cx.emit(GlobalProbePanelEvent::OpenHostSftp(id));
+                                    });
+                                })
+                                .on_remove(move |id, window, cx| {
+                                    let name = node_name.clone();
+                                    let _ = premove.update(cx, |this, cx| {
+                                        this.remove_host(id, name, window, cx);
                                     });
                                 }),
                         ),
@@ -1277,7 +1335,7 @@ impl GlobalProbePanel {
                     .child(div().w(px(124.)).child(SharedString::from(t!("probe.col_net"))))
                     .child(div().w(px(68.)).child(SharedString::from(t!("probe.col_boot_total"))))
                     .child(div().w(px(68.)).child(SharedString::from(t!("probe.col_uptime"))))
-                    .child(div().w(px(52.)).text_right().child(SharedString::from(t!("probe.col_action")))),
+                    .child(div().w(px(76.)).text_right().child(SharedString::from(t!("probe.col_action")))),
             )
             .child(
                 div()
@@ -1314,6 +1372,25 @@ impl GlobalProbePanel {
         let selected = self.drawer_host_id.as_ref() == Some(&n.host_id);
         let id_select = n.host_id.clone();
         let id_ssh = n.host_id.clone();
+        let id_remove = n.host_id.clone();
+        let name_remove = n.name.clone();
+        let id_menu = n.host_id.clone();
+        let name_menu = n.name.clone();
+        let panel_menu = cx.weak_entity();
+        let menu_handler: ProbeNodeActionHandler = Rc::new(move |action, window, cx| {
+            let _ = panel_menu.update(cx, |this, cx| match action {
+                ProbeNodeAction::ViewDetail => this.focus_node(id_menu.clone(), cx),
+                ProbeNodeAction::OpenSsh => {
+                    cx.emit(GlobalProbePanelEvent::OpenHost(id_menu.clone()))
+                }
+                ProbeNodeAction::OpenSftp => {
+                    cx.emit(GlobalProbePanelEvent::OpenHostSftp(id_menu.clone()))
+                }
+                ProbeNodeAction::Remove => {
+                    this.remove_host(id_menu.clone(), name_menu.clone(), window, cx)
+                }
+            });
+        });
         let link_tone = link_badge_tone(n.link_kind, cx);
         let boot_total = format_boot_bytes(n.boot_rx_bytes.saturating_add(n.boot_tx_bytes));
 
@@ -1472,18 +1549,38 @@ impl GlobalProbePanel {
                     .child(n.uptime.clone()),
             )
             .child(
-                div().w(px(52.)).flex().justify_end().child(
-                    Button::new(ElementId::Name(
-                        format!("probe-tbl-ssh-{}", n.host_id).into(),
-                    ))
-                    .xsmall()
-                    .label("SSH")
-                    .on_click(cx.listener(move |_, _, _, cx| {
-                        cx.stop_propagation();
-                        cx.emit(GlobalProbePanelEvent::OpenHost(id_ssh.clone()));
-                    })),
-                ),
+                h_flex()
+                    .w(px(76.))
+                    .items_center()
+                    .justify_end()
+                    .gap_1()
+                    .child(
+                        Button::new(ElementId::Name(
+                            format!("probe-tbl-ssh-{}", n.host_id).into(),
+                        ))
+                        .xsmall()
+                        .label("SSH")
+                        .on_click(cx.listener(move |_, _, _, cx| {
+                            cx.stop_propagation();
+                            cx.emit(GlobalProbePanelEvent::OpenHost(id_ssh.clone()));
+                        })),
+                    )
+                    .child(
+                        Button::new(ElementId::Name(
+                            format!("probe-tbl-remove-{}", n.host_id).into(),
+                        ))
+                        .ghost()
+                        .xsmall()
+                        .icon(AppIcon::Trash)
+                        .tooltip(t!("probe.btn_remove_host"))
+                        .accessibility_id(t!("probe.btn_remove_host"))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            cx.stop_propagation();
+                            this.remove_host(id_remove.clone(), name_remove.clone(), window, cx);
+                        })),
+                    ),
             )
+            .context_menu(ProbeNodeMenu::items_for(Some(menu_handler)))
     }
 
     // -----------------------------------------------------------------------
@@ -2430,6 +2527,13 @@ impl GlobalProbePanel {
         let id_ssh = n.host_id.clone();
         let id_sftp = n.host_id.clone();
         let id_geo = n.host_id.clone();
+        let id_remove = n.host_id.clone();
+        let name_remove = n.name.clone();
+        let danger_ghost = ButtonCustomVariant::new(cx)
+            .color(transparent_black())
+            .foreground(cx.theme().danger)
+            .hover(cx.theme().danger.opacity(0.12))
+            .active(cx.theme().danger.opacity(0.20));
 
         let ip_display: SharedString = if self.ip_revealed {
             n.hostname.clone()
@@ -2607,6 +2711,8 @@ impl GlobalProbePanel {
                             .px_4()
                             .py_2()
                             .gap_1p5()
+                            .items_center()
+                            .flex_wrap()
                             .border_b_1()
                             .border_color(cx.theme().border.opacity(0.7))
                             .bg(palette::recessed(cx))
@@ -2642,15 +2748,40 @@ impl GlobalProbePanel {
                                     })),
                             )
                             .child(
-                                div().ml_auto().child(
-                                    Button::new("probe-drawer-refresh")
-                                        .ghost()
-                                        .xsmall()
-                                        .icon(IconName::RefreshCw)
-                                        .on_click(cx.listener(|this, _, _, _| {
-                                            this.service.trigger_refresh();
-                                        })),
-                                ),
+                                h_flex()
+                                    .ml_auto()
+                                    .items_center()
+                                    .gap_1()
+                                    .child(
+                                        Button::new("probe-drawer-refresh")
+                                            .ghost()
+                                            .xsmall()
+                                            .icon(IconName::RefreshCw)
+                                            .tooltip(t!("probe.btn_refresh"))
+                                            .on_click(cx.listener(|this, _, _, _| {
+                                                this.service.trigger_refresh();
+                                            })),
+                                    )
+                                    .child(
+                                        Button::new("probe-drawer-remove")
+                                            .custom(danger_ghost)
+                                            .xsmall()
+                                            .icon(
+                                                Icon::new(AppIcon::Trash)
+                                                    .text_color(cx.theme().danger),
+                                            )
+                                            .label(t!("probe.btn_remove_short"))
+                                            .tooltip(t!("probe.btn_remove_host"))
+                                            .accessibility_id(t!("probe.btn_remove_host"))
+                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                                this.remove_host(
+                                                    id_remove.clone(),
+                                                    name_remove.clone(),
+                                                    window,
+                                                    cx,
+                                                );
+                                            })),
+                                    ),
                             ),
                     )
                     // 抽屉可滚主体

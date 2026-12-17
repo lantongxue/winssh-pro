@@ -339,7 +339,30 @@ impl ProbeFormDialog {
                     .text_color(palette::idle(cx))
                     .child(SharedString::from(t!("probe.dialog_hosts_hint"))),
             )
-            .child(Input::new(&self.host_filter).small().cleanable(true))
+            .child(
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(Input::new(&self.host_filter).small().cleanable(true)),
+                    )
+                    .when(!self.selected_hosts.is_empty(), |row| {
+                        row.child(
+                            Button::new("probe-dialog-clear-hosts")
+                                .ghost()
+                                .small()
+                                .label(t!("probe.dialog_clear_selection"))
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.selected_hosts.clear();
+                                    cx.notify();
+                                })),
+                        )
+                    }),
+            )
             .child(if rows.is_empty() {
                 div()
                     .py_6()
@@ -357,6 +380,7 @@ impl ProbeFormDialog {
                         |(host, group_name)| {
                             let checked = self.selected_hosts.contains(&host.id);
                             let id = host.id.clone();
+                            let id_cb = host.id.clone();
                             let link = ProbeLinkKind::from_host(&host, global_proxy);
                             let tone = link_badge_tone(link, cx);
                             let addr: SharedString = format!(
@@ -398,7 +422,16 @@ impl ProbeFormDialog {
                                     Checkbox::new(ElementId::Name(
                                         format!("probe-pick-cb-{}", host.id).into(),
                                     ))
-                                    .checked(checked),
+                                    .checked(checked)
+                                    .on_click(cx.listener(move |this, next: &bool, _, cx| {
+                                        cx.stop_propagation();
+                                        if *next {
+                                            this.selected_hosts.insert(id_cb.clone());
+                                        } else {
+                                            this.selected_hosts.remove(&id_cb);
+                                        }
+                                        cx.notify();
+                                    })),
                                 )
                                 .child(
                                     div()

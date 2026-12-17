@@ -519,6 +519,13 @@ impl GlobalProbeConfig {
         self.hosts.iter().any(|h| h.host_id.as_ref() == host_id)
     }
 
+    /// 将指定主机移出全球监测清单，返回是否实际移除了条目。
+    pub fn remove_monitored_host(&mut self, host_id: &str) -> bool {
+        let before = self.hosts.len();
+        self.hosts.retain(|h| h.host_id.as_ref() != host_id);
+        self.hosts.len() != before
+    }
+
     /// 替换被监测的主机 id 集合，保留已有主机的手动地理覆盖。
     pub fn set_monitored_host_ids(&mut self, host_ids: &[SharedString]) {
         let mut next = Vec::with_capacity(host_ids.len());
