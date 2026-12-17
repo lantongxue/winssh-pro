@@ -102,7 +102,8 @@ Source: "{#SourceDir}\wintun.dll"; DestDir: "{app}"; Flags: ignoreversion
 [Icons]
 Name: "{group}\WinSSH Pro"; Filename: "{app}\winssh-pro.exe"
 Name: "{group}\{cm:UninstallProgram,WinSSH Pro}"; Filename: "{uninstallexe}"
-Name: "{autodesktop}\WinSSH Pro"; Filename: "{app}\winssh-pro.exe"; Tasks: desktopicon
+; 管理员模式的 {autodesktop} 指向公共桌面。普通用户要能换图标，桌面入口交给
+; CurStepChanged 以启动安装程序的用户身份创建。
 
 [Run]
 ; 勾了那一项：让 broker 自己注册服务。`--install-service` 已有同名服务时先停、
@@ -130,6 +131,46 @@ Filename: "{app}\winssh-pro.exe"; Description: "{cm:LaunchProgram,WinSSH Pro}"; 
 [Code]
 var
   BrokerRunning: Boolean;
+
+// 旧版 [Icons] 创建的公共入口描述为空。新入口的描述由 create_shortcut 写入，
+// 已有的自定义快捷方式只换图标，不给它加这个标记。不要按文件名直接删。
+procedure RemoveDesktopShortcut(const Path, ExpectedDescription: String);
+var
+  Shell, Link: Variant;
+begin
+  if not FileExists(Path) then Exit;
+  try
+    Shell := CreateOleObject('WScript.Shell');
+    Link := Shell.CreateShortcut(Path);
+    if (CompareText(Link.TargetPath, ExpandConstant('{app}\winssh-pro.exe')) = 0)
+      and (Link.Arguments = '') and (Link.Description = ExpectedDescription) then
+    begin
+      if not DeleteFile(Path) then
+        Log('Could not remove desktop shortcut: ' + Path);
+    end;
+  except
+    Log('Keeping desktop shortcut: ' + GetExceptionMessage);
+  end;
+end;
+
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  ResultCode: Integer;
+begin
+  if CurStep <> ssPostInstall then Exit;
+  if not WizardIsTaskSelected('desktopicon') then Exit;
+  // [Run] 不检查退出码。只有用户桌面上的入口就绪后，才清理旧版公共入口。
+  try
+    if ExecAsOriginalUser(ExpandConstant('{app}\winssh-pro.exe'),
+      '--install-desktop-shortcut', '', SW_HIDE, ewWaitUntilTerminated, ResultCode)
+      and (ResultCode = 0) then
+      RemoveDesktopShortcut(ExpandConstant('{commondesktop}\WinSSH Pro.lnk'), '')
+    else
+      Log(Format('Could not install desktop shortcut (code %d)', [ResultCode]));
+  except
+    Log('Could not install desktop shortcut: ' + GetExceptionMessage);
+  end;
+end;
 
 // 卸载前的三步，**顺序不能换**，都在用户点头之后、删文件之前
 // （CurUninstallStepChanged 的 usUninstall）。每一步失败都不拦卸载 ——
@@ -173,7 +214,10 @@ end;
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
   if CurUninstallStep = usUninstall then
+  begin
     PrepareUninstall;
+    RemoveDesktopShortcut(ExpandConstant('{userdesktop}\WinSSH Pro.lnk'), 'WinSSH Pro');
+  end;
 end;
 
 // 升级时 broker 服务正跑着、持着安装目录里的 winssh-broker.exe，不停掉的话

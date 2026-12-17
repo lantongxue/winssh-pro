@@ -14,6 +14,8 @@ mod command_history;
 mod credential;
 mod db;
 mod desktop;
+#[cfg(target_os = "windows")]
+mod desktop_shortcut;
 mod docker;
 mod easytier;
 mod forward;
@@ -74,6 +76,28 @@ fn main() {
     if std::env::args().nth(1).as_deref() == Some("--restore-system-proxy") {
         if let Err(error) = clash::system_proxy::reconcile() {
             log::warn!("复原系统代理失败：{error:#}");
+            std::process::exit(1);
+        }
+        return;
+    }
+    // 安装器的 ExecAsOriginalUser 用退出码判断能否移除旧的公共快捷方式。
+    // 首次安装不为取图标建库，待还原的备份也留到正常启动时再处理。
+    #[cfg(target_os = "windows")]
+    if std::env::args().nth(1).as_deref() == Some("--install-desktop-shortcut") {
+        let style = if db::db_file_path().is_ok_and(|path| path.is_file())
+            && db::restored_db_file_path().is_ok_and(|path| !path.exists())
+        {
+            db::runtime()
+                .block_on(service::SettingService::open().load_ui_logo())
+                .unwrap_or_else(|error| {
+                    log::warn!("读不出应用图标偏好，按经典款创建快捷方式：{error:#}");
+                    Default::default()
+                })
+        } else {
+            Default::default()
+        };
+        if let Err(error) = desktop_shortcut::ensure(style) {
+            log::warn!("创建桌面快捷方式失败：{error:#}");
             std::process::exit(1);
         }
         return;
@@ -148,6 +172,13 @@ fn main() {
         // 全局代理要在第一条会话建起来之前就位：开窗之后主机面板上点一下就
         // 可能开始拨号，那时候再去读库已经晚了（见 `SettingService::prime`）。
         service::SettingService::open().prime();
+        #[cfg(target_os = "windows")]
+        cx.background_spawn(async {
+            if let Err(error) = desktop_shortcut::sync_current() {
+                log::warn!("同步桌面快捷方式图标失败：{error:#}");
+            }
+        })
+        .detach();
         #[cfg(target_os = "macos")]
         ui::apply_dock_icon();
         // 挑过的界面主题这会儿才灌进缓存：赶在第一扇窗之前写进主题，

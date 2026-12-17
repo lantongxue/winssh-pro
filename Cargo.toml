@@ -599,6 +599,14 @@ windows-sys = { version = "0.61", features = [
     "Win32_Security",
     "Win32_Security_Authorization",
 ] }
+# Windows 桌面快捷方式经 ShellLink COM 接口原地修改，保留目标与参数，只替换图标。
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Globalization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_UI_Shell",
+] }
 
 # 根包 `winssh-pro`（应用外壳）自己的依赖：全部经 `workspace = true` 继承上面
 # 那份钉子。随着后端逐层下沉到 `crates/*`，这里会逐步瘦身，最终只剩 UI / main /
@@ -693,8 +701,14 @@ objc2-foundation = { workspace = true }
 
 [target.'cfg(windows)'.dependencies]
 aws-lc-rs = { workspace = true }
+image = { workspace = true, features = ["ico"] }
+tempfile = { workspace = true }
 winreg = { workspace = true }
 windows-sys = { workspace = true }
+windows = { workspace = true }
+
+[target.'cfg(windows)'.dev-dependencies]
+windows = { workspace = true, features = ["Win32_UI_WindowsAndMessaging"] }
 
 [dev-dependencies]
 # 上层（服务层/助手/端口转发对话框）的测试要用 `winssh-ssh` 里那台进程内假

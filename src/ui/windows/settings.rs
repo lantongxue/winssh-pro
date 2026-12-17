@@ -166,6 +166,10 @@ fn persist_ui_logo(style: LogoStyle, cx: &mut App) {
         if let Err(error) = save.await {
             log::error!("应用图标偏好存不下去：{error:#}");
         }
+        #[cfg(target_os = "windows")]
+        if let Err(error) = crate::desktop_shortcut::sync_current() {
+            log::warn!("更新桌面快捷方式图标失败：{error:#}");
+        }
     })
     .detach();
 }
