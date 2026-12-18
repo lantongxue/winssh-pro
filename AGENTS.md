@@ -232,9 +232,9 @@ SeaORM 的异步操作跑在 `db::run` 桥接的应用级 tokio runtime 上，
 `refs/` 下的目录都是本仓库的 git 子模块（浅克隆），
 初次检出后执行 `git submodule update --init --recursive` 拉起。
 `Cargo.toml` 里 `refs/gpui-kit`（`crates/kit`）与 `refs/alacritty` 是 path 依赖，
-缺失时无法编译。gpui 本体不单独列 —— 它从 crates.io 的 `gpui-pre-*` 快照来
-（gpui-kit 发的，和它的 component/base 钉在同一个 zed commit 上），
-由 `gpui-kit` 一并带进来，自己再列一份就是两份不同的 gpui 类型，编不过。
+缺失时无法编译。gpui 本体不单独列 —— `gpui-kit` 1.0.0 统一钉住官方
+`gpui 0.3.0` 与平台层（外加本地 `vendor/gpui*` 补丁），由 `gpui-kit` 一并
+带进来，自己再列一份就是两份不同的 gpui 类型，编不过。
 
 ## 依赖补丁
 

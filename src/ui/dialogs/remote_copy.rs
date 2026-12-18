@@ -669,7 +669,7 @@ fn field_label(label: SharedString, cx: &App) -> impl IntoElement {
 }
 
 /// 标题行：青色的双向文件夹图标，说明这次复制 / 移动把条目从源搬到落点。
-fn render_header(mode: RemoteCopyMode, kind: RemoteTransferKind, cx: &App) -> impl IntoElement {
+fn render_header(mode: RemoteCopyMode, kind: RemoteTransferKind, cx: &App) -> impl IntoElement + use<> {
     let (title, note) = match (mode, kind) {
         (RemoteCopyMode::Session, _) => (t!("remote_copy.title"), t!("remote_copy.header_note")),
         (RemoteCopyMode::Directory, RemoteTransferKind::Copy) => (

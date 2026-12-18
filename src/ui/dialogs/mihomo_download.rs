@@ -833,7 +833,7 @@ impl MihomoDownloadDialog {
 }
 
 /// 顶部标题行：图标与主副标题。
-fn render_header(phase: &DownloadPhase, cx: &App) -> impl IntoElement {
+fn render_header(phase: &DownloadPhase, cx: &App) -> impl IntoElement + use<> {
     let teal = palette::teal();
     let (icon, title, subtitle) = match phase {
         DownloadPhase::Idle => (

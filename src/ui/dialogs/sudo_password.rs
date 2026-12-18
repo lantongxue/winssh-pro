@@ -195,7 +195,7 @@ impl Render for SudoPasswordDialog {
 
 /// 标题行：一个带色的小方块 + 标题，跟别的对话框同一套排法。绿色，与 SFTP
 /// 面板上提过权的那颗盾牌同色 —— 一眼认得出是同一件事。
-fn render_header(cx: &App) -> impl IntoElement {
+fn render_header(cx: &App) -> impl IntoElement + use<> {
     let tone = palette::green();
     h_flex()
         .items_center()

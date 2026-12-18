@@ -268,12 +268,11 @@ impl CommandHistoryView {
         self.apply_filter(cx);
 
         let service = self.service.clone();
-        cx.spawn(async move |_, _| {
+        crate::db::runtime().spawn(async move {
             if let Err(error) = service.delete(&id).await {
                 log::warn!("命令历史删不掉：{error:#}");
             }
-        })
-        .detach();
+        });
     }
 
     /// 清空这台主机的历史。界面先空掉，落库随后 —— 顺序和别处一致：
@@ -284,12 +283,11 @@ impl CommandHistoryView {
 
         let service = self.service.clone();
         let host_id = self.host_id.to_string();
-        cx.spawn(async move |_, _| {
+        crate::db::runtime().spawn(async move {
             if let Err(error) = service.clear_host(&host_id).await {
                 log::warn!("命令历史清不掉：{error:#}");
             }
-        })
-        .detach();
+        });
     }
 
     fn record_at(&self, row: usize) -> Option<&CommandRecord> {

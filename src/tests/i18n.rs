@@ -36,7 +36,18 @@
                         continue;
                     }
                     let locale = head.trim();
-                    let text = tail.trim().trim_matches(['"', '\'']).to_string();
+                    let raw = tail.trim();
+                    let text = if let Some(inner) =
+                        raw.strip_prefix('"').and_then(|s| s.strip_suffix('"'))
+                    {
+                        inner.replace("\\\"", "\"")
+                    } else if let Some(inner) =
+                        raw.strip_prefix('\'').and_then(|s| s.strip_suffix('\''))
+                    {
+                        inner.replace("''", "'")
+                    } else {
+                        raw.to_string()
+                    };
                     table
                         .entry(current.clone())
                         .or_default()

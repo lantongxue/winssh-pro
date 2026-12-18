@@ -29,7 +29,7 @@
 
 use gpui_kit::{
     App, Bounds, CursorStyle, Element, ElementId, Entity, Font, FontFeatures, FontStyle,
-    FontWeight, GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId, IntoElement,
+    FontWeight, GlobalElementId, Hitbox, HitboxBehavior, Hsla, InspectorElementId,
     LayoutId, Pixels, Point, Rgba, ShapedLine, SharedString, StrikethroughStyle, Style, TextAlign,
     TextRun, UnderlineStyle, Window, fill, outline, point, px, relative, size,
 };
@@ -788,7 +788,7 @@ impl Element for TerminalGridElement {
                         color.a *= alpha;
                         window.paint_quad(fill(*rect, color));
                     }
-                    boxdraw::Ink::Path(path) => window.paint_path(path.clone(), native.color),
+                    boxdraw::Ink::Path { path, .. } => window.paint_path(path.clone(), native.color),
                 }
             }
         }
@@ -888,13 +888,6 @@ impl Element for TerminalGridElement {
     }
 }
 
-impl IntoElement for TerminalGridElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
 
 /// 一个格子左上角的像素位置。横向取整，理由同上面那条缝。
 fn cell_origin(at: GridPoint, bounds: &TerminalBounds) -> Point<Pixels> {

@@ -272,7 +272,7 @@ impl HostTrustDialog {
 
 /// 标题行：盾牌图标 + 标题。首次连接是琥珀色的"确认身份"，
 /// 密钥变更是危险色的"密钥已变更"。
-fn render_header(changed: bool, cx: &App) -> impl IntoElement {
+fn render_header(changed: bool, cx: &App) -> impl IntoElement + use<> {
     let (icon, accent, title, subtitle) = if changed {
         (
             AppIcon::ShieldAlert,

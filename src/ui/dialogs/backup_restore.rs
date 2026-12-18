@@ -497,7 +497,7 @@ impl BackupRestoreDialog {
 }
 
 /// 对话框头部。
-fn render_header(cx: &App) -> impl IntoElement {
+fn render_header(cx: &App) -> impl IntoElement + use<> {
     h_flex()
         .items_center()
         .gap(px(10.))

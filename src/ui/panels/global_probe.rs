@@ -1953,14 +1953,13 @@ impl GlobalProbePanel {
                                                 .ghost()
                                                 .xsmall()
                                                 .icon(AppIcon::Trash)
-                                                .on_click(cx.listener(move |this, _, window, cx| {
+                                                .on_click(cx.listener(move |this, _, _, cx| {
                                                     cx.stop_propagation();
                                                     let svc = this.service.clone();
                                                     let del_id = id_del.clone();
-                                                    cx.spawn_in(window, async move |_, _| {
+                                                    crate::db::runtime().spawn(async move {
                                                         let _ = svc.remove_net_probe(&del_id).await;
-                                                    })
-                                                    .detach();
+                                                    });
                                                 })),
                                             ),
                                     ),
@@ -2304,13 +2303,12 @@ impl GlobalProbePanel {
                                         ))
                                         .checked(rule.enabled)
                                         .small()
-                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                        .on_click(cx.listener(move |this, _, _, _| {
                                             let svc = this.service.clone();
                                             let id = rule_id.clone();
-                                            cx.spawn_in(window, async move |_, _| {
+                                            crate::db::runtime().spawn(async move {
                                                 let _ = svc.toggle_alert_rule(&id).await;
-                                            })
-                                            .detach();
+                                            });
                                         })),
                                     )
                             })),

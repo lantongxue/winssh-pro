@@ -109,12 +109,9 @@ anyhow = "1"
 #     gpui_kit::platform   平台层，`gpui_kit::application()` 从这儿来
 #     gpui_kit::init(cx)   一次把上面这些都初始化掉
 #
-# 不再单独列 gpui。zed 的 gpui 一族由 gpui-kit 按 `gpui-pre-*` 的名字整套发到
-# crates.io（`gpui` → `gpui-pre`、`gpui_platform` → `gpui-pre-platform`，同一个
-# zed commit 同一个版本号），component 与 base 都钉在那份快照上 —— 自己再列一份
-# 就是两份不同的 gpui 类型，编不过。整组版本由门面 crate 钉住，这里少一处能钉歪
-# 的地方；gpui-kit 这一行是 caret 需求，快照版本（当前 `=0.3.12`）由门面 crate
-# 自己钉死，跟新快照就是改这里的版本号再 `cargo update`。
+# 不再单独列 gpui。v1.0.0 的 gpui-kit 统一钉住官方 GPUI 0.3.0、平台层和
+# gpui-fast 0.1.23，component 与 base 都使用同一组类型。应用只通过门面 crate
+# 取得这些类型，避免再引入第二份不兼容的 GPUI。
 # `tree-sitter-languages` 一次打开组件库里全部 35 种语法（bash/shell、python、rust、
 # go、c/c++、js/ts、json/yaml/toml、sql、markdown…… 见 refs/gpui-kit 的
 # `crates/component/Cargo.toml`）。不开任何语法 feature 时，编辑器的 `.language(..)`
@@ -122,15 +119,14 @@ anyhow = "1"
 # 才真的高亮。代价是这些语法的 tree-sitter 语法是 C crate，首次要多编一会儿、二进制
 # 大几 MB —— 想瘦身就把这一行换成精选子集（如只留 tree-sitter-bash / -python / -yaml…），
 # 未知语言本就优雅退化为纯文本，改不改都不影响正确性。
-gpui-kit = { path = "refs/gpui-kit/crates/kit", version = "0.9.1", features = ["tree-sitter-languages"] }
+gpui-kit = { path = "refs/gpui-kit/crates/kit", version = "1.0.0", features = ["tree-sitter-languages"] }
 
 # 帧率浮层（设置里那个"FPS 监控"开关点亮的那块 HUD）。读数来自 gpui 自己的
 # 帧追踪（`gpui::FrameTimingCollector`），量的是框架真正花在 `Window::draw`
 # 里的时间，不是从外面估的；GPU / CPU / 内存那三行按平台各自的按进程计数器读，
-# 不要 SDK 也不要提权。和 gpui-kit 同一个仓库、同一个版本号，因此钉在同一份
-# `gpui-pre` 快照上 —— 这是它能用的前提：换一份 gpui 就是两套不兼容的 `Window`
-# 类型，报错还只说类型对不上，不说版本。走本地检出与 gpui-kit 一致。
-gpui-fps = { path = "refs/gpui-kit/crates/fps", version = "0.9.1" }
+# 不要 SDK 也不要提权。和 gpui-kit 同一个仓库、同一个版本号，因此使用同一份官方
+# GPUI 依赖 —— 这是它能与应用共享 `Window` 类型的前提。
+gpui-fps = { path = "refs/gpui-kit/crates/fps", version = "1.0.0" }
 
 # 终端内核。VT 解析、屏幕缓冲、滚动回卷与 PTY 都由 alacritty 提供。
 # 用的是 zed 的那个 fork，rev 与 `refs/zed` 自己钉的一致（见 refs/alacritty）：
@@ -764,30 +760,21 @@ flate2 = { workspace = true }
 #   `[patch.crates-io]` 不再指它们；目录留档待删。剩下的精确锁
 #   （argon2/blake2/pkcs1/rsa 的 rc 版）不在 russh 链上，图解得开。
 #
-# 最后两处是 GPUI 本体（gpui-kit 钉的 `=0.3.12` 快照），给它补一档"应用给的光标
-# 位图"：RDP 的远端光标要当成真正的系统光标用（反色、隐藏、零延迟跟手），
-# 而 GPUI 只有一张固定的 `CursorStyle` 表。`vendor/gpui-pre` 加接口（按 hitbox
-# 登记一张光标图，平台不支持时退回样式），`vendor/gpui-pre-windows` 用
-# `CreateIconIndirect` 落地。理由与逐文件改动见两边的 PATCHES.md。gpui-kit 升
-# GPUI 版本时这两份要跟着重做 —— 版本对不上时 patch 不生效，应用侧用到的新接口
-# 会直接编译报错，不会静默退回。
+# gpui-kit 1.0.0 改用官方 GPUI 0.3.0。应用仍需要远端光标位图与托盘窗口隐藏，
+# 但这两个接口还没有进入官方 GPUI，所以补丁从旧的 gpui-pre 快照迁移到官方包：
+# `vendor/gpui`、`vendor/gpui_platform_windows`、`vendor/gpui_platform_macos`、
+# `vendor/gpui_platform_linux`。Windows 用 `CreateIconIndirect` + `SW_HIDE`，
+# macOS 用 `orderOut:`，Linux X11 用 `unmap_window` + 合成 `UnmapNotify`，
+# Wayland 用 `WgpuRenderer::unconfigure_surface` + 拆建 `wl_surface`/`xdg_toplevel`；
+# 不具备能力的平台（Headless / Web）保留默认回退。逐文件说明见各目录的 PATCHES.md。
 #
-# 同一批快照上还有第二处补丁：**窗口隐藏**。托盘要"关窗缩起来、会话还连着"，
-# 就得能把窗从屏幕上拿掉而不销毁它 —— GPUI 原来只有 `minimize_window`，那个
-# 还占着任务栏，语义不对。`vendor/gpui-pre` 在 `PlatformWindow` 上加
-# `hide_window`/`show_window`（带默认空实现，平台不支持就什么都不做，另以
-# `Platform::supports_window_hiding` 说明），三份平台层各自落地：Windows 用
-# `SW_HIDE`，macOS 用 `orderOut:`，X11 用 `unmap_window` + 合成 `UnmapNotify`，
-# Wayland 用 `WgpuRenderer::unconfigure_surface` + 销毁 `xdg_toplevel`/`wl_surface`
-# 并在 `show_window` 时重建再 `replace_surface`。Headless 如实回答 `false`。
-# 同样见各份 PATCHES.md。
+# v1.0.0 的两个宏包仍含有 Rust 1.100 才稳定的 `str::trim_prefix`，本机工具链为
+# Rust 1.98，因此 `vendor/gpui-macros` 与 `vendor/gpui-pre-macros` 只做兼容性替换，
+# 详见对应 PATCHES.md。
 #
-# 还有一处与上面都无关：`vendor/block`（0.1.6）。macOS 平台层经 cocoa / metal /
-# core-video 拖进来的 `block` 把一个 extern static 声明成空 enum，每次构建都报
-# "will be rejected by a future version of Rust"（`uninhabited_static`）。0.1.6 是
-# 最后一版，补丁只把那个空 enum 换成零尺寸的不透明结构体，见它的 PATCHES.md。
+# 官方 GPUI 0.3.0 的 macOS 平台层已彻底迁到 objc2 / block2，不再拖进旧版
+# `block 0.1.6`，原 `vendor/block` 补丁已退役移除。
 [patch.crates-io]
-block = { path = "vendor/block" }
 vnc-rs = { path = "vendor/vnc-rs" }
 ironrdp-connector = { path = "vendor/ironrdp-connector" }
 # RemoteFX progressive 解码是滚动时 CPU 的大头（实测采样：标量 DWT + BTreeMap
@@ -800,10 +787,12 @@ ironrdp-graphics = { path = "vendor/ironrdp-graphics" }
 # 输出逐字节不变（5.1ms/帧）。上游同一处改动挂在 Devolutions/IronRDP#2216 未合并，
 # 合并发版后这份副本就该撤掉。理由与验证见 vendor/ironrdp-egfx/PATCHES.md。
 ironrdp-egfx = { path = "vendor/ironrdp-egfx" }
-gpui-pre = { path = "vendor/gpui-pre" }
-gpui-pre-windows = { path = "vendor/gpui-pre-windows" }
-gpui-pre-macos = { path = "vendor/gpui-pre-macos" }
-gpui-pre-linux = { path = "vendor/gpui-pre-linux" }
+gpui = { path = "vendor/gpui" }
+gpui-macros = { path = "vendor/gpui-macros" }
+gpui-pre-macros = { path = "vendor/gpui-pre-macros" }
+gpui_platform_windows = { path = "vendor/gpui_platform_windows" }
+gpui_platform_macos = { path = "vendor/gpui_platform_macos" }
+gpui_platform_linux = { path = "vendor/gpui_platform_linux" }
 
 # 依赖全部按发布级优化编译。gpui 与 alacritty_terminal 是每一帧真正在跑的代码，
 # dev 默认的 opt-level=0 会让它们慢出一个数量级 —— 界面卡、CPU 占用高，多半就是

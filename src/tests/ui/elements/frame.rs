@@ -6,7 +6,7 @@
     use winssh_desktop::{DesktopFrame, TiledFrame};
 
     struct ScrollHarness {
-        frame: Arc<DesktopFrame>,
+        frame: Option<Arc<DesktopFrame>>,
         display: Rc<Cell<Option<Bounds<Pixels>>>>,
         scroll: ScrollHandle,
         cursor: Option<FrameCursor>,
@@ -15,7 +15,7 @@
     impl ScrollHarness {
         fn new(frame: Arc<DesktopFrame>, display: Rc<Cell<Option<Bounds<Pixels>>>>) -> Self {
             Self {
-                frame,
+                frame: Some(frame),
                 display,
                 scroll: ScrollHandle::new(),
                 cursor: None,
@@ -25,13 +25,17 @@
 
     impl Render for ScrollHarness {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-            let mut frame = FrameElement::new(self.frame.clone(), self.display.clone());
-            if let Some(cursor) = self.cursor.clone() {
-                frame = frame.with_cursor(cursor);
+            let mut content = div().w(px(200.)).h(px(150.));
+            if let Some(desktop_frame) = self.frame.clone() {
+                let mut frame = FrameElement::new(desktop_frame, self.display.clone());
+                if let Some(cursor) = self.cursor.clone() {
+                    frame = frame.with_cursor(cursor);
+                }
+                content = content.child(frame);
             }
             scrollable_frame(
                 div().w(px(100.)).h(px(80.)),
-                div().w(px(200.)).h(px(150.)).child(frame),
+                content,
                 &self.scroll,
                 "frame-test-scroll",
                 "frame-test-scrollbar",
@@ -42,7 +46,7 @@
     fn draw(cx: &mut VisualTestContext) {
         cx.run_until_parked();
         cx.update(|window, cx| {
-            _ = window.draw(cx);
+            window.draw(cx).clear(cx);
         });
     }
 
@@ -59,12 +63,12 @@
         for _ in 0..20 {
             let next = Arc::new(RenderImage::new(vec![Frame::new(RgbaImage::new(200, 150))]));
             view.update(cx, |view, cx| {
-                let mut current = Some(match &*view.frame {
-                    DesktopFrame::Whole(image) => image.clone(),
-                    DesktopFrame::Tiled(_) => unreachable!("整帧 harness"),
+                let mut current = Some(match view.frame.as_deref() {
+                    Some(DesktopFrame::Whole(image)) => image.clone(),
+                    _ => unreachable!("整帧 harness"),
                 });
                 replace_image(&mut current, Some(next.clone()), cx);
-                view.frame = Arc::new(current.unwrap().into());
+                view.frame = Some(Arc::new(current.unwrap().into()));
                 cx.notify();
             });
             draw(cx);
@@ -78,8 +82,14 @@
         cx.update(|_, cx| replace_image(&mut Some(old.clone()), Some(old.clone()), cx));
         cx.run_until_parked();
         cx.update(|window, _| assert!(window.has_image_atlas_entry(&old)));
-        cx.update(|_, cx| replace_image(&mut Some(old.clone()), None, cx));
-        cx.run_until_parked();
+        // GPUI 0.3 保护当前帧正在显示的图集项不被当场拔掉；断开清空画面后再画一帧即回收。
+        view.update(cx, |view, cx| {
+            let mut current = Some(old.clone());
+            replace_image(&mut current, None, cx);
+            view.frame = None;
+            cx.notify();
+        });
+        draw(cx);
         cx.update(|window, _| assert!(!window.has_image_atlas_entry(&old)));
     }
 
@@ -109,9 +119,9 @@
             TiledFrame::new(512, 512, Arc::new(next_tiles.clone())).unwrap().into(),
         ));
         view.update(cx, |view, cx| {
-            let mut current = Some(view.frame.clone());
+            let mut current = view.frame.clone();
             replace_frame(&mut current, Some(second), cx);
-            view.frame = current.unwrap();
+            view.frame = current;
             cx.notify();
         });
         draw(cx);
@@ -124,12 +134,12 @@
         });
         // 会话收摊：全部格子释放。
         view.update(cx, |view, cx| {
-            let mut current = Some(view.frame.clone());
+            let mut current = view.frame.clone();
             replace_frame(&mut current, None, cx);
-            view.frame = current.unwrap_or_else(|| Arc::new(DesktopFrame::Whole(tile())));
+            view.frame = current;
             cx.notify();
         });
-        cx.run_until_parked();
+        draw(cx);
         cx.update(|window, _| {
             for tile in next_tiles.iter() {
                 assert!(!window.has_image_atlas_entry(tile));

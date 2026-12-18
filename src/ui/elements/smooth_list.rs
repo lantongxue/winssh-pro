@@ -226,14 +226,6 @@ pub struct SmoothListPrepaintState {
     ongoing_scroll: Rc<RefCell<OngoingScroll>>,
 }
 
-impl IntoElement for SmoothListElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 impl Element for SmoothListElement {
     type RequestLayoutState = ();
     type PrepaintState = SmoothListPrepaintState;

@@ -141,21 +141,22 @@ impl CredentialVaultWindow {
             cx.new(|cx| Root::new(shell, window, cx))
         });
 
-        let handle = match opened {
-            Ok(handle) => handle,
-            Err(error) => {
-                log::error!("打开保险箱窗口失败：{error:#}");
-                return;
+        // GPUI 0.3 的开窗请求是异步的。任务必须 detach，否则函数返回时会取消开窗。
+        cx.spawn(async move |cx| {
+            match opened.await {
+                Ok(handle) => {
+                    _ = handle.update(cx, |_, window, cx| {
+                        window.activate_window();
+                        window.set_window_title(&t!("vault_window.window_title"));
+                        // 系统深浅设置在 Linux 上是开窗之后才送达的，订阅之后补上。
+                        crate::ui::observe_appearance(window, cx).detach();
+                    });
+                    cx.update(|cx| cx.set_global(OpenVaultWindow(handle)));
+                }
+                Err(error) => log::error!("打开保险箱窗口失败：{error:#}"),
             }
-        };
-
-        _ = handle.update(cx, |_, window, cx| {
-            window.activate_window();
-            window.set_window_title(&t!("vault_window.window_title"));
-            // 系统深浅设置在 Linux 上是开窗之后才送达的，订阅之后补上。
-            crate::ui::observe_appearance(window, cx).detach();
-        });
-        cx.set_global(OpenVaultWindow(handle));
+        })
+        .detach();
     }
 
     fn new(service: CredentialService, window: &mut Window, cx: &mut Context<Self>) -> Self {

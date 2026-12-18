@@ -394,14 +394,6 @@ impl Element for FrameElement {
     }
 }
 
-impl IntoElement for FrameElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
-        self
-    }
-}
-
 /// 逐格画 tile 帧。没变的格子复用同一张图，GPUI 图集按 id 命中，
 /// 不重传纹理。
 ///

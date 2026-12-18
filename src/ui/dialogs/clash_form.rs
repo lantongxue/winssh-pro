@@ -102,7 +102,7 @@ fn field_label(label: SharedString, cx: &App) -> impl IntoElement {
 }
 
 /// 标题行：图标 + 名称 + 副标题（原型那个圆角图标 + 两行字的头）。
-fn render_header(title: SharedString, cx: &App) -> impl IntoElement {
+fn render_header(title: SharedString, cx: &App) -> impl IntoElement + use<> {
     h_flex()
         .items_center()
         .gap(px(10.))

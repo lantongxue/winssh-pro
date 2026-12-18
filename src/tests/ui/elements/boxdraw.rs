@@ -14,15 +14,10 @@
         };
         for i in ink {
             match i {
-                Ink::Rect(b) | Ink::Shade(b, _) => {
+                Ink::Rect(b) | Ink::Shade(b, _) | Ink::Path { bounds: b, .. } => {
                     let (x, y) = (b.origin.x.as_f32(), b.origin.y.as_f32());
                     visit(x, y);
                     visit(x + b.size.width.as_f32(), y + b.size.height.as_f32());
-                }
-                Ink::Path(p) => {
-                    for v in &p.vertices {
-                        visit(v.xy_position.x.as_f32(), v.xy_position.y.as_f32());
-                    }
                 }
             }
         }

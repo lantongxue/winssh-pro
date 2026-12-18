@@ -515,8 +515,8 @@ impl RenderOnce for ClashNodeCard {
                             .gap_1p5()
                             .when(!flags.is_empty(), |this| {
                                 // Windows/Linux 缺带国旗的系统字体，指名打包的
-                                // Twemoji（COLR v0，渲染端配套补丁见
-                                // `vendor/gpui-pre-windows/PATCHES.md` 补丁二）；
+                                // Twemoji（COLR v0，渲染端回归单测见
+                                // `vendor/gpui_platform_windows/PATCHES.md` 补丁二）；
                                 // macOS 不指名，系统 Apple Color Emoji 本来就
                                 // 有彩色国旗（见 `assets::flag_emoji_font_family`）。
                                 this.child(

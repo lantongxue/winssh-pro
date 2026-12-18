@@ -1167,19 +1167,18 @@ impl TerminalPanel {
     ///
     /// 落库是异步的，也可能失败（库文件没了、盘满了）。失败只记日志，不弹通知：
     /// 用户正在敲下一条命令，一条历史没记上不值得打断他。
-    fn record_commands(&self, runs: Vec<CommandRun>, cx: &mut Context<Self>) {
+    fn record_commands(&self, runs: Vec<CommandRun>, _cx: &mut Context<Self>) {
         let Some(history) = self.history.clone() else {
             return;
         };
         let host_id = self.host.id.to_string();
-        cx.spawn(async move |_, _| {
+        crate::db::runtime().spawn(async move {
             for run in runs {
                 if let Err(error) = history.record(&host_id, run).await {
                     log::warn!("命令历史落库失败：{error:#}");
                 }
             }
-        })
-        .detach();
+        });
     }
 
     /// 焦点落在哪一半，哪一半就是活动的。

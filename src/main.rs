@@ -47,8 +47,7 @@ mod zmodem;
 
 use gpui_kit::component::{Root, TitleBar};
 use gpui_kit::{
-    AppContext as _, Bounds, Entity, Focusable as _, WindowBounds, WindowKind, WindowOptions, px,
-    size,
+    AppContext as _, Bounds, Focusable as _, WindowBounds, WindowKind, WindowOptions, px, size,
 };
 
 use std::borrow::Cow;
@@ -162,7 +161,7 @@ fn main() {
         // 国旗字体要在开窗前注册：`add_fonts` 得赶在第一帧文本排版之前，
         // 晚了那一帧就会按缺字形画。注册失败不拦启动 —— 代价只是国旗
         // 那几个字形回退成系统画法（字体见 `assets::FLAG_EMOJI_FONT`，
-        // 渲染端配套补丁见 `vendor/gpui-pre-windows/PATCHES.md` 补丁二）。
+        // 渲染端回归单测见 `vendor/gpui_platform_windows/PATCHES.md` 补丁二）。
         if let Err(error) = cx
             .text_system()
             .add_fonts(vec![Cow::Borrowed(FLAG_EMOJI_FONT)])
@@ -228,71 +227,71 @@ fn main() {
             ..TitleBar::window_options()
         };
 
-        let mut workspace_handle: Option<Entity<Workspace>> = None;
-        let window = cx
-            .open_window(options, |window, cx| {
-                let workspace = cx.new(|cx| Workspace::new(window, cx));
-                workspace_handle = Some(workspace.clone());
-                // 每个窗口的第一层必须是 Root，它承载对话框、通知与侧板。
-                cx.new(|cx| Root::new(workspace, window, cx))
-            })
-            .expect("打开主窗口失败");
+        // GPUI 0.3 的窗口请求是异步的。Kit 门面同时负责包裹 Root，返回的
+        // Workspace 句柄在任务完成后再用于设置初始焦点。
+        let opened = gpui_kit::open_window(options, cx, |window, cx| {
+            cx.new(|cx| Workspace::new(window, cx))
+        });
 
-        let workspace_handle = workspace_handle.expect("窗口已打开但 Workspace 句柄未捕获");
+        cx.spawn(async move |cx| {
+            let (any_window, workspace_handle) = opened.await.expect("打开主窗口失败");
+            let window = any_window
+                .downcast::<Root>()
+                .expect("Kit 窗口根视图类型不正确");
+            let main_window_id = window.window_id();
 
-        window
-            .update(cx, |_, window, cx| {
-                window.activate_window();
-                window.set_window_title("WinSSH Pro");
-                // 系统深浅设置在 Linux 上是开窗之后才送达的，订阅之后补上。
-                ui::observe_appearance(window, cx).detach();
-                // 点关闭时先问一句：缩到托盘还是真退出。这条判断与标题栏那个
-                // × 共用（见 `tray::handle_close_request`），两条路各写一遍迟早
-                // 会走岔。
-                window.on_window_should_close(cx, tray::handle_close_request);
-                cx.on_release(|_, cx| {
-                    // 退出之前先把 mihomo 与系统代理收掉。这条路径上来不及等
-                    // 会话线程自己收尾，理由见 `clash::runtime::shutdown`。
-                    clash::runtime::shutdown();
-                    cx.quit()
+            // 关闭主窗口时（哪怕设置、保险箱等次级窗口仍开着）一并收尾并退出，
+            // 与旧版挂在主窗口 Root 上的 `on_release` 行为保持一致。
+            cx.update(|cx| {
+                cx.on_window_closed(move |cx, closed_id| {
+                    if closed_id == main_window_id || cx.windows().is_empty() {
+                        // 退出之前先把 mihomo 与系统代理收掉。这条路径上来不及等
+                        // 会话线程自己收尾，理由见 `clash::runtime::shutdown`。
+                        clash::runtime::shutdown();
+                        cx.quit();
+                    }
                 })
                 .detach();
-            })
-            .expect("初始化主窗口失败");
+            });
 
-        // 托盘图标。窗口已经开好之后才建是 `tray-icon` 的要求：macOS 上
-        // 图标必须在事件循环已经在跑的时候建（此刻 GPUI 的 run 回调已进入
-        // `applicationDidFinishLaunching`）；Linux 上走 ksni（D-Bus），
-        // X11 与 Wayland 均支持托盘图标与关窗缩托盘驻留后台，见 `src/tray/mod.rs`。
-        tray::install(cx, window);
+            window
+                .update(cx, |_, window, cx| {
+                    window.activate_window();
+                    window.set_window_title("WinSSH Pro");
+                    // 系统深浅设置在 Linux 上是开窗之后才送达的，订阅之后补上。
+                    ui::observe_appearance(window, cx).detach();
+                    // 点关闭时先问一句：缩到托盘还是真退出。这条判断与标题栏那个
+                    // × 共用（见 `tray::handle_close_request`），两条路各写一遍迟早
+                    // 会走岔。
+                    window.on_window_should_close(cx, tray::handle_close_request);
+                })
+                .expect("初始化主窗口失败");
 
-        // 又有人启动了一份：把这一扇窗口唤到前面来。走的是托盘那条"显示主窗口"
-        // 的同一条路（`tray::show_main_window`），缩在托盘里也能叫出来。
-        if let Some(wakes) = wakes {
-            cx.spawn(async move |cx| {
-                single_instance::wake_back(wakes, window, cx, tray::show_main_window).await;
-            })
-            .detach();
-        }
+            // 托盘图标必须在窗口已经打开、事件循环已经运行时创建。
+            cx.update(|cx| tray::install(cx, window));
 
-        // 把键盘焦点落到 Workspace 上。这一步在 macOS 上尤其关键：
-        // `activate_window` 是 `makeKeyAndOrderFront:`，它让窗口成为键窗口，
-        // 但 GPUI 的焦点树是另一回事 —— 没有哪个 `FocusHandle` 被选中，
-        // `on_action` 注册的快捷键就收不到按键。tty7 在 `Tty7App` 构造的
-        // 最后调 `focus_active` 做的也是同一件事。
-        //
-        // `defer` 是必须的：此刻整棵树还没画过，焦点句柄还没进这一帧的焦点树。
-        let focus_handle = workspace_handle.read(cx).focus_handle(cx).clone();
-        window
-            .update(cx, |_, window, cx| {
-                window.defer(cx, move |window, cx| {
-                    window.focus(&focus_handle, cx);
-                    // 焦点落定之后再看一眼有没有新版本：早于这一帧弹窗的话，
-                    // 窗口本身还没画出来，弹层会挂在半路上。
-                    maybe_check_for_updates(cx);
-                });
-            })
-            .expect("设置初始焦点失败");
+            // 又有人启动了一份：把这一扇窗口唤到前面来。走的是托盘那条"显示主窗口"
+            // 的同一路径，缩在托盘里也能叫出来。
+            if let Some(wakes) = wakes {
+                cx.spawn(async move |cx| {
+                    single_instance::wake_back(wakes, window, cx, tray::show_main_window).await;
+                })
+                .detach();
+            }
+
+            // 把键盘焦点落到 Workspace 上。此刻整棵树还没画过，所以必须 defer。
+            let focus_handle =
+                cx.update(|cx| workspace_handle.read(cx).focus_handle(cx).clone());
+            window
+                .update(cx, |_, window, cx| {
+                    window.defer(cx, move |window, cx| {
+                        window.focus(&focus_handle, cx);
+                        maybe_check_for_updates(cx);
+                    });
+                })
+                .expect("设置初始焦点失败");
+        })
+        .detach();
     });
 }
 

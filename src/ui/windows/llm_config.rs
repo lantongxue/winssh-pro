@@ -340,20 +340,20 @@ impl LlmConfigWindow {
             cx.new(|cx| Root::new(shell, window, cx))
         });
 
-        let handle = match opened {
-            Ok(handle) => handle,
-            Err(error) => {
-                log::error!("打开大模型配置窗口失败：{error:#}");
-                return;
+        cx.spawn(async move |cx| {
+            match opened.await {
+                Ok(handle) => {
+                    _ = handle.update(cx, |_, window, cx| {
+                        window.activate_window();
+                        window.set_window_title(&t!("llm_config.window_title"));
+                        crate::ui::observe_appearance(window, cx).detach();
+                    });
+                    cx.update(|cx| cx.set_global(ActiveLlmConfigWindow(handle)));
+                }
+                Err(error) => log::error!("打开大模型配置窗口失败：{error:#}"),
             }
-        };
-
-        _ = handle.update(cx, |_, window, cx| {
-            window.activate_window();
-            window.set_window_title(&t!("llm_config.window_title"));
-            crate::ui::observe_appearance(window, cx).detach();
-        });
-        cx.set_global(ActiveLlmConfigWindow(handle));
+        })
+        .detach();
     }
 
     pub(crate) fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {

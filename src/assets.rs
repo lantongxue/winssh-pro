@@ -21,7 +21,7 @@ use crate::service::ui_logo::LogoStyle;
 /// 刻意的：gpui 的彩色 emoji 光栅化在 Windows 上只认 COLR（CBDT 位图
 /// 的 Noto Color Emoji 打进来会画成空白），而这份恰好是 Firefox 自己
 /// 在 Windows 上用的那份。渲染端原本画不出"纯 COLR"字形（空轮廓算出
-/// 零包围盒被跳过），补丁见 `vendor/gpui-pre-windows/PATCHES.md` 补丁二。
+/// 零包围盒被跳过），回归单测见 `vendor/gpui_platform_windows/PATCHES.md` 补丁二。
 ///
 /// macOS 不用它：系统的 Apple Color Emoji 自带彩色国旗，保持系统
 /// 默认的回退链就好 —— 要不要指名这个 family，用 [`flag_emoji_font_family`]

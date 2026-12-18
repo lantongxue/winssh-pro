@@ -363,7 +363,7 @@ impl ZmodemTransferDialog {
 }
 
 /// 标题行：方向图标 + 标题。
-fn render_header(receive: bool, cx: &App) -> impl IntoElement {
+fn render_header(receive: bool, cx: &App) -> impl IntoElement + use<> {
     let accent = palette::green();
     h_flex()
         .items_center()

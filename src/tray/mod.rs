@@ -2,7 +2,7 @@
 //!
 //! 托盘管的是**把窗口藏起来**这件事：图标、右键菜单、菜单项落到窗口上的动作。
 //! "藏起来"本身不在这一层 —— 它在 GPUI 的平台上（`Window::hide_window`），
-//! 见 `vendor/gpui-pre/PATCHES.md` 的补丁二。
+//! 见 `vendor/gpui/PATCHES.md` 的补丁二。
 //!
 //! ## 为什么关窗能缩进来、会话还不断
 //!
@@ -21,7 +21,7 @@
 //! - X11 经 ICCCM `UnmapWindow` + 合成 `UnmapNotify` 撤回窗口；
 //! - Wayland 先通过 `WgpuRenderer::unconfigure_surface` 释放 swapchain（保留
 //!   GPU 设备与图集），再销毁 `xdg_toplevel` / `wl_surface`，从托盘唤回时重建
-//!   表面并 `replace_surface`（见 `vendor/gpui-pre-linux/PATCHES.md`）。
+//!   表面并 `replace_surface`（见 `vendor/gpui_platform_linux/PATCHES.md`）。
 //!
 //! 只有无显示服务器的 Headless 平台或托盘图标本身建不起来时，[`handle_close_request`]
 //! 才放行直接关闭，避免把窗口藏进没有入口召回的黑洞。

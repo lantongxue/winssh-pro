@@ -257,7 +257,7 @@ fn describe(mode: u32) -> SharedString {
 }
 
 /// 标题行。盾牌那个图标在原型里是黄色的（配置类）。
-fn render_header(cx: &App) -> impl IntoElement {
+fn render_header(cx: &App) -> impl IntoElement + use<> {
     let tone: Hsla = palette::idle(cx);
     h_flex()
         .items_center()

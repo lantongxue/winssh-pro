@@ -520,7 +520,7 @@ fn field_label(label: SharedString, cx: &App) -> impl IntoElement {
 }
 
 /// 标题：图标 + 文档里那段标题。
-fn render_header(title: SharedString, cx: &App) -> impl IntoElement {
+fn render_header(title: SharedString, cx: &App) -> impl IntoElement + use<> {
     h_flex()
         .gap_2()
         .items_center()

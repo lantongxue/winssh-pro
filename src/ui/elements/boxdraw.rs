@@ -29,7 +29,95 @@ use gpui_kit::{Bounds, Pixels, Point, point, px, size};
 pub(crate) enum Ink {
     Rect(Bounds<Pixels>),
     Shade(Bounds<Pixels>, f32),
-    Path(gpui_kit::Path<Pixels>),
+    Path {
+        path: gpui_kit::Path,
+        /// GPUI 0.3 构造完的路径不公开顶点；测试期在落点时顺手记下真实顶点
+        /// 包围盒，供边界与不越格断言校验，非测试构建零额外开销。
+        #[cfg(test)]
+        bounds: Bounds<Pixels>,
+    },
+}
+
+/// 构造填充路径；测试期同时追踪实际提交过的顶点/曲线中点包围盒。
+struct PathCollector {
+    builder: gpui_kit::PathBuilder,
+    #[cfg(test)]
+    current: Point<Pixels>,
+    #[cfg(test)]
+    extents: (f32, f32, f32, f32),
+}
+
+impl PathCollector {
+    fn fill() -> Self {
+        Self {
+            builder: gpui_kit::PathBuilder::fill(),
+            #[cfg(test)]
+            current: point(px(0.), px(0.)),
+            #[cfg(test)]
+            extents: (f32::MAX, f32::MIN, f32::MAX, f32::MIN),
+        }
+    }
+
+    #[cfg(test)]
+    fn visit(&mut self, pt: Point<Pixels>) {
+        let (x, y) = (pt.x.as_f32(), pt.y.as_f32());
+        self.extents.0 = self.extents.0.min(x);
+        self.extents.1 = self.extents.1.max(x);
+        self.extents.2 = self.extents.2.min(y);
+        self.extents.3 = self.extents.3.max(y);
+    }
+
+    fn move_to(&mut self, to: Point<Pixels>) {
+        self.builder.move_to(to);
+        #[cfg(test)]
+        {
+            self.current = to;
+            self.visit(to);
+        }
+    }
+
+    fn line_to(&mut self, to: Point<Pixels>) {
+        self.builder.line_to(to);
+        #[cfg(test)]
+        {
+            self.current = to;
+            self.visit(to);
+        }
+    }
+
+    fn curve_to(&mut self, to: Point<Pixels>, ctrl: Point<Pixels>) {
+        self.builder.curve_to(to, ctrl);
+        #[cfg(test)]
+        {
+            // 二次贝塞尔中点 (P0 + 2*C + P1) / 4 落在真实曲线上，用来校验弧顶位置。
+            let mid = point(
+                px(0.25 * self.current.x.as_f32()
+                    + 0.5 * ctrl.x.as_f32()
+                    + 0.25 * to.x.as_f32()),
+                px(0.25 * self.current.y.as_f32()
+                    + 0.5 * ctrl.y.as_f32()
+                    + 0.25 * to.y.as_f32()),
+            );
+            self.visit(mid);
+            self.visit(to);
+            self.current = to;
+        }
+    }
+
+    fn finish(self, context: &'static str) -> Ink {
+        let path = self.builder.build().expect(context);
+        Ink::Path {
+            path,
+            #[cfg(test)]
+            bounds: Bounds::new(
+                point(px(self.extents.0), px(self.extents.2)),
+                size(
+                    px((self.extents.1 - self.extents.0).max(0.)),
+                    px((self.extents.3 - self.extents.2).max(0.)),
+                ),
+            ),
+        }
+    }
 }
 
 /// 这个字符能不能自绘；能的话给出该画的几笔。
@@ -294,28 +382,20 @@ impl Cell {
         const SEGS: usize = 3;
         const INNER_PTS: usize = 4;
         let step = std::f32::consts::FRAC_PI_2 / SEGS as f32;
-        let mut path: Option<gpui_kit::Path<Pixels>> = None;
+        let mut path = PathCollector::fill();
         for i in 0..SEGS {
             let t0 = step * i as f32;
             let t1 = step * (i + 1) as f32;
             let start = at(r + h, t0);
-            let p = match path.as_mut() {
-                Some(p) => {
-                    p.move_to(start);
-                    p
-                }
-                None => path.insert(gpui_kit::Path::new(start)),
-            };
+            path.move_to(start);
             let ctrl = at((r + h) / (step / 2.).cos(), (t0 + t1) / 2.);
-            p.curve_to(at(r + h, t1), ctrl);
-            p.line_to(at(r - h, t1));
+            path.curve_to(at(r + h, t1), ctrl);
+            path.line_to(at(r - h, t1));
             for k in (0..INNER_PTS).rev() {
-                p.line_to(at(r - h, t0 + (t1 - t0) * k as f32 / INNER_PTS as f32));
+                path.line_to(at(r - h, t0 + (t1 - t0) * k as f32 / INNER_PTS as f32));
             }
         }
-        if let Some(p) = path {
-            ink.push(Ink::Path(p));
-        }
+        ink.push(path.finish("rounded box-drawing path is finite"));
         Some(ink)
     }
 
@@ -364,11 +444,12 @@ impl Cell {
         let v = self.t * (w * w + hgt * hgt).sqrt() / w;
         let p = |x: f32, y: f32| point(px(x), px(y));
         let quad = |top_x: f32, bot_x: f32| {
-            let mut path = gpui_kit::Path::new(p(top_x, self.y0));
+            let mut path = PathCollector::fill();
+            path.move_to(p(top_x, self.y0));
             path.line_to(p(top_x, self.y0 + v));
             path.line_to(p(bot_x, self.y1));
             path.line_to(p(bot_x, self.y1 - v));
-            Ink::Path(path)
+            path.finish("diagonal box-drawing path is finite")
         };
         Some(match c {
             '╱' => vec![quad(self.x1, self.x0)],
@@ -573,20 +654,21 @@ pub(crate) fn powerline(
     if let Some(edge) = powerline_solid_edge(bounds, shape, scale, fg_alpha) {
         ink.push(Ink::Rect(edge));
     }
-    ink.push(Ink::Path(powerline_path(bounds, shape)));
+    ink.push(powerline_path(bounds, shape));
     Some(ink)
 }
 
-fn powerline_path(bounds: Bounds<Pixels>, shape: PowerlineShape) -> gpui_kit::Path<Pixels> {
+fn powerline_path(bounds: Bounds<Pixels>, shape: PowerlineShape) -> Ink {
     let (x0, y0) = (bounds.origin.x, bounds.origin.y);
     let (x1, y1) = (x0 + bounds.size.width, y0 + bounds.size.height);
     let ymid = y0 + bounds.size.height / 2.;
 
     let tri = |a: Point<Pixels>, b: Point<Pixels>, c: Point<Pixels>| {
-        let mut p = gpui_kit::Path::new(a);
+        let mut p = PathCollector::fill();
+        p.move_to(a);
         p.line_to(b);
         p.line_to(c);
-        p
+        p.finish("powerline triangle path is finite")
     };
     let half_circle = |anchor_x: Pixels, dir: f32| {
         const SEGS: usize = 12;
@@ -603,14 +685,15 @@ fn powerline_path(bounds: Bounds<Pixels>, shape: PowerlineShape) -> gpui_kit::Pa
         };
 
         let step = std::f32::consts::PI / SEGS as f32;
-        let mut p = gpui_kit::Path::new(at(1., -std::f32::consts::FRAC_PI_2));
+        let mut p = PathCollector::fill();
+        p.move_to(at(1., -std::f32::consts::FRAC_PI_2));
         for i in 0..SEGS {
             let t0 = -std::f32::consts::FRAC_PI_2 + step * i as f32;
             let t1 = t0 + step;
             let ctrl = at(1. / (step / 2.).cos(), (t0 + t1) / 2.);
             p.curve_to(at(1., t1), ctrl);
         }
-        p
+        p.finish("powerline arc path is finite")
     };
     match shape {
         PowerlineShape::TriangleRight => tri(point(x0, y0), point(x1, ymid), point(x0, y1)),

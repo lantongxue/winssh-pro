@@ -297,7 +297,7 @@ fn validate_name(raw: &str) -> Result<SharedString, SharedString> {
 }
 
 /// 标题行：一个带色的小方块 + 标题，跟主机表单同一套排法。
-fn render_header(kind: SftpFormKind, cx: &App) -> impl IntoElement {
+fn render_header(kind: SftpFormKind, cx: &App) -> impl IntoElement + use<> {
     let tone = kind.tone();
     h_flex()
         .items_center()

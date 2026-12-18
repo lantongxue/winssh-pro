@@ -1799,8 +1799,8 @@ palette.toggle_right_dock:
 
 # ── 主机浏览器（侧边栏主机列表） ─────────────────────────────────────────
 host_explorer.search_placeholder:
-  en: Search hosts, address or #tag
-  zh-CN: 搜索主机、地址或 #标签
+  en: "Search hosts, address or #tag"
+  zh-CN: "搜索主机、地址或 #标签"
 host_explorer.load_failed:
   en: "Could not read the host configuration: %{error}"
   zh-CN: 读取主机配置失败：%{error}

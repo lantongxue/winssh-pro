@@ -3179,7 +3179,7 @@ impl HostFormWindow {
             ..TitleBar::window_options()
         };
 
-        let opened = cx.open_window(options, |window, cx| {
+        let opened = cx.open_window(options, move |window, cx| {
             let shell = cx.new(|cx| {
                 HostFormWindow::new(
                     &groups,
@@ -3197,21 +3197,22 @@ impl HostFormWindow {
             cx.new(|cx| Root::new(shell, window, cx))
         });
 
-        let handle = match opened {
-            Ok(handle) => handle,
-            Err(error) => {
-                log::error!("打开主机表单窗口失败：{error:#}");
-                return;
+        cx.spawn(async move |cx| {
+            match opened.await {
+                Ok(handle) => {
+                    _ = handle.update(cx, |_, window, _| {
+                        window.activate_window();
+                        window.set_window_title(&match is_editing {
+                            true => t!("host_form.title_edit"),
+                            false => t!("host_form.title_new"),
+                        });
+                    });
+                    cx.update(|cx| cx.set_global(ActiveHostFormWindow(handle)));
+                }
+                Err(error) => log::error!("打开主机表单窗口失败：{error:#}"),
             }
-        };
-        _ = handle.update(cx, |_, window, _| {
-            window.activate_window();
-            window.set_window_title(&match is_editing {
-                true => t!("host_form.title_edit"),
-                false => t!("host_form.title_new"),
-            });
-        });
-        cx.set_global(ActiveHostFormWindow(handle));
+        })
+        .detach();
     }
 
     #[allow(clippy::too_many_arguments)]

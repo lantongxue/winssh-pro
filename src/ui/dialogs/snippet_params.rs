@@ -170,7 +170,7 @@ impl SnippetParamsDialog {
 }
 
 /// 标题行：图标 + "填写参数" + 这条片段的名字。
-fn render_header(title: SharedString, cx: &App) -> impl IntoElement {
+fn render_header(title: SharedString, cx: &App) -> impl IntoElement + use<> {
     h_flex()
         .items_center()
         .gap(px(10.))

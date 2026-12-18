@@ -106,20 +106,20 @@ impl TrustedHostsWindow {
             cx.new(|cx| Root::new(shell, window, cx))
         });
 
-        let handle = match opened {
-            Ok(handle) => handle,
-            Err(error) => {
-                log::error!("打开可信主机窗口失败：{error:#}");
-                return;
+        cx.spawn(async move |cx| {
+            match opened.await {
+                Ok(handle) => {
+                    _ = handle.update(cx, |_, window, cx| {
+                        window.activate_window();
+                        window.set_window_title(&t!("trusted_hosts.window_title"));
+                        crate::ui::observe_appearance(window, cx).detach();
+                    });
+                    cx.update(|cx| cx.set_global(OpenTrustedHostsWindow(handle)));
+                }
+                Err(error) => log::error!("打开可信主机窗口失败：{error:#}"),
             }
-        };
-
-        _ = handle.update(cx, |_, window, cx| {
-            window.activate_window();
-            window.set_window_title(&t!("trusted_hosts.window_title"));
-            crate::ui::observe_appearance(window, cx).detach();
-        });
-        cx.set_global(OpenTrustedHostsWindow(handle));
+        })
+        .detach();
     }
 
     fn new(service: TrustedHostService, window: &mut Window, cx: &mut Context<Self>) -> Self {

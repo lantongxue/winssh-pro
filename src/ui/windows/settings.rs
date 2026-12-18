@@ -767,10 +767,27 @@ impl BackupInputs {
 impl SettingsWindow {
     /// 打开设置窗口；已经开着就将其激活置顶。
     pub fn open(cx: &mut App) {
+        Self::open_inner(None, cx);
+    }
+
+    /// 打开设置窗口并翻到某一页（已经开着就激活它再翻过去）。
+    #[allow(dead_code)]
+    pub fn open_at(tab: SettingsTab, cx: &mut App) {
+        Self::open_inner(Some(tab), cx);
+    }
+
+    fn open_inner(initial_tab: Option<SettingsTab>, cx: &mut App) {
         if let Some(open) = cx.try_global::<ActiveSettingsWindow>() {
             let handle = open.0;
             if handle
-                .update(cx, |_, window, _| window.activate_window())
+                .update(cx, |root, window, cx| {
+                    window.activate_window();
+                    if let Some(tab) = initial_tab
+                        && let Ok(shell) = root.view().clone().downcast::<Self>()
+                    {
+                        shell.update(cx, |shell, cx| shell.set_tab(tab, cx));
+                    }
+                })
                 .is_ok()
             {
                 return;
@@ -799,33 +816,24 @@ impl SettingsWindow {
             ..TitleBar::window_options()
         };
 
-        let opened = cx.open_window(options, |window, cx| {
-            let shell = cx.new(|cx| Self::new(window, cx));
+        let opened = cx.open_window(options, move |window, cx| {
+            let shell = cx.new(|cx| {
+                let mut shell = Self::new(window, cx);
+                if let Some(tab) = initial_tab {
+                    shell.set_tab(tab, cx);
+                }
+                shell
+            });
             cx.new(|cx| Root::new(shell, window, cx))
         });
 
-        let handle = match opened {
-            Ok(handle) => handle,
-            Err(error) => {
-                log::error!("打开设置窗口失败：{error:#}");
-                return;
+        cx.spawn(async move |cx| {
+            match opened.await {
+                Ok(handle) => cx.update(|cx| cx.set_global(ActiveSettingsWindow(handle))),
+                Err(error) => log::error!("打开设置窗口失败：{error:#}"),
             }
-        };
-        cx.set_global(ActiveSettingsWindow(handle));
-    }
-
-    /// 打开设置窗口并翻到某一页（已经开着就激活它再翻过去）。
-    #[allow(dead_code)]
-    pub fn open_at(tab: SettingsTab, cx: &mut App) {
-        Self::open(cx);
-        let Some(handle) = cx.try_global::<ActiveSettingsWindow>().map(|open| open.0) else {
-            return;
-        };
-        _ = handle.update(cx, |root, _, cx| {
-            if let Ok(shell) = root.view().clone().downcast::<Self>() {
-                shell.update(cx, |shell, cx| shell.set_tab(tab, cx));
-            }
-        });
+        })
+        .detach();
     }
 
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {

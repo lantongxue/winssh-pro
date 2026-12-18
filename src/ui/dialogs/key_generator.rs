@@ -54,7 +54,7 @@ fn field(label: SharedString, input: impl IntoElement, cx: &App) -> impl IntoEle
         .child(input)
 }
 
-fn render_header(cx: &App) -> impl IntoElement {
+fn render_header(cx: &App) -> impl IntoElement + use<> {
     h_flex()
         .items_center()
         .gap(px(10.))

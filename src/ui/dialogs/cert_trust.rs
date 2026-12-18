@@ -324,7 +324,7 @@ impl CertTrustDialog {
 /// "证书不受信任"，证书变更是危险色的"证书已变更"。变更用的 ShieldAlert 不在
 /// 组件库的默认图标集里，走 `gpui_kit::assets` 的全量 Lucide 目录（资源源会
 /// 透传到组件库那份，见 [`crate::assets`]）。
-fn render_header(changed: bool, cx: &App) -> impl IntoElement {
+fn render_header(changed: bool, cx: &App) -> impl IntoElement + use<> {
     let (icon, accent, title, subtitle) = if changed {
         (
             Icon::new(gpui_kit::assets::IconName::ShieldAlert),

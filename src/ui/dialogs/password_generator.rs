@@ -35,7 +35,7 @@ use rust_i18n::t;
 const RESULT_HEIGHT: gpui_kit::Pixels = px(56.);
 
 /// 标题行：图标 + 名称 + 副标题。
-fn render_header(cx: &App) -> impl IntoElement {
+fn render_header(cx: &App) -> impl IntoElement + use<> {
     h_flex()
         .items_center()
         .gap(px(10.))

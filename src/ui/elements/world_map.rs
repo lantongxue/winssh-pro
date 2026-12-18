@@ -11,7 +11,7 @@ use std::sync::OnceLock;
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::{
     App, Bounds, Corners, CursorStyle, Element, ElementId, GlobalElementId, Hitbox,
-    HitboxBehavior, Hsla, InspectorElementId, IntoElement, LayoutId, MouseButton, MouseDownEvent,
+    HitboxBehavior, Hsla, InspectorElementId, LayoutId, MouseButton, MouseDownEvent,
     MouseMoveEvent, Pixels, Point, SharedString, Style, Window, fill, point, px, relative, size,
 };
 
@@ -208,14 +208,6 @@ impl WorldMapElement {
         handler: impl Fn(Option<(SharedString, Point<Pixels>)>, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.on_hover = Some(Rc::new(handler));
-        self
-    }
-}
-
-impl IntoElement for WorldMapElement {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
         self
     }
 }

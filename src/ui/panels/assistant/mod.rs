@@ -279,6 +279,10 @@ pub struct AssistantPanel {
     _search_subscription: Subscription,
     sidebar_filter: SidebarFilter,
     host_picker_open: bool,
+    /// 启动时加载会话列表的异步任务；随面板释放自动取消，避免悬空前景任务。
+    _reload_conversations_task: Option<Task<()>>,
+    /// 切到空闲会话时读取历史消息的任务；再次切换或面板释放时取消旧读取。
+    _load_messages_task: Option<Task<()>>,
     #[cfg(test)]
     catalog_override: Option<Vec<CatalogHost>>,
     #[cfg(test)]
@@ -402,6 +406,8 @@ impl AssistantPanel {
             _search_subscription,
             sidebar_filter: SidebarFilter::All,
             host_picker_open: false,
+            _reload_conversations_task: None,
+            _load_messages_task: None,
             #[cfg(test)]
             catalog_override: None,
             #[cfg(test)]
@@ -685,7 +691,7 @@ impl AssistantPanel {
     /// 启动时一次性加载全部历史对话（跨主机统一列表），默认打开最近一条。
     fn reload_all_conversations(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let service = self.service.clone();
-        cx.spawn_in(window, async move |this, cx| {
+        self._reload_conversations_task = Some(cx.spawn_in(window, async move |this, cx| {
             let conversations = match service.list_conversations().await {
                 Ok(conversations) => conversations,
                 Err(error) => {
@@ -711,12 +717,12 @@ impl AssistantPanel {
                 }
                 cx.notify();
             });
-        })
-        .detach();
+        }));
     }
 
     /// 新开一段空白会话：不因其他会话在跑而禁点；默认预勾当前激活终端，允许取消。
     pub(super) fn new_conversation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self._load_messages_task = None;
         self.active = None;
         self.host_picker_open = false;
         self.adopt_defaults();
@@ -754,6 +760,7 @@ impl AssistantPanel {
 
         // 若目标会话此刻正在后台运行，直接无缝接管它的实时内存消息流与待审批/待选主机卡片！
         if let Some(run) = self.runs.get(&id) {
+            self._load_messages_task = None;
             let live_messages = run.messages.clone();
             self.set_messages(live_messages, cx);
             self.sync_composer_placeholder(window, cx);
@@ -764,7 +771,7 @@ impl AssistantPanel {
         self.set_messages(Vec::new(), cx);
         self.sync_composer_placeholder(window, cx);
         let service = self.service.clone();
-        cx.spawn_in(window, async move |this, cx| {
+        self._load_messages_task = Some(cx.spawn_in(window, async move |this, cx| {
             let messages = service.messages(&id).await.unwrap_or_default();
             _ = this.update_in(cx, |this, window, cx| {
                 // 等库的这一拍里用户又切走了、或该会话已经跑起来了就别覆盖。
@@ -773,8 +780,7 @@ impl AssistantPanel {
                     this.sync_composer_placeholder(window, cx);
                 }
             });
-        })
-        .detach();
+        }));
     }
 
     /// 置顶 / 取消置顶指定会话。
@@ -815,12 +821,11 @@ impl AssistantPanel {
             self.sync_composer_placeholder(window, cx);
         }
         let service = self.service.clone();
-        cx.spawn(async move |_, _| {
+        crate::db::runtime().spawn(async move {
             if let Err(error) = service.delete_conversation(&id).await {
                 log::warn!("助手对话删不掉：{error:#}");
             }
-        })
-        .detach();
+        });
         cx.notify();
     }
 
@@ -2081,15 +2086,14 @@ impl AssistantPanel {
             let service = self.service.clone();
             let id = conv_id.clone();
             let record = body.clone();
-            cx.spawn(async move |_, _| {
+            crate::db::runtime().spawn(async move {
                 if let Err(error) = service
                     .append_message(&id, ChatRole::Assistant, record)
                     .await
                 {
                     log::warn!("拒绝记录存不下去：{error:#}");
                 }
-            })
-            .detach();
+            });
             self.push_run_message(
                 &conv_id,
                 ChatMessage {
@@ -2465,15 +2469,14 @@ impl AssistantPanel {
         let service = self.service.clone();
         let id = conv_id.clone();
         let record = trace_body.clone();
-        cx.spawn(async move |_, _| {
+        crate::db::runtime().spawn(async move {
             if let Err(error) = service
                 .append_message(&id, ChatRole::Assistant, record)
                 .await
             {
                 log::warn!("主机绑定留痕存不下去：{error:#}");
             }
-        })
-        .detach();
+        });
         self.push_run_message(
             conv_id,
             ChatMessage {
