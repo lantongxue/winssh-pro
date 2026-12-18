@@ -67,8 +67,8 @@ impl ProbeView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let search = cx
-            .new(|cx| InputState::new(window, cx).placeholder(t!("probe.search_placeholder")));
+        let search =
+            cx.new(|cx| InputState::new(window, cx).placeholder(t!("probe.search_placeholder")));
         cx.subscribe(&search, |this, _, _: &InputEvent, cx| {
             let query = this.search.read(cx).value();
             if let Some(panel) = this.panel.as_ref() {
@@ -139,12 +139,7 @@ impl ProbeView {
             Some(panel) => panel,
             None => {
                 let panel = cx.new(|cx| {
-                    GlobalProbePanel::new(
-                        self.service.clone(),
-                        self.dock_area.clone(),
-                        window,
-                        cx,
-                    )
+                    GlobalProbePanel::new(self.service.clone(), self.dock_area.clone(), window, cx)
                 });
                 cx.subscribe_in(
                     &panel,
@@ -220,10 +215,9 @@ impl ProbeView {
         cx.spawn_in(window, async move |_, cx| {
             let res = service.remove_monitored_host(&host_id).await;
             let _ = cx.update(|window, cx| match res {
-                Ok(true) => window.push_notification(
-                    t!("probe.toast_host_removed", name => host_name),
-                    cx,
-                ),
+                Ok(true) => {
+                    window.push_notification(t!("probe.toast_host_removed", name => host_name), cx)
+                }
                 Ok(false) => {}
                 Err(err) => window.push_notification(format!("{err:#}"), cx),
             });
@@ -270,11 +264,7 @@ impl ProbeView {
             .collect()
     }
 
-    fn render_node_row(
-        &self,
-        n: &ProbeNodeSnapshot,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    fn render_node_row(&self, n: &ProbeNodeSnapshot, cx: &mut Context<Self>) -> impl IntoElement {
         let mono = cx.theme().mono_font_family.clone();
         let selected = self.selected.as_ref() == Some(&n.host_id);
         let id_sel = n.host_id.clone();
@@ -288,9 +278,7 @@ impl ProbeView {
             let _ = view_menu.update(cx, |this, cx| match action {
                 ProbeNodeAction::ViewDetail => this.select_node(id_menu.clone(), window, cx),
                 ProbeNodeAction::OpenSsh => cx.emit(ProbeViewEvent::OpenHost(id_menu.clone())),
-                ProbeNodeAction::OpenSftp => {
-                    cx.emit(ProbeViewEvent::OpenHostSftp(id_menu.clone()))
-                }
+                ProbeNodeAction::OpenSftp => cx.emit(ProbeViewEvent::OpenHostSftp(id_menu.clone())),
                 ProbeNodeAction::Remove => {
                     this.remove_host(id_menu.clone(), name_menu.clone(), window, cx)
                 }
@@ -303,7 +291,9 @@ impl ProbeView {
         };
 
         h_flex()
-            .id(ElementId::Name(format!("probe-sb-item-{}", n.host_id).into()))
+            .id(ElementId::Name(
+                format!("probe-sb-item-{}", n.host_id).into(),
+            ))
             .w_full()
             .h(px(44.))
             .px_2()
@@ -386,15 +376,11 @@ impl ProbeView {
                             .gap_1p5()
                             .text_size(px(10.5))
                             .text_color(palette::idle(cx))
-                            .child(
-                                div()
-                                    .truncate()
-                                    .child(if n.geo.city.is_empty() {
-                                        n.group_name.clone()
-                                    } else {
-                                        n.geo.city.clone()
-                                    }),
-                            )
+                            .child(div().truncate().child(if n.geo.city.is_empty() {
+                                n.group_name.clone()
+                            } else {
+                                n.geo.city.clone()
+                            }))
                             .when(n.status != NodeStatus::Offline, |row| {
                                 row.child(
                                     h_flex()
@@ -477,10 +463,17 @@ impl ProbeView {
                         .icon(AppIcon::Trash)
                         .tooltip(t!("probe.btn_remove_host"))
                         .accessibility_id(t!("probe.btn_remove_host"))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            cx.stop_propagation();
-                            this.remove_host(id_remove.clone(), name_remove.clone(), window, cx);
-                        })),
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.remove_host(
+                                    id_remove.clone(),
+                                    name_remove.clone(),
+                                    window,
+                                    cx,
+                                );
+                            },
+                        )),
                     ),
             )
             .context_menu(ProbeNodeMenu::items_for(Some(menu_handler)))
@@ -500,7 +493,10 @@ impl Render for ProbeView {
             .iter()
             .filter(|n| matches!(n.status, NodeStatus::Online | NodeStatus::Warn))
             .count();
-        let warn = nodes.iter().filter(|n| n.status == NodeStatus::Warn).count();
+        let warn = nodes
+            .iter()
+            .filter(|n| n.status == NodeStatus::Warn)
+            .count();
         let down = nodes
             .iter()
             .filter(|n| n.status == NodeStatus::Offline)
@@ -570,9 +566,24 @@ impl Render for ProbeView {
                             .items_center()
                             .gap_2p5()
                             .text_size(px(11.))
-                            .child(status_pill(palette::green(), alive, t!("probe.status_online"), mono.clone()))
-                            .child(status_pill(palette::amber(), warn, t!("probe.status_warn"), mono.clone()))
-                            .child(status_pill(rgb(0xd0605e).into(), down, t!("probe.status_offline"), mono.clone())),
+                            .child(status_pill(
+                                palette::green(),
+                                alive,
+                                t!("probe.status_online"),
+                                mono.clone(),
+                            ))
+                            .child(status_pill(
+                                palette::amber(),
+                                warn,
+                                t!("probe.status_warn"),
+                                mono.clone(),
+                            ))
+                            .child(status_pill(
+                                rgb(0xd0605e).into(),
+                                down,
+                                t!("probe.status_offline"),
+                                mono.clone(),
+                            )),
                     )
                     .child(
                         Button::new("probe-sb-pause")
@@ -689,12 +700,9 @@ impl Render for ProbeView {
                                     .text_color(palette::idle(cx))
                                     .child(region.label())
                                     .child(
-                                        div()
-                                            .font_family(mono.clone())
-                                            .text_size(px(10.))
-                                            .child(SharedString::from(
-                                                group_items.len().to_string(),
-                                            )),
+                                        div().font_family(mono.clone()).text_size(px(10.)).child(
+                                            SharedString::from(group_items.len().to_string()),
+                                        ),
                                     ),
                             );
                             for node in group_items {

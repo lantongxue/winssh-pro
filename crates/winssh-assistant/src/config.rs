@@ -367,10 +367,7 @@ impl Provider {
             "" => self.protocol.default_base_url(),
             value => value,
         };
-        let without_scheme = raw
-            .split_once("://")
-            .map(|(_, rest)| rest)
-            .unwrap_or(raw);
+        let without_scheme = raw.split_once("://").map(|(_, rest)| rest).unwrap_or(raw);
         let host = without_scheme
             .split('/')
             .next()

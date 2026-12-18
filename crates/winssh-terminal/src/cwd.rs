@@ -367,26 +367,60 @@ fn looks_like_host_prefix(prefix: &str) -> bool {
 /// 找不到典型提示符边界时返回 `None`。
 fn split_prompt_prefix(line: &str) -> Option<&str> {
     let trimmed = line.trim();
-    if trimmed.is_empty() {
-        return None;
+    prompt_marker(trimmed).map(|(idx, _)| trimmed[..idx].trim())
+}
+
+/// 取第一个后接空格或行尾的分隔符，跳过 $VAR 之类的变量引用。
+fn prompt_marker(line: &str) -> Option<(usize, char)> {
+    line.char_indices().find(|&(idx, ch)| {
+        matches!(ch, '$' | '#' | '%' | '❯' | '➜' | '>')
+            && matches!(line.as_bytes().get(idx + ch.len_utf8()), None | Some(b' '))
+    })
+}
+
+/// 从已合并软换行的网格文本中借出提示符（含分隔符）与回显命令。
+/// 空命令也是有效边界。仅用于本地折叠，不能凭这个猜测记历史或发送输入。
+pub(crate) fn split_shell_prompt(line: &str) -> Option<(&str, &str)> {
+    let line = line.trim();
+    // cmd.exe 在盘符路径与命令间只留一个 >，后面没有空格。
+    if starts_with_windows_drive(line) {
+        let end = line.find('>')? + 1;
+        return Some((&line[..end], line[end..].trim_start()));
     }
-    // 先找常见提示符符号后跟空格的位置，取最早出现的一个（避免撞到用户已敲命令里的 `$VAR`）。
-    let mut best: Option<usize> = None;
-    for (idx, ch) in trimmed.char_indices() {
-        if !matches!(ch, '$' | '#' | '%' | '❯' | '➜' | '>') {
-            continue;
-        }
-        let after_idx = idx + ch.len_utf8();
-        let after = &trimmed[after_idx..];
-        let at_boundary = after.is_empty() || after.starts_with(' ');
-        if !at_boundary {
-            continue;
-        }
-        // `]` 紧跟在符号前（`[root@box /etc]# `）或符号前为空/空白/路径字符。
-        best = Some(idx);
-        break;
-    }
-    best.map(|idx| trimmed[..idx].trim())
+
+    let (idx, marker) = prompt_marker(line)?;
+    let prefix = &line[..idx];
+    // 保留原样的提示符返回，判断时略过 Python 虚拟环境名。
+    let shell = prefix
+        .strip_prefix('(')
+        .and_then(|s| s.split_once(") "))
+        .map_or(prefix, |(_, rest)| rest.trim_start());
+    let context = shell.trim_end();
+    let identity = context.split([' ', ':', ']']).next()?;
+    let plausible = if context.is_empty() {
+        // 裸 > 是 shell 续行，>> 与 >>> 常见于 PowerShell 续行及 Python。
+        marker != '>'
+    } else if marker == '>' && (context == "PS" || context.starts_with("PS ")) {
+        context == "PS" || is_plausible_dir_path(context[3..].trim())
+    } else if identity.contains('@') {
+        // user@host:~/work$、[root@host ~]#、user@host ~>（fish）。
+        looks_like_host_prefix(identity) && !identity.contains('\'') && !context.ends_with(':')
+    } else {
+        is_plausible_dir_path(context)
+            || matches!(marker, '❯' | '➜')
+            || matches!(marker, '$' | '#')
+                && (context == "└─"
+                    || shell == context
+                        && shell.starts_with(char::is_alphabetic)
+                        && looks_like_host_prefix(shell)
+                        && (shell.contains('@')
+                            || shell.starts_with("bash")
+                            || shell.starts_with("zsh")
+                            || shell.starts_with("fish")
+                            || shell.starts_with("ksh")))
+    };
+    let (prompt, command) = line.split_at(idx + marker.len_utf8());
+    plausible.then_some((prompt, command.trim_start()))
 }
 
 fn push_unique(out: &mut Vec<String>, candidate: String) {

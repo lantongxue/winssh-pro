@@ -183,7 +183,11 @@ impl ProbeService {
     pub async fn toggle_alert_rule(&self, rule_id: &str) -> Result<bool> {
         let mut cfg = self.config();
         let mut next_state = false;
-        if let Some(rule) = cfg.alert_rules.iter_mut().find(|r| r.id.as_ref() == rule_id) {
+        if let Some(rule) = cfg
+            .alert_rules
+            .iter_mut()
+            .find(|r| r.id.as_ref() == rule_id)
+        {
             rule.enabled = !rule.enabled;
             next_state = rule.enabled;
         }

@@ -46,8 +46,7 @@ impl WebdavStore {
     /// 是后台定时跑的，多问一次服务器换 Digest 不值当，也同 OpenDAL 那会儿只认
     /// Basic 的行为一致。
     pub fn new(endpoint: &str, root: &str, username: &str, password: &str) -> Result<Self> {
-        let client =
-            WebdavClient::new(endpoint, username, password, &WebdavSettings::default())?;
+        let client = WebdavClient::new(endpoint, username, password, &WebdavSettings::default())?;
         let dir = path::normalize(&format!("/{}", root));
         Ok(Self { client, dir })
     }

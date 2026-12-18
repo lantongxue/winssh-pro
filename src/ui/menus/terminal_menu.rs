@@ -63,22 +63,46 @@ pub enum TerminalAction {
     Clear,
     /// 切换命令块模式。
     ToggleBlockMode,
+    /// 右键命中的命令块，折叠状态决定菜单显示“展开”还是“折叠”。
+    ToggleFold {
+        id: u64,
+        collapsed: bool,
+    },
+    CopyCommand(u64),
+    CopyOutput(u64),
+    CopyBoth(u64),
+    CollapseAll,
+    ExpandAll,
     /// 关掉这个会话标签页。
     Close,
 }
 
 impl TerminalAction {
-    /// 菜单里的项，从上到下的顺序。
-    const ALL: [Self; 8] = [
-        Self::Copy,
-        Self::Paste,
-        Self::SelectAll,
-        Self::Find,
-        Self::CopyAll,
-        Self::Clear,
-        Self::ToggleBlockMode,
-        Self::Close,
-    ];
+    /// 命中命令行或其输出才显示单块操作。搜索和全屏程序暂停折叠，沿用普通菜单。
+    fn actions(folds_enabled: bool, block: Option<(u64, bool)>) -> impl Iterator<Item = Self> {
+        let current = block.filter(|_| folds_enabled).map(|(id, collapsed)| {
+            [
+                Self::ToggleFold { id, collapsed },
+                Self::CopyCommand(id),
+                Self::CopyOutput(id),
+                Self::CopyBoth(id),
+            ]
+        });
+        let all = folds_enabled.then_some([Self::CollapseAll, Self::ExpandAll]);
+        [
+            Self::Copy,
+            Self::Paste,
+            Self::SelectAll,
+            Self::Find,
+            Self::CopyAll,
+            Self::Clear,
+            Self::ToggleBlockMode,
+        ]
+        .into_iter()
+        .chain(current.into_iter().flatten())
+        .chain(all.into_iter().flatten())
+        .chain([Self::Close])
+    }
 
     fn label(self) -> SharedString {
         match self {
@@ -89,6 +113,17 @@ impl TerminalAction {
             Self::CopyAll => t!("terminal_menu.copy_all"),
             Self::Clear => t!("terminal_menu.clear"),
             Self::ToggleBlockMode => t!("terminal_menu.toggle_block_mode"),
+            Self::ToggleFold {
+                collapsed: true, ..
+            } => t!("command_blocks.expand"),
+            Self::ToggleFold {
+                collapsed: false, ..
+            } => t!("command_blocks.collapse"),
+            Self::CopyCommand(_) => t!("command_blocks.copy_command"),
+            Self::CopyOutput(_) => t!("command_blocks.copy_output"),
+            Self::CopyBoth(_) => t!("command_blocks.copy_both"),
+            Self::CollapseAll => t!("command_blocks.collapse_all"),
+            Self::ExpandAll => t!("command_blocks.expand_all"),
             Self::Close => t!("terminal_menu.close"),
         }
         .into()
@@ -103,9 +138,12 @@ impl TerminalAction {
         }
     }
 
-    /// 这一项前面要不要断一条线。分三段：选区相关、整屏相关、关掉会话。
+    /// 各组之间用分隔线隔开，单块操作与全部命令的操作各成一组。
     fn starts_group(self) -> bool {
-        matches!(self, Self::CopyAll | Self::Close)
+        matches!(
+            self,
+            Self::CopyAll | Self::ToggleFold { .. } | Self::CollapseAll | Self::Close
+        )
     }
 
     fn menu_item(self, has_selection: bool, on_action: &TerminalActionHandler) -> PopupMenuItem {
@@ -130,17 +168,20 @@ impl TerminalMenu {
     pub fn build(
         menu: PopupMenu,
         has_selection: bool,
+        folds_enabled: bool,
+        block: Option<(u64, bool)>,
         on_action: &TerminalActionHandler,
     ) -> PopupMenu {
-        TerminalAction::ALL
-            .iter()
-            .fold(menu.min_w(MENU_MIN_WIDTH), |menu, action| {
+        TerminalAction::actions(folds_enabled, block).fold(
+            menu.min_w(MENU_MIN_WIDTH),
+            |menu, action| {
                 let item = action.menu_item(has_selection, on_action);
                 match action.starts_group() {
                     true => menu.separator().item(item),
                     false => menu.item(item),
                 }
-            })
+            },
+        )
     }
 
     /// 菜单内容，交给 [`PopupMenu`] 的调用方去填。
@@ -152,7 +193,7 @@ impl TerminalMenu {
         on_action: TerminalActionHandler,
         has_selection: impl Fn(&App) -> bool + 'static,
     ) -> impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static {
-        move |menu, _, cx| Self::build(menu, has_selection(cx), &on_action)
+        move |menu, _, cx| Self::build(menu, has_selection(cx), false, None, &on_action)
     }
 }
 

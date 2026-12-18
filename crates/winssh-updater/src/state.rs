@@ -60,8 +60,7 @@ static CHANGES: LazyLock<watch::Sender<Arc<State>>> =
     LazyLock::new(|| watch::channel(Arc::new(State::default())).0);
 
 /// 在跑的那个下载任务。取消时 abort。
-static TASK: LazyLock<Mutex<Option<tokio::task::JoinHandle<()>>>> =
-    LazyLock::new(Default::default);
+static TASK: LazyLock<Mutex<Option<tokio::task::JoinHandle<()>>>> = LazyLock::new(Default::default);
 
 /// 此刻那一份。
 pub fn state() -> Arc<State> {

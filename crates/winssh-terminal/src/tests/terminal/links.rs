@@ -38,6 +38,8 @@ fn content(rows: Vec<Vec<GridCell>>, columns: usize) -> Content {
         screen_lines,
         columns,
         mode: Default::default(),
+        folds: Vec::new(),
+        running_fold: None,
     }
 }
 
@@ -160,6 +162,8 @@ fn url_at_follows_wrapline_across_rows() {
         screen_lines: 2,
         columns: cols,
         mode: Default::default(),
+        folds: Vec::new(),
+        running_fold: None,
     };
 
     // 鼠标在第二行 'a' 上（第 0 列）。
@@ -579,6 +583,8 @@ fn link_at_follows_wrapline_for_file_paths() {
         screen_lines: 2,
         columns: cols,
         mode: Default::default(),
+        folds: Vec::new(),
+        running_fold: None,
     };
 
     let m = link_at(&snap, GridPoint { line: 1, column: 2 }, true).unwrap();
@@ -655,7 +661,15 @@ fn link_at_refuses_a_prefix_truncated_by_the_wrap_scan_cap() {
         .collect();
     let snap = content(rows, cols);
     assert!(
-        link_at(&snap, GridPoint { line: 19, column: 1 }, true).is_none(),
+        link_at(
+            &snap,
+            GridPoint {
+                line: 19,
+                column: 1
+            },
+            true
+        )
+        .is_none(),
         "达到扫描上限时不能把路径前缀当作完整目标"
     );
 }

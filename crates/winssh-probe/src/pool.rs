@@ -16,14 +16,18 @@ use rust_i18n::t;
 use tokio::sync::{Notify, Semaphore, watch};
 use winssh_domain::{
     host::{Host, HostKind},
-    probe::{GlobalProbeConfig, NetProbeKind, NetProbeTarget, ProbeGeo, ProbeLinkKind, VantageMode},
+    probe::{
+        GlobalProbeConfig, NetProbeKind, NetProbeTarget, ProbeGeo, ProbeLinkKind, VantageMode,
+    },
     trusted_host::TrustPolicy,
 };
 use winssh_monitor::{MonitorCollector, ProbeOptions, parse_probe, probe};
 use winssh_ssh::{SshConnection, SshHandler, exec_script};
 
 use crate::{
-    alerts::{ActiveAlert, AlertEngine, AlertSeverity, NetProbeAlertInput, NodeAlertInput, ProbeEvent},
+    alerts::{
+        ActiveAlert, AlertEngine, AlertSeverity, NetProbeAlertInput, NodeAlertInput, ProbeEvent,
+    },
     geo::infer_geo,
     net_probe::{VantageProbeResult, probe_local, probe_via_ssh},
     sysinfo::{HostSysInfo, SYSINFO_SCRIPT, parse_sysinfo},
@@ -294,18 +298,12 @@ impl ProbeRuntime {
 
     /// 拿当前最新快照（零拷贝 `Arc`）。
     pub fn snapshot(&self) -> Arc<GlobalProbeSnapshot> {
-        self.snapshot
-            .read()
-            .map(|g| g.clone())
-            .unwrap_or_default()
+        self.snapshot.read().map(|g| g.clone()).unwrap_or_default()
     }
 
     /// 拿当前持久化配置副本。
     pub fn config(&self) -> GlobalProbeConfig {
-        self.config
-            .read()
-            .map(|g| g.clone())
-            .unwrap_or_default()
+        self.config.read().map(|g| g.clone()).unwrap_or_default()
     }
 
     fn is_host_monitored(&self, host_id: &str) -> bool {
@@ -342,7 +340,8 @@ impl ProbeRuntime {
     /// 更新持久化配置并立刻重算快照、唤醒采集。
     pub fn apply_config(&self, mut next: GlobalProbeConfig) {
         next.policy = next.policy.clamped();
-        let valid_hosts: HashSet<SharedString> = next.hosts.iter().map(|h| h.host_id.clone()).collect();
+        let valid_hosts: HashSet<SharedString> =
+            next.hosts.iter().map(|h| h.host_id.clone()).collect();
         let valid_probes: HashSet<SharedString> =
             next.net_probes.iter().map(|p| p.id.clone()).collect();
         if let Ok(mut cfg) = self.config.write() {
@@ -511,11 +510,7 @@ impl ProbeRuntime {
 
     async fn poll_once(self: &Arc<Self>, cfg: &GlobalProbeConfig) {
         let sem = Arc::new(Semaphore::new(cfg.policy.max_concurrency.max(1)));
-        let catalog = self
-            .catalog
-            .read()
-            .map(|g| g.clone())
-            .unwrap_or_default();
+        let catalog = self.catalog.read().map(|g| g.clone()).unwrap_or_default();
         let active_map = self
             .active_sessions
             .read()
@@ -815,8 +810,9 @@ impl ProbeRuntime {
             let ok_count = results.iter().filter(|r| r.ok).count();
             let avg_rtt = {
                 let rtts: Vec<u32> = results.iter().filter_map(|r| r.rtt_ms).collect();
-                (!rtts.is_empty())
-                    .then(|| (rtts.iter().map(|&v| u64::from(v)).sum::<u64>() / rtts.len() as u64) as u32)
+                (!rtts.is_empty()).then(|| {
+                    (rtts.iter().map(|&v| u64::from(v)).sum::<u64>() / rtts.len() as u64) as u32
+                })
             };
             let cert_days = results.iter().find_map(|r| r.cert_days_left);
             let slot_state = if results.is_empty() || ok_count == 0 {
@@ -844,10 +840,9 @@ impl ProbeRuntime {
             st.bars.push_back(slot);
 
             for r in &results {
-                let entry = st
-                    .series
-                    .entry(r.vantage_id.clone())
-                    .or_insert_with(|| (r.label.clone(), VecDeque::with_capacity(NET_SERIES_POINTS)));
+                let entry = st.series.entry(r.vantage_id.clone()).or_insert_with(|| {
+                    (r.label.clone(), VecDeque::with_capacity(NET_SERIES_POINTS))
+                });
                 entry.0 = r.label.clone();
                 if entry.1.len() >= NET_SERIES_POINTS {
                     entry.1.pop_front();
@@ -861,13 +856,14 @@ impl ProbeRuntime {
     async fn collect_online_ssh_vantages(
         &self,
         mode: VantageMode,
-    ) -> Vec<(SharedString, SharedString, SharedString, Arc<Handle<SshHandler>>)> {
+    ) -> Vec<(
+        SharedString,
+        SharedString,
+        SharedString,
+        Arc<Handle<SshHandler>>,
+    )> {
         let cfg = self.config();
-        let catalog = self
-            .catalog
-            .read()
-            .map(|g| g.clone())
-            .unwrap_or_default();
+        let catalog = self.catalog.read().map(|g| g.clone()).unwrap_or_default();
         let active = self
             .active_sessions
             .read()
@@ -925,11 +921,7 @@ impl ProbeRuntime {
 
     fn evaluate_alerts_and_publish(&self) {
         let cfg = self.config();
-        let catalog = self
-            .catalog
-            .read()
-            .map(|g| g.clone())
-            .unwrap_or_default();
+        let catalog = self.catalog.read().map(|g| g.clone()).unwrap_or_default();
 
         // 先收集评估输入（不嵌套持两把锁）。
         let node_records: Vec<(
@@ -949,10 +941,9 @@ impl ProbeRuntime {
                 .iter()
                 .filter_map(|item| {
                     let (host, group_name) = catalog.get(&item.host_id)?;
-                    let geo = item
-                        .geo_override
-                        .clone()
-                        .unwrap_or_else(|| infer_geo(host, group_name.as_ref(), cfg.policy.auto_geo));
+                    let geo = item.geo_override.clone().unwrap_or_else(|| {
+                        infer_geo(host, group_name.as_ref(), cfg.policy.auto_geo)
+                    });
                     let st = nodes_map.get(&item.host_id);
                     let failures = st.map_or(0, |s| s.consecutive_failures);
                     let offline_secs = st
@@ -1016,7 +1007,12 @@ impl ProbeRuntime {
             .collect();
 
         if let Ok(mut engine) = self.alerts.lock() {
-            let _ = engine.evaluate(&cfg.alert_rules, &node_inputs, &probe_inputs, Instant::now());
+            let _ = engine.evaluate(
+                &cfg.alert_rules,
+                &node_inputs,
+                &probe_inputs,
+                Instant::now(),
+            );
         }
 
         self.rebuild_snapshot();
@@ -1024,11 +1020,7 @@ impl ProbeRuntime {
 
     fn rebuild_snapshot(&self) {
         let cfg = self.config();
-        let catalog = self
-            .catalog
-            .read()
-            .map(|g| g.clone())
-            .unwrap_or_default();
+        let catalog = self.catalog.read().map(|g| g.clone()).unwrap_or_default();
         let global_proxy = self.global_proxy_enabled.load(Ordering::Relaxed);
 
         let (alerts, events, alert_by_node) = {
@@ -1050,10 +1042,9 @@ impl ProbeRuntime {
                 .iter()
                 .filter_map(|item| {
                     let (host, group_name) = catalog.get(&item.host_id)?;
-                    let geo = item
-                        .geo_override
-                        .clone()
-                        .unwrap_or_else(|| infer_geo(host, group_name.as_ref(), cfg.policy.auto_geo));
+                    let geo = item.geo_override.clone().unwrap_or_else(|| {
+                        infer_geo(host, group_name.as_ref(), cfg.policy.auto_geo)
+                    });
                     let link_kind = ProbeLinkKind::from_host(host, global_proxy);
                     let st = nodes_map.get(&item.host_id);
                     let tele = st.and_then(|s| s.last_telemetry.as_ref());
@@ -1082,9 +1073,7 @@ impl ProbeRuntime {
                         .map(|(_, msg)| msg.clone())
                         .or_else(|| st.and_then(|s| s.last_error.clone()));
 
-                    let mut sysinfo = st
-                        .and_then(|s| s.sysinfo.clone())
-                        .unwrap_or_default();
+                    let mut sysinfo = st.and_then(|s| s.sysinfo.clone()).unwrap_or_default();
                     if sysinfo.os.is_empty() && !host.platform.is_empty() {
                         sysinfo.os = host.platform.clone();
                     }
@@ -1182,9 +1171,7 @@ impl ProbeRuntime {
                         })
                         .unwrap_or_default();
                     series.sort_by(|a, b| a.vantage_id.cmp(&b.vantage_id));
-                    let latest_results = st
-                        .map(|s| s.latest_results.clone())
-                        .unwrap_or_default();
+                    let latest_results = st.map(|s| s.latest_results.clone()).unwrap_or_default();
                     NetProbeSnapshot {
                         target: target.clone(),
                         status,

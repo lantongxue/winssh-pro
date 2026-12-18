@@ -28,8 +28,8 @@
 
 use std::io::Read;
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result, anyhow};
@@ -206,9 +206,11 @@ fn run_blocking(command: LocalCommand, cancel: Arc<AtomicBool>) -> Result<ShellO
             Ok(Some(status)) => break status,
             Ok(None) => {}
             // try_wait 都读不动了（罕见）：交给阻塞 wait 收，别再空转。
-            Err(_) => break child
-                .wait()
-                .with_context(|| t!("assistant.local_shell_spawn_failed").to_string())?,
+            Err(_) => {
+                break child
+                    .wait()
+                    .with_context(|| t!("assistant.local_shell_spawn_failed").to_string())?;
+            }
         }
         if Instant::now() >= deadline {
             terminated = Some(TIMED_OUT.replace("{secs}", &command.timeout_secs.to_string()));
@@ -229,7 +231,9 @@ fn run_blocking(command: LocalCommand, cancel: Arc<AtomicBool>) -> Result<ShellO
     let stdout = out_reader.join().unwrap_or_default();
     let stderr = err_reader.join().unwrap_or_default();
 
-    let exit_status = status.code().unwrap_or(if status.success() { 0 } else { -1 });
+    let exit_status = status
+        .code()
+        .unwrap_or(if status.success() { 0 } else { -1 });
     let mut display = render_display(&stdout, &stderr);
     let mut payload = serde_json::json!({
         "stdout": stdout,

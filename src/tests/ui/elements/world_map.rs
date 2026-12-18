@@ -3,7 +3,11 @@ use super::*;
 #[test]
 fn land_dots_generates_reasonable_world_matrix() {
     let dots = land_dots();
-    assert!(dots.len() > 500 && dots.len() < 1200, "got {} dots", dots.len());
+    assert!(
+        dots.len() > 500 && dots.len() < 1200,
+        "got {} dots",
+        dots.len()
+    );
     for &(nx, ny) in dots {
         assert!((0.0..=1.0).contains(&nx));
         assert!((0.0..=1.0).contains(&ny));

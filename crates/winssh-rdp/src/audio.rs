@@ -210,7 +210,9 @@ impl SharedPlayback {
                 .name("rdpsnd-linger".to_owned())
                 .spawn(move || shared.reap())
                 .map_err(|error| {
-                    log::warn!("RDP: 声音收尾线程起不来，关流退回立刻执行（尾音可能被截）：{error}");
+                    log::warn!(
+                        "RDP: 声音收尾线程起不来，关流退回立刻执行（尾音可能被截）：{error}"
+                    );
                 })
                 .ok()
         };

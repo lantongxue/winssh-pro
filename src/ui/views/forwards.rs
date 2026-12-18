@@ -247,7 +247,8 @@ impl ForwardsView {
     fn open_draft(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let view = cx.entity().downgrade();
         let on_saved: ForwardSavedHandler = Rc::new(move |rule, window, cx| {
-            view.update(cx, |this, cx| this.save_rule(rule, window, cx)).ok();
+            view.update(cx, |this, cx| this.save_rule(rule, window, cx))
+                .ok();
         });
         ForwardFormDialog::open(None, self.rules.clone(), on_saved, window, cx);
     }
@@ -269,7 +270,8 @@ impl ForwardsView {
         self.test_result = None;
         let view = cx.entity().downgrade();
         let on_saved: ForwardSavedHandler = Rc::new(move |rule, window, cx| {
-            view.update(cx, |this, cx| this.save_rule(rule, window, cx)).ok();
+            view.update(cx, |this, cx| this.save_rule(rule, window, cx))
+                .ok();
         });
         ForwardFormDialog::open(Some(rule), self.rules.clone(), on_saved, window, cx);
     }

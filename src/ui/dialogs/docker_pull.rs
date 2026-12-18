@@ -44,9 +44,8 @@ impl DockerPullDialog {
     ) {
         let dialog = cx.new(|cx| Self {
             service,
-            reference: cx.new(|cx| {
-                InputState::new(window, cx).placeholder(t!("docker.pull.placeholder"))
-            }),
+            reference: cx
+                .new(|cx| InputState::new(window, cx).placeholder(t!("docker.pull.placeholder"))),
             pulling: false,
             status: SharedString::default(),
             percent: 0,
@@ -194,12 +193,7 @@ impl Render for DockerPullDialog {
                 )
             })
             .when_some(self.error.clone(), |this, error| {
-                this.child(
-                    div()
-                        .text_xs()
-                        .text_color(cx.theme().danger)
-                        .child(error),
-                )
+                this.child(div().text_xs().text_color(cx.theme().danger).child(error))
             })
     }
 }

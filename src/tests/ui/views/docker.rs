@@ -29,10 +29,7 @@ fn compact_uptime_parses_docker_status_strings() {
         compact_uptime_from_status("Up Less than a second"),
         Some("<1m".into())
     );
-    assert_eq!(
-        compact_uptime_from_status("Up 2 weeks"),
-        Some("2w".into())
-    );
+    assert_eq!(compact_uptime_from_status("Up 2 weeks"), Some("2w".into()));
     assert_eq!(
         compact_uptime_from_status("Up 3 months"),
         Some("3mo".into())

@@ -111,13 +111,10 @@ pub struct S3Preset {
     pub path_style: bool,
 }
 
-use winssh_s3::presets as s3_presets;
 use winssh_s3::S3Addressing;
+use winssh_s3::presets as s3_presets;
 
-const fn preset_of(
-    shared: &s3_presets::S3Preset,
-    name: &'static str,
-) -> S3Preset {
+const fn preset_of(shared: &s3_presets::S3Preset, name: &'static str) -> S3Preset {
     S3Preset {
         id: shared.id,
         name,

@@ -33,10 +33,12 @@
 //! 除了网格，其余读数都来自 [`crate::session::SessionTelemetry`] ——
 //! 右侧监控面板每次采集顺带带回来的那一份（见 [`crate::service::MonitorService`]）。
 
-use gpui_kit::component::{ActiveTheme as _, Icon, Sizable as _, StyledExt as _, h_flex, tooltip::Tooltip};
+use gpui_kit::component::{
+    ActiveTheme as _, Icon, Sizable as _, StyledExt as _, h_flex, tooltip::Tooltip,
+};
 use gpui_kit::{
-    AnyElement, App, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
-    RenderOnce, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
+    AnyElement, App, ClickEvent, Hsla, InteractiveElement as _, IntoElement, ParentElement as _,
+    Pixels, RenderOnce, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
     prelude::FluentBuilder as _, px,
 };
 
@@ -95,6 +97,9 @@ pub struct SessionStatusBar {
     grid: (usize, usize),
     /// 会话组开启命令广播时的摘要：`(当前参与广播数, 组内总数)`。非广播或单机标签为 `None`。
     broadcast_status: Option<(usize, usize)>,
+    /// 命令块模式开启且已有已完成块时的统计：`(总数, 已折叠数)`。
+    block_counts: Option<(usize, usize)>,
+    on_toggle_all_blocks: Option<Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>>,
 }
 
 impl SessionStatusBar {
@@ -105,7 +110,24 @@ impl SessionStatusBar {
             connected: true,
             grid: (0, 0),
             broadcast_status: None,
+            block_counts: None,
+            on_toggle_all_blocks: None,
         }
+    }
+
+    /// 命令块模式开启且存在已完成块时的计数摘要（显示在网格尺寸左侧，点击可全部折叠/展开）。
+    pub fn block_counts(mut self, counts: Option<(usize, usize)>) -> Self {
+        self.block_counts = counts.filter(|(total, _)| *total > 0);
+        self
+    }
+
+    /// 点击状态栏命令块统计胶囊时的动作（一键全部折叠或全部展开）。
+    pub fn on_toggle_all_blocks(
+        mut self,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_toggle_all_blocks = Some(Box::new(handler));
+        self
     }
 
     /// 会话组命令广播摘要（仅在广播开启时显示在网格尺寸左侧）。
@@ -135,8 +157,9 @@ impl SessionStatusBar {
 }
 
 impl RenderOnce for SessionStatusBar {
-    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let (columns, lines) = self.grid;
+        let on_toggle_all_blocks = self.on_toggle_all_blocks.take();
 
         h_flex()
             .flex_shrink_0()
@@ -160,16 +183,12 @@ impl RenderOnce for SessionStatusBar {
                     .min_w_0()
                     .items_center()
                     .gap_2()
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .size(DOT_SIZE)
-                            .rounded_full()
-                            .bg(match self.connected {
-                                true => palette::green(),
-                                false => palette::idle(cx),
-                            }),
-                    )
+                    .child(div().flex_shrink_0().size(DOT_SIZE).rounded_full().bg(
+                        match self.connected {
+                            true => palette::green(),
+                            false => palette::idle(cx),
+                        },
+                    ))
                     .when_some(self.host_name.clone(), |this, name| {
                         let full = name.clone();
                         this.child(
@@ -208,7 +227,11 @@ impl RenderOnce for SessionStatusBar {
                         .gap_1()
                         .text_color(amber)
                         .font_semibold()
-                        .child(Icon::new(AppIcon::Radio).with_size(px(12.)).text_color(amber))
+                        .child(
+                            Icon::new(AppIcon::Radio)
+                                .with_size(px(12.))
+                                .text_color(amber),
+                        )
                         .child(SharedString::from(t!(
                             "session_group.broadcast_status",
                             active => active,
@@ -216,6 +239,44 @@ impl RenderOnce for SessionStatusBar {
                         ))),
                 )
                 .child(divider(cx))
+            })
+            .when_some(self.block_counts, |this, (total, collapsed)| {
+                let label = if collapsed > 0 {
+                    SharedString::from(t!(
+                        "command_blocks.status_folded",
+                        total => total,
+                        collapsed => collapsed
+                    ))
+                } else {
+                    SharedString::from(t!("command_blocks.status_total", total => total))
+                };
+                let tip = SharedString::from(if collapsed < total {
+                    t!("command_blocks.collapse_all")
+                } else {
+                    t!("command_blocks.expand_all")
+                });
+                let pill = div()
+                    .id("session-status-blocks")
+                    .flex_shrink_0()
+                    .h(px(18.))
+                    .px(px(7.))
+                    .flex()
+                    .items_center()
+                    .rounded(px(4.))
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .bg(palette::surface(cx))
+                    .text_size(px(10.5))
+                    .text_color(cx.theme().foreground.opacity(0.82))
+                    .hover(|this| {
+                        this.border_color(cx.theme().ring)
+                            .text_color(cx.theme().foreground)
+                    })
+                    .cursor_pointer()
+                    .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                    .when_some(on_toggle_all_blocks, |pill, handler| pill.on_click(handler))
+                    .child(label);
+                this.child(pill).child(divider(cx))
             })
             .child(
                 div()

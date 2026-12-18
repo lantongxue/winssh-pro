@@ -51,7 +51,12 @@ fn infer_geo_matches_city_and_isp_keywords_from_host_name() {
 
 #[test]
 fn infer_geo_matches_chinese_city_names_in_group_or_tags() {
-    let host = make_host("h2", "edge-01", "138.201.44.91", vec!["法兰克福", "hetzner"]);
+    let host = make_host(
+        "h2",
+        "edge-01",
+        "138.201.44.91",
+        vec!["法兰克福", "hetzner"],
+    );
     let geo = infer_geo(&host, "EU", true);
     assert_eq!(geo.country_code.as_ref(), "DE");
     assert_eq!(geo.region, ProbeRegion::Eu);

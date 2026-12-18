@@ -23,8 +23,8 @@ use gpui_kit::{
     AnyElement, App, AppContext as _, ClickEvent, Context, Entity, EventEmitter, FocusHandle,
     Focusable, FontWeight, Hsla, InteractiveElement as _, IntoElement, Keystroke, MouseButton,
     ParentElement as _, Pixels, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Window, deferred, div, linear_color_stop, linear_gradient, prelude::FluentBuilder as _,
-    px, rgb, transparent_black,
+    Window, deferred, div, linear_color_stop, linear_gradient, prelude::FluentBuilder as _, px,
+    rgb, transparent_black,
 };
 use rust_i18n::t;
 
@@ -188,9 +188,8 @@ impl QuickTarget {
 impl WelcomePanel {
     pub fn new(window: &mut Window, cx: &mut App) -> Entity<Self> {
         cx.new(|cx| {
-            let quick_input = cx.new(|cx| {
-                InputState::new(window, cx).placeholder(t!("welcome.quick_placeholder"))
-            });
+            let quick_input = cx
+                .new(|cx| InputState::new(window, cx).placeholder(t!("welcome.quick_placeholder")));
             cx.subscribe_in(
                 &quick_input,
                 window,
@@ -541,15 +540,12 @@ impl WelcomePanel {
                             .flex_shrink_0()
                             .items_center()
                             .gap(px(8.))
-                            .child(
-                                div()
-                                    .text_size(px(11.))
-                                    .text_color(colors.idle)
-                                    .child(SharedString::from(t!(
-                                        "welcome.direct_hint",
-                                        mod_key => mod_key
-                                    ))),
-                            )
+                            .child(div().text_size(px(11.)).text_color(colors.idle).child(
+                                SharedString::from(t!(
+                                    "welcome.direct_hint",
+                                    mod_key => mod_key
+                                )),
+                            ))
                             .child(
                                 div()
                                     .id("welcome-popover-save")
@@ -640,11 +636,7 @@ impl WelcomePanel {
                             .flex_shrink_0()
                             .font_family(colors.mono.clone())
                             .text_size(px(10.5))
-                            .text_color(if live {
-                                palette::green()
-                            } else {
-                                colors.faint
-                            })
+                            .text_color(if live { palette::green() } else { colors.faint })
                             .child(if live {
                                 SharedString::from(t!("welcome.live"))
                             } else {
@@ -850,11 +842,7 @@ impl WelcomePanel {
                     .font_family(colors.mono.clone())
                     .text_size(px(10.5))
                     .font_weight(FontWeight::MEDIUM)
-                    .text_color(if live {
-                        palette::green()
-                    } else {
-                        colors.faint
-                    })
+                    .text_color(if live { palette::green() } else { colors.faint })
                     .group_hover(group_name.clone(), |s| s.invisible())
                     .child(if live {
                         SharedString::from(t!("welcome.live"))
@@ -1221,9 +1209,7 @@ fn quick_action_button(
         .flex_1()
         .h(ACTION_HEIGHT)
         .rounded(px(8.))
-        .when(!primary, |this| {
-            this.border_1().border_color(colors.border)
-        })
+        .when(!primary, |this| this.border_1().border_color(colors.border))
         .child(
             h_flex()
                 .items_center()
@@ -1643,10 +1629,7 @@ pub(crate) fn select_recent_hosts(
         return Vec::new();
     }
 
-    let all: Vec<&Host> = groups
-        .iter()
-        .flat_map(|group| group.hosts.iter())
-        .collect();
+    let all: Vec<&Host> = groups.iter().flat_map(|group| group.hosts.iter()).collect();
     let mut picked: Vec<Host> = Vec::with_capacity(limit.min(all.len()));
     let mut seen: HashSet<SharedString> = HashSet::new();
 

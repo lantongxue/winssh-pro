@@ -47,10 +47,10 @@ use super::{
     resize::{DesktopResize, supports_resize},
     transport,
 };
-use winssh_desktop::{FrameReceiver, FrameSender, RemoteCursor, frame_channel};
-use winssh_netstats::{self as netstats, LinkStats, TrafficCounters};
 use winssh_db as db;
+use winssh_desktop::{FrameReceiver, FrameSender, RemoteCursor, frame_channel};
 use winssh_domain::host::Host;
+use winssh_netstats::{self as netstats, LinkStats, TrafficCounters};
 
 /// 握手上限。连到不是 VNC 的端口（SSH、HTTP）时，对面要么马上关连接、
 /// 要么根本不说话 —— 后者不能把"连接中"挂成永久，界面要按时给一句实话。

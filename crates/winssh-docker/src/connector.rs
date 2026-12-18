@@ -19,8 +19,8 @@ use hyper::Uri;
 use hyper::rt::{Read, ReadBufCursor, Write};
 use hyper_util::client::legacy::connect::{Connected, Connection};
 use hyper_util::rt::TokioIo;
-use russh::client::{Handle, Msg};
 use russh::ChannelStream;
+use russh::client::{Handle, Msg};
 use tower_service::Service;
 use winssh_ssh::{SshHandler, exec_stream};
 

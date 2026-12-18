@@ -40,11 +40,10 @@
 // `encode`/`decode`（落库用的编解码）归服务层直接从领域层取，不在这里再导。
 pub use winssh_domain::tray::{global as close_to_tray, set_global};
 
-
 use std::sync::OnceLock;
 
-use futures::channel::mpsc::{self, UnboundedSender};
 use futures::StreamExt as _;
+use futures::channel::mpsc::{self, UnboundedSender};
 use gpui_kit::component::Root;
 use gpui_kit::{AnyWindowHandle, App, Global, Window, WindowHandle};
 use rust_i18n::t;

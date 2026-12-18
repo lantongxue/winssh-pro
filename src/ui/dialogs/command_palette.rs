@@ -330,7 +330,15 @@ fn action_commands() -> Vec<PaletteCommand> {
             CommandItem::new()
                 .label(t!("command_palette.new_session_group"))
                 .icon(AppIcon::Layers)
-                .keywords(["session", "group", "broadcast", "split", "会话组", "广播", "分屏"]),
+                .keywords([
+                    "session",
+                    "group",
+                    "broadcast",
+                    "split",
+                    "会话组",
+                    "广播",
+                    "分屏",
+                ]),
             CommandPaletteEvent::NewSessionGroup,
         ),
         PaletteCommand::new(

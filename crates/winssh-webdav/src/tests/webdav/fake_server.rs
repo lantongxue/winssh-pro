@@ -101,7 +101,10 @@ impl Request {
     }
 }
 
-async fn serve(mut stream: TcpStream, fs: Arc<Mutex<BTreeMap<String, Node>>>) -> std::io::Result<()> {
+async fn serve(
+    mut stream: TcpStream,
+    fs: Arc<Mutex<BTreeMap<String, Node>>>,
+) -> std::io::Result<()> {
     let mut buffer = Vec::new();
     loop {
         let Some(request) = read_request(&mut stream, &mut buffer).await? else {
@@ -119,7 +122,10 @@ async fn serve(mut stream: TcpStream, fs: Arc<Mutex<BTreeMap<String, Node>>>) ->
 }
 
 /// 读一个请求（支持 Content-Length 与 chunked 两种正文）。连接关了交回 `None`。
-async fn read_request(stream: &mut TcpStream, buffer: &mut Vec<u8>) -> std::io::Result<Option<Request>> {
+async fn read_request(
+    stream: &mut TcpStream,
+    buffer: &mut Vec<u8>,
+) -> std::io::Result<Option<Request>> {
     let header_end = loop {
         if let Some(index) = find(buffer, b"\r\n\r\n") {
             break index;
@@ -160,7 +166,11 @@ async fn read_request(stream: &mut TcpStream, buffer: &mut Vec<u8>) -> std::io::
                 fill(stream, buffer).await?;
             };
             let size = usize::from_str_radix(
-                String::from_utf8_lossy(&buffer[..line_end]).split(';').next().unwrap_or("0").trim(),
+                String::from_utf8_lossy(&buffer[..line_end])
+                    .split(';')
+                    .next()
+                    .unwrap_or("0")
+                    .trim(),
                 16,
             )
             .unwrap_or(0);
@@ -198,7 +208,9 @@ async fn fill(stream: &mut TcpStream, buffer: &mut Vec<u8>) -> std::io::Result<(
 }
 
 fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    haystack.windows(needle.len()).position(|window| window == needle)
+    haystack
+        .windows(needle.len())
+        .position(|window| window == needle)
 }
 
 type Response = (&'static str, Vec<(String, String)>, Vec<u8>);

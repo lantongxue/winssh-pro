@@ -39,11 +39,18 @@ impl log::Log for StderrLogger {
         let target = metadata.target();
         target.starts_with("winssh")
             || metadata.level() <= log::Level::Warn
-            || extra_targets().iter().any(|prefix| target.starts_with(prefix.as_str()))
+            || extra_targets()
+                .iter()
+                .any(|prefix| target.starts_with(prefix.as_str()))
     }
     fn log(&self, record: &log::Record) {
         if self.enabled(record.metadata()) {
-            eprintln!("[{}] {}: {}", record.level(), record.target(), record.args());
+            eprintln!(
+                "[{}] {}: {}",
+                record.level(),
+                record.target(),
+                record.args()
+            );
         }
     }
     fn flush(&self) {}
@@ -55,7 +62,12 @@ fn extra_targets() -> &'static [String] {
     static TARGETS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
     TARGETS.get_or_init(|| {
         std::env::var("WINSSH_RDP_LOG")
-            .map(|list| list.split(',').map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()).collect())
+            .map(|list| {
+                list.split(',')
+                    .map(|s| s.trim().to_owned())
+                    .filter(|s| !s.is_empty())
+                    .collect()
+            })
             .unwrap_or_default()
     })
 }
@@ -167,12 +179,17 @@ async fn live_scroll_profile() {
 
     let host = live_host();
     let size_env = env_or("WINSSH_RDP_SIZE", "1920x1080");
-    let (w, h) = size_env.split_once('x').expect("WINSSH_RDP_SIZE 形如 1920x1080");
+    let (w, h) = size_env
+        .split_once('x')
+        .expect("WINSSH_RDP_SIZE 形如 1920x1080");
     let size: (u16, u16) = (w.parse().unwrap(), h.parse().unwrap());
     let seconds: u64 = env_or("WINSSH_RDP_SECONDS", "10").parse().unwrap();
     let rate: u32 = env_or("WINSSH_RDP_SCROLL_RATE", "120").parse().unwrap();
 
-    eprintln!("连接 {}:{}，桌面 {}×{}", host.hostname, host.port, size.0, size.1);
+    eprintln!(
+        "连接 {}:{}，桌面 {}×{}",
+        host.hostname, host.port, size.0, size.1
+    );
     let mut session = RdpSession::connect(host, size).await.expect("连接失败");
     let inputs = session.inputs();
     let mut events = session.take_events().unwrap();
@@ -206,7 +223,13 @@ async fn live_scroll_profile() {
         let (mut frames, mut last, mut max_gap) = (0u64, Instant::now(), Duration::ZERO);
         while Instant::now() < until {
             tokio::time::sleep(Duration::from_millis(50)).await;
-            drain_frames(&mut events, &mut frames, &mut last, &mut max_gap, &mut latest);
+            drain_frames(
+                &mut events,
+                &mut frames,
+                &mut last,
+                &mut max_gap,
+                &mut latest,
+            );
         }
     }
 
@@ -245,7 +268,13 @@ async fn live_scroll_profile() {
         // 回车之前留一张：命令没跑起来时，看字到底打进了哪个框。
         if let Ok(path) = std::env::var("WINSSH_RDP_DUMP") {
             let (mut frames, mut last, mut max_gap) = (0u64, Instant::now(), Duration::ZERO);
-            drain_frames(&mut events, &mut frames, &mut last, &mut max_gap, &mut latest);
+            drain_frames(
+                &mut events,
+                &mut frames,
+                &mut last,
+                &mut max_gap,
+                &mut latest,
+            );
             if let Some(frame) = latest.as_ref() {
                 dump_frame(frame, &format!("{path}.typed.png"));
             }
@@ -261,7 +290,13 @@ async fn live_scroll_profile() {
         let (mut frames, mut last, mut max_gap) = (0u64, Instant::now(), Duration::ZERO);
         while load.elapsed() < Duration::from_secs(8) {
             tokio::time::sleep(Duration::from_millis(50)).await;
-            drain_frames(&mut events, &mut frames, &mut last, &mut max_gap, &mut latest);
+            drain_frames(
+                &mut events,
+                &mut frames,
+                &mut last,
+                &mut max_gap,
+                &mut latest,
+            );
         }
         eprintln!("启动期收到 {frames} 帧");
     } else if std::env::var("WINSSH_RDP_WINKEY").is_ok() {
@@ -278,7 +313,13 @@ async fn live_scroll_profile() {
         let (mut frames, mut last, mut max_gap) = (0u64, Instant::now(), Duration::ZERO);
         while load.elapsed() < Duration::from_millis(2500) {
             tokio::time::sleep(Duration::from_millis(50)).await;
-            drain_frames(&mut events, &mut frames, &mut last, &mut max_gap, &mut latest);
+            drain_frames(
+                &mut events,
+                &mut frames,
+                &mut last,
+                &mut max_gap,
+                &mut latest,
+            );
         }
         eprintln!("Win 键后收到 {frames} 帧");
     }
@@ -293,16 +334,23 @@ async fn live_scroll_profile() {
         let (x, y) = pos.split_once(',').expect("坐标形如 1207,1037");
         let (x, y) = (x.parse().unwrap(), y.parse().unwrap());
         inputs
-            .send(RdpInput::Input(vec![Operation::MouseMove(MousePosition { x, y })]))
+            .send(RdpInput::Input(vec![Operation::MouseMove(MousePosition {
+                x,
+                y,
+            })]))
             .unwrap();
         tokio::time::sleep(Duration::from_millis(120)).await;
         for _ in 0..clicks {
             inputs
-                .send(RdpInput::Input(vec![Operation::MouseButtonPressed(MouseButton::Left)]))
+                .send(RdpInput::Input(vec![Operation::MouseButtonPressed(
+                    MouseButton::Left,
+                )]))
                 .unwrap();
             tokio::time::sleep(Duration::from_millis(60)).await;
             inputs
-                .send(RdpInput::Input(vec![Operation::MouseButtonReleased(MouseButton::Left)]))
+                .send(RdpInput::Input(vec![Operation::MouseButtonReleased(
+                    MouseButton::Left,
+                )]))
                 .unwrap();
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
@@ -311,7 +359,13 @@ async fn live_scroll_profile() {
         let (mut frames, mut last, mut max_gap) = (0u64, Instant::now(), Duration::ZERO);
         while load.elapsed() < Duration::from_secs(6) {
             tokio::time::sleep(Duration::from_millis(50)).await;
-            drain_frames(&mut events, &mut frames, &mut last, &mut max_gap, &mut latest);
+            drain_frames(
+                &mut events,
+                &mut frames,
+                &mut last,
+                &mut max_gap,
+                &mut latest,
+            );
         }
         eprintln!("加载期收到 {frames} 帧");
     }
@@ -346,7 +400,13 @@ async fn live_scroll_profile() {
         // 回车之前留一张：命令没跑起来时，看字到底打进了哪个框。
         if let Ok(path) = std::env::var("WINSSH_RDP_DUMP") {
             let (mut frames, mut last, mut max_gap) = (0u64, Instant::now(), Duration::ZERO);
-            drain_frames(&mut events, &mut frames, &mut last, &mut max_gap, &mut latest);
+            drain_frames(
+                &mut events,
+                &mut frames,
+                &mut last,
+                &mut max_gap,
+                &mut latest,
+            );
             if let Some(frame) = latest.as_ref() {
                 dump_frame(frame, &format!("{path}.typed.png"));
             }
@@ -362,7 +422,13 @@ async fn live_scroll_profile() {
         let (mut frames, mut last, mut max_gap) = (0u64, Instant::now(), Duration::ZERO);
         while load.elapsed() < Duration::from_secs(8) {
             tokio::time::sleep(Duration::from_millis(50)).await;
-            drain_frames(&mut events, &mut frames, &mut last, &mut max_gap, &mut latest);
+            drain_frames(
+                &mut events,
+                &mut frames,
+                &mut last,
+                &mut max_gap,
+                &mut latest,
+            );
         }
         eprintln!("加载期收到 {frames} 帧");
     }
@@ -383,12 +449,20 @@ async fn live_scroll_profile() {
     while start.elapsed() < Duration::from_secs(seconds) {
         tick.tick().await;
         inputs
-            .send(RdpInput::Input(vec![Operation::WheelRotations(WheelRotations {
-                is_vertical: true,
-                rotation_units: -120 * clicks_per_tick,
-            })]))
+            .send(RdpInput::Input(vec![Operation::WheelRotations(
+                WheelRotations {
+                    is_vertical: true,
+                    rotation_units: -120 * clicks_per_tick,
+                },
+            )]))
             .unwrap();
-        drain_frames(&mut events, &mut frames, &mut last, &mut max_gap, &mut latest);
+        drain_frames(
+            &mut events,
+            &mut frames,
+            &mut last,
+            &mut max_gap,
+            &mut latest,
+        );
     }
     let elapsed = start.elapsed().as_secs_f64();
     eprintln!(
@@ -401,7 +475,13 @@ async fn live_scroll_profile() {
     let (mut idle_frames, mut last, mut max_gap) = (0u64, Instant::now(), Duration::ZERO);
     while idle.elapsed() < Duration::from_secs(2) {
         tokio::time::sleep(Duration::from_millis(50)).await;
-        drain_frames(&mut events, &mut idle_frames, &mut last, &mut max_gap, &mut latest);
+        drain_frames(
+            &mut events,
+            &mut idle_frames,
+            &mut last,
+            &mut max_gap,
+            &mut latest,
+        );
     }
     eprintln!("静置 2s：{idle_frames} 帧");
 

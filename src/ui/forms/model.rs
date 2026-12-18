@@ -20,9 +20,9 @@ use gpui_kit::component::{
     v_flex,
 };
 use gpui_kit::{
-    App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div,
-    prelude::FluentBuilder as _, px,
+    App, AppContext as _, Context, Entity, InteractiveElement as _, IntoElement,
+    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    div, prelude::FluentBuilder as _, px,
 };
 
 use crate::assistant::{
@@ -337,19 +337,20 @@ impl ModelForm {
     fn render_efforts(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let muted = cx.theme().muted_foreground;
         let sky = palette::sky();
-        let quick_link = |id: &'static str, label: SharedString, preset: &'static [ThinkingEffort]| {
-            div()
-                .id(id)
-                .px_1()
-                .py_0p5()
-                .rounded(px(4.))
-                .text_xs()
-                .text_color(sky)
-                .cursor_pointer()
-                .hover(|this| this.bg(sky.opacity(0.14)))
-                .on_click(cx.listener(move |this, _, _, cx| this.set_efforts(preset, cx)))
-                .child(label)
-        };
+        let quick_link =
+            |id: &'static str, label: SharedString, preset: &'static [ThinkingEffort]| {
+                div()
+                    .id(id)
+                    .px_1()
+                    .py_0p5()
+                    .rounded(px(4.))
+                    .text_xs()
+                    .text_color(sky)
+                    .cursor_pointer()
+                    .hover(|this| this.bg(sky.opacity(0.14)))
+                    .on_click(cx.listener(move |this, _, _, cx| this.set_efforts(preset, cx)))
+                    .child(label)
+            };
 
         v_flex()
             .gap_1p5()
@@ -419,9 +420,9 @@ impl ModelForm {
                                             .text_color(cx.theme().foreground)
                                     })
                             })
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.toggle_effort(effort, cx)
-                            }))
+                            .on_click(
+                                cx.listener(move |this, _, _, cx| this.toggle_effort(effort, cx)),
+                            )
                             .child(effort.as_str())
                     })),
             )

@@ -595,8 +595,12 @@ impl SftpService {
     /// 自己按选中的编码解 —— 留着这条给按 UTF-8 收发的调用方。
     pub async fn read_text(&self, target: &str) -> Result<String> {
         let bytes = self.read_bytes(target).await?;
-        String::from_utf8(bytes)
-            .map_err(|_| anyhow!("{}", t!("sftp_err.not_utf8", path => path::normalize(target))))
+        String::from_utf8(bytes).map_err(|_| {
+            anyhow!(
+                "{}",
+                t!("sftp_err.not_utf8", path => path::normalize(target))
+            )
+        })
     }
 
     /// 保存远端文件（整篇覆盖）。`bytes` 已经由调用方按目标编码编好。
@@ -1256,13 +1260,15 @@ async fn remote_copy_folder(
         .files
         .iter()
         .map(|file| {
-            TransferChild::new(relative_remote(&file.target, destination_dir).into(), file.size)
+            TransferChild::new(
+                relative_remote(&file.target, destination_dir).into(),
+                file.size,
+            )
         })
         .collect();
-    let _ = ctx.progress.send(TransferEvent::Children {
-        id: ctx.id,
-        items,
-    });
+    let _ = ctx
+        .progress
+        .send(TransferEvent::Children { id: ctx.id, items });
 
     if plan.files.is_empty() {
         let _ = ctx.progress.send(TransferEvent::Progress {
@@ -1382,10 +1388,9 @@ async fn remote_copy_file(
     }
 
     if let Some(index) = child {
-        let _ = ctx.progress.send(TransferEvent::ChildDone {
-            id: ctx.id,
-            index,
-        });
+        let _ = ctx
+            .progress
+            .send(TransferEvent::ChildDone { id: ctx.id, index });
     }
     Ok(())
 }
@@ -1449,8 +1454,7 @@ async fn plan_remote_copy(
     let root_target = remote_copy_target_path(destination_dir, source_dir);
     plan.dirs.push(root_target.clone());
 
-    let mut pending =
-        std::collections::VecDeque::from([(source_dir.to_string(), root_target)]);
+    let mut pending = std::collections::VecDeque::from([(source_dir.to_string(), root_target)]);
 
     while let Some((current_source, current_target)) = pending.pop_front() {
         if ctx.cancel.is_cancelled() {

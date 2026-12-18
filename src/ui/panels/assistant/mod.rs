@@ -70,7 +70,9 @@ use crate::ui::theme::{AppIcon, palette};
 use crate::ui::views::{GUTTER, HEADER_HEIGHT, right_collapse_button};
 use crate::ui::windows::{LlmConfigWindow, persist_assistant_config};
 
-use cards::{BoundContext, Disclosure, is_step_body, preview_on_hover, render_message, reply_footers};
+use cards::{
+    BoundContext, Disclosure, is_step_body, preview_on_hover, render_message, reply_footers,
+};
 use sidebar::SidebarFilter;
 
 /// 面板达到此宽度（560px）自动进入 Gemini 宽屏常驻双栏；低于此宽度走滑出抽屉（形态 A）。
@@ -205,7 +207,12 @@ struct ActiveRun {
 }
 
 impl ActiveRun {
-    fn new(pool: HostPool, run_model: SharedString, messages: Vec<ChatMessage>, cancel: Arc<AtomicBool>) -> Self {
+    fn new(
+        pool: HostPool,
+        run_model: SharedString,
+        messages: Vec<ChatMessage>,
+        cancel: Arc<AtomicBool>,
+    ) -> Self {
         Self {
             pool,
             run_model,
@@ -360,9 +367,8 @@ impl AssistantPanel {
             },
         );
 
-        let sidebar_search = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(t!("assistant.sidebar_search"))
-        });
+        let sidebar_search =
+            cx.new(|cx| InputState::new(window, cx).placeholder(t!("assistant.sidebar_search")));
         let _search_subscription = cx.subscribe(&sidebar_search, |_, _, _: &InputEvent, cx| {
             cx.notify();
         });
@@ -506,8 +512,7 @@ impl AssistantPanel {
             .iter()
             .map(|s| s.target.id.clone())
             .collect();
-        let after_ids: Vec<SharedString> =
-            sessions.iter().map(|s| s.target.id.clone()).collect();
+        let after_ids: Vec<SharedString> = sessions.iter().map(|s| s.target.id.clone()).collect();
         let active_changed = self.active_terminal_host_id != active_term;
 
         self.open_sessions = sessions;
@@ -589,10 +594,15 @@ impl AssistantPanel {
     fn precheck_active_terminal_for_draft(&mut self) {
         self.draft_hosts.clear();
         if let Some(active_id) = &self.active_terminal_host_id
-            && let Some(sess) = self.open_sessions.iter().find(|s| &s.target.id == active_id)
+            && let Some(sess) = self
+                .open_sessions
+                .iter()
+                .find(|s| &s.target.id == active_id)
         {
-            self.draft_hosts
-                .push(BoundHost::new(sess.target.id.clone(), sess.target.name.clone()));
+            self.draft_hosts.push(BoundHost::new(
+                sess.target.id.clone(),
+                sess.target.name.clone(),
+            ));
         }
     }
 
@@ -886,16 +896,12 @@ impl AssistantPanel {
             )
             .into()
         };
-        self.composer
-            .update(cx, |input, cx| input.set_placeholder(placeholder, window, cx));
+        self.composer.update(cx, |input, cx| {
+            input.set_placeholder(placeholder, window, cx)
+        });
     }
 
-    fn fill_starter(
-        &mut self,
-        prompt: SharedString,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn fill_starter(&mut self, prompt: SharedString, window: &mut Window, cx: &mut Context<Self>) {
         self.composer.update(cx, |input, cx| {
             input.set_value(prompt, window, cx);
         });
@@ -1671,8 +1677,12 @@ impl AssistantPanel {
 
         let cancel = Arc::new(AtomicBool::new(false));
         let run_model: SharedString = target.model.clone().into();
-        let mut active_run =
-            ActiveRun::new(pool.clone(), run_model, self.messages.clone(), cancel.clone());
+        let mut active_run = ActiveRun::new(
+            pool.clone(),
+            run_model,
+            self.messages.clone(),
+            cancel.clone(),
+        );
 
         let service = self.service.clone();
         let (events_tx, mut events_rx) = mpsc::unbounded();
@@ -2021,9 +2031,7 @@ impl AssistantPanel {
             }
             // 点「全部批准（N 台）」时，顺带批掉队列里排着的其他远端命令待审项
             // （绝不绕过本地写入或 SFTP 传输的安全审核）。
-            if approve_all
-                && let Some(run) = self.runs.get_mut(&conv_id)
-            {
+            if approve_all && let Some(run) = self.runs.get_mut(&conv_id) {
                 let mut kept = VecDeque::new();
                 while let Some(mut item) = run.approvals.pop_front() {
                     if matches!(item.proposal, Proposal::Command(_)) {
@@ -3002,45 +3010,43 @@ impl AssistantPanel {
             .items_end()
             .border_b_1()
             .border_color(cx.theme().border.opacity(0.5))
-            .child(
-                AttachmentGroup::new("assistant-drafts")
-                    .gap_1p5()
-                    .children(self.drafts.iter().map(|draft| {
-                        let remove = {
-                            let id = draft.id.clone();
-                            Button::new(SharedString::from(format!(
-                                "assistant-draft-remove-{}",
-                                draft.id
-                            )))
-                            .xsmall()
-                            .icon(IconName::Close)
-                            .tooltip(t!("assistant.remove_image"))
-                            .debug_selector(|| DRAFT_REMOVE_SELECTOR.to_string())
-                            .on_click(cx.listener(move |this, _, _, cx| this.remove_draft(&id, cx)))
-                        };
-                        let card = Attachment::new()
-                            .axis(Axis::Vertical)
-                            .small()
-                            .w(DRAFT_THUMB)
-                            .status(match draft.image {
-                                Some(_) => AttachmentStatus::Complete,
-                                None => AttachmentStatus::Processing,
-                            })
-                            .media(match &draft.image {
-                                Some(image) => AttachmentMedia::new().src(image.image()),
-                                None => AttachmentMedia::new().overlay(Spinner::new().small()),
-                            })
-                            .actions(AttachmentActions::new().child(remove));
-                        match &draft.image {
-                            Some(image) => preview_on_hover(
-                                SharedString::from(format!("assistant-draft-preview-{}", draft.id)),
-                                image,
-                                card,
-                            ),
-                            None => card.into_any_element(),
-                        }
-                    })),
-            )
+            .child(AttachmentGroup::new("assistant-drafts").gap_1p5().children(
+                self.drafts.iter().map(|draft| {
+                    let remove = {
+                        let id = draft.id.clone();
+                        Button::new(SharedString::from(format!(
+                            "assistant-draft-remove-{}",
+                            draft.id
+                        )))
+                        .xsmall()
+                        .icon(IconName::Close)
+                        .tooltip(t!("assistant.remove_image"))
+                        .debug_selector(|| DRAFT_REMOVE_SELECTOR.to_string())
+                        .on_click(cx.listener(move |this, _, _, cx| this.remove_draft(&id, cx)))
+                    };
+                    let card = Attachment::new()
+                        .axis(Axis::Vertical)
+                        .small()
+                        .w(DRAFT_THUMB)
+                        .status(match draft.image {
+                            Some(_) => AttachmentStatus::Complete,
+                            None => AttachmentStatus::Processing,
+                        })
+                        .media(match &draft.image {
+                            Some(image) => AttachmentMedia::new().src(image.image()),
+                            None => AttachmentMedia::new().overlay(Spinner::new().small()),
+                        })
+                        .actions(AttachmentActions::new().child(remove));
+                    match &draft.image {
+                        Some(image) => preview_on_hover(
+                            SharedString::from(format!("assistant-draft-preview-{}", draft.id)),
+                            image,
+                            card,
+                        ),
+                        None => card.into_any_element(),
+                    }
+                }),
+            ))
             .child(
                 div()
                     .ml_auto()
@@ -3127,7 +3133,11 @@ impl AssistantPanel {
     }
 
     /// 渲染主对话列（顶栏 + 多主机上下文绑定条 + 消息流 + 运行/审批/选主机卡片 + 输入卡）。
-    fn render_chat_column(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_chat_column(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let running = self.is_active_running();
         let (has_pending_approval, has_host_selection, show_thinking) = match self.active_run() {
             Some(run) => (
@@ -3156,9 +3166,10 @@ impl AssistantPanel {
 
         let host_sel_el = if has_host_selection && approval_el.is_none() {
             self.active_run().and_then(|run| {
-                run.host_selection
-                    .as_ref()
-                    .map(|sel| self.render_host_connection_ask_card(sel, cx).into_any_element())
+                run.host_selection.as_ref().map(|sel| {
+                    self.render_host_connection_ask_card(sel, cx)
+                        .into_any_element()
+                })
             })
         } else {
             None
@@ -3232,12 +3243,7 @@ impl Panel for AssistantPanel {
                     .flex_shrink_0()
                     .text_color(palette::teal()),
             )
-            .child(
-                div()
-                    .text_size(px(12.5))
-                    .font_semibold()
-                    .child(title),
-            )
+            .child(div().text_size(px(12.5)).font_semibold().child(title))
     }
 
     fn title_suffix(&mut self, _: &mut Window, _: &mut Context<Self>) -> Option<impl IntoElement> {

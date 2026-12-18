@@ -1065,11 +1065,7 @@ impl Panel for SftpEditorPanel {
             )
     }
 
-    fn title_suffix(
-        &mut self,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<impl IntoElement> {
+    fn title_suffix(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         Some(super::SessionGroupPanel::tab_bar_create_button(
             cx.entity_id(),
             cx,
@@ -1248,8 +1244,7 @@ impl Render for SftpEditorPanel {
                                             .ghost()
                                             .xsmall()
                                             .icon(
-                                                Icon::new(AppIcon::RefreshCw)
-                                                    .with_size(ICON_SIZE),
+                                                Icon::new(AppIcon::RefreshCw).with_size(ICON_SIZE),
                                             )
                                             .tooltip(t!("sftp_editor.reload_tooltip"))
                                             .disabled(!can_reload(&self.read, self.saving))
@@ -1362,11 +1357,7 @@ fn reveal_location(
 }
 
 /// 首帧排版前只落下光标，不调用依赖行高的滚动逻辑。
-fn place_caret_without_scroll(
-    editor: &Entity<EditorState>,
-    location: FileLocation,
-    cx: &mut App,
-) {
+fn place_caret_without_scroll(editor: &Entity<EditorState>, location: FileLocation, cx: &mut App) {
     let line_count = editor.read(cx).text().lines_len();
     let position = clamp_location(location, line_count);
     editor.update(cx, |state, cx| {

@@ -29,7 +29,10 @@ fn rejects_malformed_versions() {
 #[test]
 fn numeric_parts_compare_numerically() {
     // 字符串比较会把 0.0.10 排到 0.0.9 前面；这里必须是 10 大。
-    assert_eq!(compare(&parse("0.0.10"), &parse("0.0.9")), Ordering::Greater);
+    assert_eq!(
+        compare(&parse("0.0.10"), &parse("0.0.9")),
+        Ordering::Greater
+    );
     assert_eq!(compare(&parse("1.0.0"), &parse("0.9.9")), Ordering::Greater);
     assert_eq!(compare(&parse("0.0.5"), &parse("0.0.5")), Ordering::Equal);
 }

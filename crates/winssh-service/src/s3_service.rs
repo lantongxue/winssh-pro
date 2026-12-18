@@ -113,7 +113,11 @@ impl Resolver {
         match &self.fixed_bucket {
             Some(bucket) => Ok(bucket.clone()),
             None => {
-                let bucket = panel.trim_matches('/').split('/').next().unwrap_or_default();
+                let bucket = panel
+                    .trim_matches('/')
+                    .split('/')
+                    .next()
+                    .unwrap_or_default();
                 match bucket.is_empty() {
                     true => bail!("{}", t!("s3_err.root_read_only")),
                     false => Ok(bucket.to_string()),
@@ -240,7 +244,9 @@ impl S3Service {
             let pages = bucket
                 .list(prefix.clone(), Some("/".to_string()))
                 .await
-                .map_err(|error| remote(&t!("s3_err.action_read_dir", path => dir.clone()), error))?;
+                .map_err(|error| {
+                    remote(&t!("s3_err.action_read_dir", path => dir.clone()), error)
+                })?;
             Ok(entries_of(&pages, &prefix, &resolver.prefix_of(&dir)))
         })
         .await
@@ -519,7 +525,14 @@ fn entries_of(pages: &[ListBucketResult], prefix: &str, panel_prefix: &str) -> V
     for page in pages {
         for common in page.common_prefixes.iter().flatten() {
             if let Some(name) = child_name(prefix, &common.prefix) {
-                entries.push(file_entry(panel_prefix, &common.prefix, name, FileKind::Dir, 0, None));
+                entries.push(file_entry(
+                    panel_prefix,
+                    &common.prefix,
+                    name,
+                    FileKind::Dir,
+                    0,
+                    None,
+                ));
             }
         }
         for object in &page.contents {
@@ -569,8 +582,10 @@ async fn stat(bucket: &Bucket, key: &str) -> Result<Option<Stat>, S3Error> {
     let (page, _) = bucket
         .list_page(dir_prefix(key), Some("/".to_string()), None, None, Some(1))
         .await?;
-    let has_children =
-        !page.contents.is_empty() || page.common_prefixes.is_some_and(|prefixes| !prefixes.is_empty());
+    let has_children = !page.contents.is_empty()
+        || page
+            .common_prefixes
+            .is_some_and(|prefixes| !prefixes.is_empty());
     Ok(has_children.then_some(Stat::Dir))
 }
 
@@ -806,7 +821,15 @@ async fn download(resolver: Resolver, job: &TransferJob, ctx: &PumpCtx<'_>) -> R
     match found {
         Some(Stat::File { size }) => {
             let meter = Meter::Single { size };
-            download_file(&for_transfer(&bucket), &key, &remote_path, &job.local, &meter, ctx).await
+            download_file(
+                &for_transfer(&bucket),
+                &key,
+                &remote_path,
+                &job.local,
+                &meter,
+                ctx,
+            )
+            .await
         }
         Some(Stat::Dir) => {
             let panel_prefix = resolver.prefix_of(&remote_path);
@@ -900,7 +923,9 @@ async fn download_folder(
         .map(|file| {
             TransferChild::new(
                 gpui_kit::SharedString::from(
-                    relative_local(&file.local, local_root).display().to_string(),
+                    relative_local(&file.local, local_root)
+                        .display()
+                        .to_string(),
                 ),
                 file.size,
             )
@@ -1070,7 +1095,9 @@ async fn upload_file(
             .take(part_size)
             .read_to_end(&mut body)
             .await
-            .with_context(|| t!("sftp_err.open_local_file", path => local_label.clone()).to_string())?;
+            .with_context(|| {
+                t!("sftp_err.open_local_file", path => local_label.clone()).to_string()
+            })?;
         if body.len() as u64 != size {
             bail!(
                 "{}",
@@ -1086,9 +1113,12 @@ async fn upload_file(
         return Ok(());
     }
 
-    let upload = until_cancel(ctx.cancel, bucket.initiate_multipart_upload(key, CONTENT_TYPE))
-        .await?
-        .map_err(|error| remote(&action, error))?;
+    let upload = until_cancel(
+        ctx.cancel,
+        bucket.initiate_multipart_upload(key, CONTENT_TYPE),
+    )
+    .await?
+    .map_err(|error| remote(&action, error))?;
     let upload_id = upload.upload_id;
     let outcome: Result<u64> = async {
         let mut parts = Vec::new();

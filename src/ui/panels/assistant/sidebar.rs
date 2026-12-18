@@ -70,11 +70,7 @@ impl AssistantPanel {
     }
 
     /// 渲染类 Gemini 左侧会话侧边栏本体（宽屏直接当左列，窄屏叠在绝对定位抽屉里）。
-    pub(super) fn render_session_sidebar(
-        &self,
-        wide: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    pub(super) fn render_session_sidebar(&self, wide: bool, cx: &mut Context<Self>) -> AnyElement {
         let width: Pixels = if wide {
             SIDEBAR_WIDE_WIDTH
         } else {
@@ -301,18 +297,16 @@ impl AssistantPanel {
                             ),
                     )
                     .child(
-                        div()
-                            .mt_1p5()
-                            .child(
-                                Input::new(&self.sidebar_search)
-                                    .xsmall()
-                                    .cleanable(true)
-                                    .prefix(
-                                        Icon::new(IconName::Search)
-                                            .with_size(px(12.))
-                                            .text_color(palette::idle(cx)),
-                                    ),
-                            ),
+                        div().mt_1p5().child(
+                            Input::new(&self.sidebar_search)
+                                .xsmall()
+                                .cleanable(true)
+                                .prefix(
+                                    Icon::new(IconName::Search)
+                                        .with_size(px(12.))
+                                        .text_color(palette::idle(cx)),
+                                ),
+                        ),
                     )
                     .child(
                         h_flex()
@@ -329,8 +323,11 @@ impl AssistantPanel {
                             .child(self.render_filter_pill(
                                 "assistant-filter-active",
                                 if active_run_count > 0 {
-                                    format!("{} ({active_run_count})", t!("assistant.filter_active"))
-                                        .into()
+                                    format!(
+                                        "{} ({active_run_count})",
+                                        t!("assistant.filter_active")
+                                    )
+                                    .into()
                                 } else {
                                     t!("assistant.filter_active").into()
                                 },
@@ -392,16 +389,11 @@ impl AssistantPanel {
                             .gap_1()
                             .items_center()
                             .font_family(cx.theme().mono_font_family.clone())
-                            .child(
-                                div()
-                                    .size(px(5.))
-                                    .rounded_full()
-                                    .bg(if open_count > 0 {
-                                        palette::green()
-                                    } else {
-                                        palette::idle(cx)
-                                    }),
-                            )
+                            .child(div().size(px(5.)).rounded_full().bg(if open_count > 0 {
+                                palette::green()
+                            } else {
+                                palette::idle(cx)
+                            }))
                             .child(t!("assistant.sidebar_open_sessions", count => open_count)),
                     )
                     .child(t!("assistant.sidebar_decoupled_hint")),
@@ -575,17 +567,13 @@ impl AssistantPanel {
                     }),
             )
             // 行 2：紧贴会话标签正下方的绑定主机胶囊行！
-            .child(
-                div()
-                    .mt_1()
-                    .child(render_sidebar_host_chips(
-                        &chat.hosts,
-                        open_ids,
-                        badge == RunBadge::SelectHosts,
-                        selected,
-                        cx,
-                    )),
-            )
+            .child(div().mt_1().child(render_sidebar_host_chips(
+                &chat.hosts,
+                open_ids,
+                badge == RunBadge::SelectHosts,
+                selected,
+                cx,
+            )))
             // 悬停右上角快捷动作：置顶 / 删除（不占常驻行宽）
             .child(
                 h_flex()

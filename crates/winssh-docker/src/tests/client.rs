@@ -7,7 +7,10 @@ use std::collections::HashMap;
 
 #[test]
 fn reference_splits_tag_but_not_registry_port() {
-    assert_eq!(split_reference("nginx:1.27"), ("nginx".into(), "1.27".into()));
+    assert_eq!(
+        split_reference("nginx:1.27"),
+        ("nginx".into(), "1.27".into())
+    );
     assert_eq!(split_reference("nginx"), ("nginx".into(), String::new()));
     // registry:5000/img 里的冒号是端口，不是 tag。
     assert_eq!(

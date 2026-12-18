@@ -103,8 +103,7 @@ impl DockerContainerAction {
 }
 
 /// 菜单选中某一项时的回调。菜单与视图都要持有它，所以是 [`Rc`]。
-pub type DockerContainerActionHandler =
-    Rc<dyn Fn(&DockerContainerAction, &mut Window, &mut App)>;
+pub type DockerContainerActionHandler = Rc<dyn Fn(&DockerContainerAction, &mut Window, &mut App)>;
 
 /// 容器行上的「更多」菜单，连它的 `⋯` 触发按钮一起。
 #[derive(IntoElement)]

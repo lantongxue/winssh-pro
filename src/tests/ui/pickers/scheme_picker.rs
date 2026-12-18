@@ -70,15 +70,12 @@ fn search_narrows_to_matching_schemes() {
 
     // id 拼法也搜得到 —— 从 alacritty 过来的人认得的是下划线那一串。
     delegate.rebuild("catppuccin_mocha");
-    assert!(
-        delegate
-            .sections
+    assert!(delegate.sections.iter().any(|section| {
+        section
+            .items
             .iter()
-            .any(|section| section
-                .items
-                .iter()
-                .any(|option| option.id().as_ref() == "catppuccin_mocha"))
-    );
+            .any(|option| option.id().as_ref() == "catppuccin_mocha")
+    }));
 
     // 搜"跟随"两个字只剩跟随档。
     delegate.rebuild("跟随");
@@ -154,7 +151,12 @@ fn the_selected_id_resolves_back_to_its_row() {
     );
 
     // 认不出的 id：既不该 panic，也不该指到别的行上。
-    assert!(delegate.id_at(IndexPath::default().section(0).row(0)).is_some(), "第 0 节第 0 行是跟随档");
+    assert!(
+        delegate
+            .id_at(IndexPath::default().section(0).row(0))
+            .is_some(),
+        "第 0 节第 0 行是跟随档"
+    );
     assert_eq!(
         delegate.id_at(IndexPath::default().section(9).row(9)),
         None,

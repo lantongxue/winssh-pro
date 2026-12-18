@@ -134,10 +134,7 @@ impl DesktopFrame {
         match self {
             Self::Whole(image) => {
                 let size = image.size(0);
-                (
-                    size.width.0.max(0) as u32,
-                    size.height.0.max(0) as u32,
-                )
+                (size.width.0.max(0) as u32, size.height.0.max(0) as u32)
             }
             Self::Tiled(frame) => (frame.width, frame.height),
         }

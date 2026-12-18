@@ -72,7 +72,10 @@ fn repeated_close_pushes_the_deadline_back() {
     let mut linger = Linger::default();
     linger.request(now);
     linger.request(later);
-    assert_eq!(linger.verdict(now + CLOSE_LINGER), Verdict::Wait(Duration::from_millis(1500)));
+    assert_eq!(
+        linger.verdict(now + CLOSE_LINGER),
+        Verdict::Wait(Duration::from_millis(1500))
+    );
     assert_eq!(linger.verdict(later + CLOSE_LINGER), Verdict::Close);
 }
 

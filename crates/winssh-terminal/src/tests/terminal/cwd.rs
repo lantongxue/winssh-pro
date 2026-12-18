@@ -50,6 +50,70 @@ fn powershell_prompt_preserves_spaces_in_directory() {
 }
 
 #[test]
+fn shell_prompt_keeps_the_marker_and_trims_only_outer_command_space() {
+    for prompt in [
+        "$",
+        "#",
+        "%",
+        "❯",
+        "➜",
+        "└─$",
+        "bash-5.2$",
+        "alice@box:~/项目$",
+        "(venv) [root@box /etc]#",
+        "alice@mac ~ %",
+        "alice@fish ~/src>",
+        "~/repo on main ❯",
+        r"PS C:\My Project>",
+        "PS /home/user>",
+    ] {
+        let line = format!("  {prompt}   echo  $HOME > 文件  ");
+        assert_eq!(
+            split_shell_prompt(&line),
+            Some((prompt, "echo  $HOME > 文件")),
+            "{prompt}"
+        );
+    }
+}
+
+#[test]
+fn empty_shell_prompt_is_a_boundary_even_when_the_grid_trimmed_spaces() {
+    for prompt in ["$", "❯", "user@host:~$", "root@host:/#", "PS>", r"C:\>"] {
+        assert_eq!(split_shell_prompt(prompt), Some((prompt, "")));
+    }
+}
+
+#[test]
+fn cmd_prompt_needs_no_separator_space_even_with_output_redirection() {
+    assert_eq!(
+        split_shell_prompt(r"C:\My Project>dir > log.txt"),
+        Some((r"C:\My Project>", "dir > log.txt"))
+    );
+}
+
+#[test]
+fn non_shell_prompts_and_ordinary_output_do_not_start_blocks() {
+    for line in [
+        "",
+        "> continuation",
+        ">> ",
+        ">>> print(1)",
+        "(gdb) run",
+        "debug> next",
+        "mysql> select 1",
+        "Password:",
+        "user@host's password: $ test",
+        "100% complete",
+        "Total $ 42",
+        "a > b",
+        "echo $HOME",
+        "value # comment",
+    ] {
+        assert_eq!(split_shell_prompt(line), None, "{line}");
+    }
+}
+
+#[test]
 fn first_candidate_for_relative_link_excludes_prompt_branch() {
     let dirs = parse_prompt_directories(&["alice@dev:~/repo (main)$ "]);
     assert_eq!(dirs[0], "~/repo");

@@ -295,7 +295,10 @@ fn compressed_fragments_preserve_boundaries_and_history_across_resize() {
                 assert!(desktop.rx.try_recv().is_err());
             }
         }
-        assert_eq!(pixels(&desktop.take()), [value, value, value, 255].repeat(4));
+        assert_eq!(
+            pixels(&desktop.take()),
+            [value, value, value, 255].repeat(4)
+        );
     }
 }
 
@@ -392,10 +395,7 @@ fn many_updates_in_one_fastpath_packet_produce_one_snapshot() {
     desktop.feed(&update_burst());
     assert!(desktop.rx.try_recv().is_err());
     desktop.tick();
-    assert_eq!(
-        &pixels(&desktop.take())[..8],
-        &[42, 42, 42, 255].repeat(2)
-    );
+    assert_eq!(&pixels(&desktop.take())[..8], &[42, 42, 42, 255].repeat(2));
     assert!(desktop.rx.try_recv().is_err());
 }
 

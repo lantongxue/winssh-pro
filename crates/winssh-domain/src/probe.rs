@@ -7,10 +7,7 @@ use gpui_kit::SharedString;
 use rust_i18n::t;
 use serde::{Deserialize, Serialize};
 
-use crate::{
-    host::Host,
-    proxy::ProxyMode,
-};
+use crate::{host::Host, proxy::ProxyMode};
 
 /// 全球监测配置在 `settings` 表里的键名。
 pub const SETTING_KEY: &str = "probe.global_config";

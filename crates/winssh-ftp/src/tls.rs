@@ -202,7 +202,14 @@ fn describe(der: &[u8], hostname: &str, port: u16, error: Option<&TlsError>) -> 
                 tbs.subject == tbs.issuer,
             )
         }
-        None => (String::new(), String::new(), String::new(), String::new(), "x509", false),
+        None => (
+            String::new(),
+            String::new(),
+            String::new(),
+            String::new(),
+            "x509",
+            false,
+        ),
     };
     CertInfo {
         hostname: hostname.to_string(),
@@ -240,13 +247,15 @@ fn provider() -> Arc<CryptoProvider> {
 fn system_verifier() -> Option<Arc<dyn ServerCertVerifier>> {
     static SYSTEM: OnceLock<Option<Arc<dyn ServerCertVerifier>>> = OnceLock::new();
     SYSTEM
-        .get_or_init(|| match rustls_platform_verifier::Verifier::new(provider()) {
-            Ok(verifier) => Some(Arc::new(verifier) as Arc<dyn ServerCertVerifier>),
-            Err(error) => {
-                log::warn!("系统证书库不可用，FTPS 证书一律按指纹认：{error}");
-                None
-            }
-        })
+        .get_or_init(
+            || match rustls_platform_verifier::Verifier::new(provider()) {
+                Ok(verifier) => Some(Arc::new(verifier) as Arc<dyn ServerCertVerifier>),
+                Err(error) => {
+                    log::warn!("系统证书库不可用，FTPS 证书一律按指纹认：{error}");
+                    None
+                }
+            },
+        )
         .clone()
 }
 

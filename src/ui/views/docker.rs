@@ -533,7 +533,9 @@ impl DockerView {
                     let result = service.set_node_availability(&id, target).await;
                     this.update(cx, |this, cx| {
                         if let Err(e) = result {
-                            cx.emit(DockerViewEvent::Notify(SharedString::from(format!("{e:#}"))));
+                            cx.emit(DockerViewEvent::Notify(SharedString::from(format!(
+                                "{e:#}"
+                            ))));
                         } else {
                             cx.emit(DockerViewEvent::Notify(SharedString::from(t!(
                                 "docker.notify.availability",
@@ -628,9 +630,7 @@ impl DockerView {
                         target.clone(),
                         t!("docker.action.stop"),
                         cx,
-                        move |service, name| {
-                            Box::pin(async move { service.stop(&name, 10).await })
-                        },
+                        move |service, name| Box::pin(async move { service.stop(&name, 10).await }),
                     );
                 })
                 .ok();
@@ -715,9 +715,10 @@ impl DockerView {
         work: impl FnOnce(
             DockerService,
             SharedString,
-        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = anyhow::Result<()>> + Send>>
-            + Send
-            + 'static,
+        ) -> std::pin::Pin<
+            Box<dyn std::future::Future<Output = anyhow::Result<()>> + Send>,
+        > + Send
+        + 'static,
     ) {
         let Some(service) = self.service.clone() else {
             return;
@@ -970,7 +971,11 @@ impl DockerView {
                     .iter()
                     .filter(|c| c.state.is_running() || c.state == ContainerState::Paused)
                     .count();
-                let stopped = self.containers.iter().filter(|c| c.state.is_stopped()).count();
+                let stopped = self
+                    .containers
+                    .iter()
+                    .filter(|c| c.state.is_stopped())
+                    .count();
                 h_flex()
                     .items_center()
                     .gap(px(3.))
@@ -1031,7 +1036,9 @@ impl DockerView {
                                     .child(Icon::new(IconName::Plus).with_size(px(12.)))
                                     .child(SharedString::from(t!("docker.pull.title"))),
                             )
-                            .on_click(cx.listener(|this, _, window, cx| this.open_pull(window, cx))),
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.open_pull(window, cx)),
+                            ),
                     )
                     .child(
                         div()
@@ -1373,15 +1380,17 @@ impl DockerView {
                                 .xsmall()
                                 .icon(Icon::new(IconName::FileText).with_size(px(13.)))
                                 .tooltip(t!("docker.action.logs"))
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    cx.stop_propagation();
-                                    this.open_detail(
-                                        name_for_logs.clone(),
-                                        ContainerDetailTab::Logs,
-                                        window,
-                                        cx,
-                                    );
-                                })),
+                                .on_click(cx.listener(
+                                    move |this, _, window, cx| {
+                                        cx.stop_propagation();
+                                        this.open_detail(
+                                            name_for_logs.clone(),
+                                            ContainerDetailTab::Logs,
+                                            window,
+                                            cx,
+                                        );
+                                    },
+                                )),
                             )
                             .child(
                                 DockerContainerMenu::new(
@@ -1390,9 +1399,9 @@ impl DockerView {
                                     stopped,
                                 )
                                 .transparent()
-                                .on_action(move |action, window, cx| {
-                                    menu_handler(action, window, cx)
-                                }),
+                                .on_action(
+                                    move |action, window, cx| menu_handler(action, window, cx),
+                                ),
                             ),
                     )
                     // 常态右侧精简状态；悬停时隐去让动作组平滑覆盖。
@@ -1439,7 +1448,11 @@ impl DockerView {
                         )
                     }),
             )
-            .context_menu(DockerContainerMenu::items(running, stopped, Some(ctx_handler)))
+            .context_menu(DockerContainerMenu::items(
+                running,
+                stopped,
+                Some(ctx_handler),
+            ))
             .into_any_element()
     }
 
@@ -1576,10 +1589,12 @@ impl DockerView {
                         .xsmall()
                         .icon(Icon::new(AppIcon::Trash).with_size(px(13.)))
                         .tooltip(delete_tip)
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            cx.stop_propagation();
-                            this.remove_image(id.clone(), full_label.clone(), window, cx);
-                        })),
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.remove_image(id.clone(), full_label.clone(), window, cx);
+                            },
+                        )),
                     ),
             )
             .into_any_element()
@@ -1681,24 +1696,26 @@ impl DockerView {
                                 .disabled(global)
                                 .icon(Icon::new(IconName::ArrowUp).with_size(px(13.)))
                                 .tooltip(t!("docker.action.scale"))
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    cx.stop_propagation();
-                                    let Some(service) = this.service.clone() else {
-                                        return;
-                                    };
-                                    let panel = cx.entity().downgrade();
-                                    crate::ui::dialogs::DockerScaleDialog::open(
-                                        service,
-                                        id_for_scale.clone(),
-                                        name_for_scale.clone(),
-                                        desired_for_scale,
-                                        Rc::new(move |_w, cx| {
-                                            panel.update(cx, |this, cx| this.kick(cx)).ok();
-                                        }),
-                                        window,
-                                        cx,
-                                    );
-                                })),
+                                .on_click(cx.listener(
+                                    move |this, _, window, cx| {
+                                        cx.stop_propagation();
+                                        let Some(service) = this.service.clone() else {
+                                            return;
+                                        };
+                                        let panel = cx.entity().downgrade();
+                                        crate::ui::dialogs::DockerScaleDialog::open(
+                                            service,
+                                            id_for_scale.clone(),
+                                            name_for_scale.clone(),
+                                            desired_for_scale,
+                                            Rc::new(move |_w, cx| {
+                                                panel.update(cx, |this, cx| this.kick(cx)).ok();
+                                            }),
+                                            window,
+                                            cx,
+                                        );
+                                    },
+                                )),
                             )
                             .child(
                                 Button::new(SharedString::from(format!(
@@ -1709,15 +1726,17 @@ impl DockerView {
                                 .xsmall()
                                 .icon(Icon::new(IconName::FileText).with_size(px(13.)))
                                 .tooltip(t!("docker.detail.logs"))
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    cx.stop_propagation();
-                                    this.open_service(
-                                        id_for_logs.clone(),
-                                        name_for_logs.clone(),
-                                        window,
-                                        cx,
-                                    );
-                                })),
+                                .on_click(cx.listener(
+                                    move |this, _, window, cx| {
+                                        cx.stop_propagation();
+                                        this.open_service(
+                                            id_for_logs.clone(),
+                                            name_for_logs.clone(),
+                                            window,
+                                            cx,
+                                        );
+                                    },
+                                )),
                             )
                             .child(
                                 Button::new(SharedString::from(format!(
@@ -1728,15 +1747,17 @@ impl DockerView {
                                 .xsmall()
                                 .icon(Icon::new(AppIcon::Trash).with_size(px(13.)))
                                 .tooltip(t!("docker.action.remove"))
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    cx.stop_propagation();
-                                    this.remove_service(
-                                        id_for_remove.clone(),
-                                        name_for_remove.clone(),
-                                        window,
-                                        cx,
-                                    );
-                                })),
+                                .on_click(cx.listener(
+                                    move |this, _, window, cx| {
+                                        cx.stop_propagation();
+                                        this.remove_service(
+                                            id_for_remove.clone(),
+                                            name_for_remove.clone(),
+                                            window,
+                                            cx,
+                                        );
+                                    },
+                                )),
                             ),
                     )
                     .child(
@@ -2060,18 +2081,13 @@ impl DockerView {
                             palette::idle(cx)
                         },
                     ))
-                    .child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .child(match engine {
-                                Some(info) => SharedString::from(format!(
-                                    "Docker {} · API {}",
-                                    info.version, info.api_version
-                                )),
-                                None => SharedString::from(t!("docker.engine.disconnected")),
-                            }),
-                    ),
+                    .child(div().min_w_0().truncate().child(match engine {
+                        Some(info) => SharedString::from(format!(
+                            "Docker {} · API {}",
+                            info.version, info.api_version
+                        )),
+                        None => SharedString::from(t!("docker.engine.disconnected")),
+                    })),
             )
             .child(
                 div()
@@ -2173,9 +2189,9 @@ impl DockerView {
                                         .child(Icon::new(IconName::Copy).with_size(px(12.)))
                                         .child(SharedString::from(t!("docker.error.copy_fix"))),
                                 )
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.copy_fix(window, cx)
-                                })),
+                                .on_click(
+                                    cx.listener(|this, _, window, cx| this.copy_fix(window, cx)),
+                                ),
                         )
                     })
                     .child(
@@ -2416,7 +2432,10 @@ fn split_image_tag(image: &ImageSummary) -> (SharedString, SharedString) {
             SharedString::from(raw[..idx].to_owned()),
             SharedString::from(raw[idx + 1..].to_owned()),
         ),
-        None => (SharedString::from(raw.to_owned()), SharedString::from("latest")),
+        None => (
+            SharedString::from(raw.to_owned()),
+            SharedString::from("latest"),
+        ),
     }
 }
 
@@ -2523,7 +2542,9 @@ impl Render for DockerView {
                     .flex_1()
                     .min_h_0()
                     .when(empty, |this| {
-                        this.flex().flex_col().child(self.render_empty(has_query, cx))
+                        this.flex()
+                            .flex_col()
+                            .child(self.render_empty(has_query, cx))
                     })
                     .when(!empty, |this| {
                         this.child(

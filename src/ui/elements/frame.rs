@@ -68,9 +68,7 @@ pub fn replace_frame(
         return;
     };
     let dropped: Vec<Arc<RenderImage>> = match (&*previous, slot.as_deref()) {
-        (DesktopFrame::Whole(image), Some(DesktopFrame::Whole(next)))
-            if next.id == image.id =>
-        {
+        (DesktopFrame::Whole(image), Some(DesktopFrame::Whole(next))) if next.id == image.id => {
             return;
         }
         (DesktopFrame::Whole(image), _) => vec![image.clone()],
@@ -339,14 +337,8 @@ impl Element for FrameElement {
         // 父级滚动容器负责裁剪实际 1:1 时超出视口的部分。
         match &*self.frame {
             DesktopFrame::Whole(image) => {
-                let _ = window.paint_image(
-                    bounds,
-                    bounds,
-                    Default::default(),
-                    image.clone(),
-                    0,
-                    false,
-                );
+                let _ =
+                    window.paint_image(bounds, bounds, Default::default(), image.clone(), 0, false);
             }
             DesktopFrame::Tiled(tiled) => paint_tiles(window, bounds, tiled),
         }

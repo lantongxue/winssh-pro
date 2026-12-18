@@ -42,12 +42,12 @@ use super::sftp_service::{
     TransferJob,
 };
 use crate::ftp::FtpSecurity;
-use crate::ftp::tls::CertTrust;
 use crate::ftp::client::{
     COMMAND_TIMEOUT, Pool, STALL_TIMEOUT, Site, Stream, TRANSFER_CONNECTIONS, describe,
     reusable_after, within,
 };
 use crate::ftp::listing::{self, Capabilities};
+use crate::ftp::tls::CertTrust;
 use crate::sftp::{FileEntry, FileKind, TransferChild, path};
 
 /// 收拾半截 `.part` 最多等多久。收拾不掉就留在那里，名字已经说明它是什么。
@@ -133,7 +133,11 @@ impl FtpService {
         let target = path::normalize(target);
         let action = t!("ftp_err.action_stat_path").to_string();
         self.on_browse(action, move |stream, caps| {
-            Box::pin(async move { stat(stream, caps, &target).await.map(|found| found.is_some()) })
+            Box::pin(async move {
+                stat(stream, caps, &target)
+                    .await
+                    .map(|found| found.is_some())
+            })
         })
         .await
     }
@@ -192,7 +196,8 @@ impl FtpService {
         if self.exists(&to).await.unwrap_or(false) {
             bail!("{}", t!("sftp_err.already_exists", path => to));
         }
-        let action = t!("ftp_err.action_rename", from => from.clone(), to => to.clone()).to_string();
+        let action =
+            t!("ftp_err.action_rename", from => from.clone(), to => to.clone()).to_string();
         self.on_browse(action, move |stream, _| {
             Box::pin(async move { within(COMMAND_TIMEOUT, stream.rename(&from, &to)).await })
         })
@@ -382,7 +387,11 @@ async fn list_dir(stream: &mut Stream, caps: Capabilities, dir: &str) -> FtpResu
 
 /// 查一个路径是什么。FTP 没有通用的 stat：有 `MLST` 就用它，没有（或它回的那行
 /// 认不出）就列上一级目录、按名字找。`None` 是不存在。
-async fn stat(stream: &mut Stream, caps: Capabilities, target: &str) -> FtpResult<Option<FileEntry>> {
+async fn stat(
+    stream: &mut Stream,
+    caps: Capabilities,
+    target: &str,
+) -> FtpResult<Option<FileEntry>> {
     if target == "/" {
         return Ok(Some(root_entry()));
     }
@@ -451,7 +460,9 @@ async fn remove_dir_all(stream: &mut Stream, caps: Capabilities, root: &str) -> 
 async fn put_bytes(stream: &mut Stream, target: &str, bytes: &[u8]) -> FtpResult<()> {
     let mut sink = within(COMMAND_TIMEOUT, stream.put_with_stream(target)).await?;
     within(COMMAND_TIMEOUT, async {
-        sink.write_all(bytes).await.map_err(FtpError::ConnectionError)
+        sink.write_all(bytes)
+            .await
+            .map_err(FtpError::ConnectionError)
     })
     .await?;
     within(COMMAND_TIMEOUT, sink.finish()).await
@@ -583,7 +594,9 @@ async fn until_cancel<T>(
 }
 
 /// 数据通道上的一次读写，停住超过 [`STALL_TIMEOUT`] 就算断了。
-async fn stalled<T>(work: impl std::future::Future<Output = std::io::Result<T>>) -> std::io::Result<T> {
+async fn stalled<T>(
+    work: impl std::future::Future<Output = std::io::Result<T>>,
+) -> std::io::Result<T> {
     tokio::time::timeout(STALL_TIMEOUT, work)
         .await
         .unwrap_or_else(|_| Err(std::io::ErrorKind::TimedOut.into()))
@@ -700,7 +713,8 @@ async fn download(pool: Arc<Pool>, job: &TransferJob, ctx: &PumpCtx<'_>) -> Resu
     let found = until_cancel(ctx.cancel, stat(&mut conn, caps, &remote_path))
         .await?
         .map_err(|error| {
-            failed(ctx.trust,
+            failed(
+                ctx.trust,
                 &t!("ftp_err.action_stat_remote", path => remote_path.clone()),
                 &error,
             )
@@ -708,14 +722,18 @@ async fn download(pool: Arc<Pool>, job: &TransferJob, ctx: &PumpCtx<'_>) -> Resu
     match found {
         None => bail!("{}", t!("ftp_err.not_found", path => remote_path)),
         Some(entry) if entry.kind.is_dir() => {
-            let tree = until_cancel(ctx.cancel, walk_remote(&mut conn, caps, &remote_path, &job.local))
-                .await?
-                .map_err(|error| {
-                    failed(ctx.trust,
-                        &t!("ftp_err.action_read_dir", path => remote_path.clone()),
-                        &error,
-                    )
-                })?;
+            let tree = until_cancel(
+                ctx.cancel,
+                walk_remote(&mut conn, caps, &remote_path, &job.local),
+            )
+            .await?
+            .map_err(|error| {
+                failed(
+                    ctx.trust,
+                    &t!("ftp_err.action_read_dir", path => remote_path.clone()),
+                    &error,
+                )
+            })?;
             conn.release();
             download_folder(&pool, tree, &job.local, ctx).await
         }
@@ -745,7 +763,11 @@ async fn download_folder(
         .iter()
         .map(|file| {
             TransferChild::new(
-                gpui_kit::SharedString::from(relative_local(&file.local, local_root).display().to_string()),
+                gpui_kit::SharedString::from(
+                    relative_local(&file.local, local_root)
+                        .display()
+                        .to_string(),
+                ),
                 file.size,
             )
         })
@@ -766,9 +788,12 @@ async fn download_folder(
                     total,
                     agg,
                 };
-                let mut conn = until_cancel(ctx.cancel, pool.transfer())
-                    .await?
-                    .map_err(|error| failed(ctx.trust, &t!("ftp_err.action_open_session"), &error))?;
+                let mut conn =
+                    until_cancel(ctx.cancel, pool.transfer())
+                        .await?
+                        .map_err(|error| {
+                            failed(ctx.trust, &t!("ftp_err.action_open_session"), &error)
+                        })?;
                 fetch_file(&mut conn, &file.remote, &file.local, &meter, ctx).await?;
                 conn.release();
                 Ok::<_, anyhow::Error>(())
@@ -821,9 +846,12 @@ async fn fetch_into(
     ctx: &PumpCtx<'_>,
 ) -> Result<u64> {
     let action = || t!("ftp_err.action_read_file", path => remote.to_string()).to_string();
-    let mut source = until_cancel(ctx.cancel, within(COMMAND_TIMEOUT, stream.retr_as_stream(remote)))
-        .await?
-        .map_err(|error| failed(ctx.trust, &action(), &error))?;
+    let mut source = until_cancel(
+        ctx.cancel,
+        within(COMMAND_TIMEOUT, stream.retr_as_stream(remote)),
+    )
+    .await?
+    .map_err(|error| failed(ctx.trust, &action(), &error))?;
     let mut sink = TokioFile::create(temp)
         .await
         .with_context(|| t!("sftp_err.create_local_temp", path => temp.display()).to_string())?;
@@ -845,9 +873,9 @@ async fn fetch_into(
         moved += read as u64;
         meter.advance(ctx, moved, read as u64, &mut last_report);
     }
-    sink.shutdown().await.with_context(|| {
-        t!("sftp_err.create_local_temp", path => temp.display()).to_string()
-    })?;
+    sink.shutdown()
+        .await
+        .with_context(|| t!("sftp_err.create_local_temp", path => temp.display()).to_string())?;
     until_cancel(ctx.cancel, within(COMMAND_TIMEOUT, source.finish()))
         .await?
         .map_err(|error| failed(ctx.trust, &action(), &error))?;
@@ -883,7 +911,8 @@ async fn upload(pool: Arc<Pool>, job: &TransferJob, ctx: &PumpCtx<'_>) -> Result
     until_cancel(ctx.cancel, make_dirs(&mut conn, &tree.dirs))
         .await?
         .map_err(|error| {
-            failed(ctx.trust,
+            failed(
+                ctx.trust,
                 &t!("ftp_err.action_create_dir", path => target.clone()),
                 &error,
             )
@@ -968,9 +997,12 @@ async fn push_file(
     let mut source = TokioFile::open(local)
         .await
         .with_context(|| t!("sftp_err.open_local_file", path => local_label.clone()).to_string())?;
-    let mut sink = until_cancel(ctx.cancel, within(COMMAND_TIMEOUT, stream.put_with_stream(part)))
-        .await?
-        .map_err(|error| failed(ctx.trust, &action(), &error))?;
+    let mut sink = until_cancel(
+        ctx.cancel,
+        within(COMMAND_TIMEOUT, stream.put_with_stream(part)),
+    )
+    .await?
+    .map_err(|error| failed(ctx.trust, &action(), &error))?;
 
     let mut buf = vec![0u8; CHUNK];
     let mut moved = 0u64;
@@ -1007,7 +1039,8 @@ async fn push_file(
     until_cancel(ctx.cancel, place(stream, part, target))
         .await?
         .map_err(|error| {
-            failed(ctx.trust,
+            failed(
+                ctx.trust,
                 &t!("ftp_err.action_rename", from => part.to_string(), to => target.to_string()),
                 &error,
             )
@@ -1111,7 +1144,12 @@ fn walk_local(local_root: &Path, remote_root: &str) -> Result<LocalTree> {
 
     let mut files = Vec::new();
     let mut dirs = Vec::new();
-    visit(local_root, &path::normalize(remote_root), &mut files, &mut dirs)?;
+    visit(
+        local_root,
+        &path::normalize(remote_root),
+        &mut files,
+        &mut dirs,
+    )?;
     Ok(LocalTree { files, dirs })
 }
 

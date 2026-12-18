@@ -98,9 +98,7 @@ impl DockerClient {
         let options = UpdateServiceOptionsBuilder::new()
             .version(version as i32)
             .build();
-        self.docker
-            .update_service(id, spec, options, None)
-            .await?;
+        self.docker.update_service(id, spec, options, None).await?;
         Ok(())
     }
 
@@ -116,9 +114,7 @@ impl DockerClient {
         service_id: &str,
         service_name: &str,
     ) -> Result<Vec<TaskSummary>> {
-        let tasks = self
-            .list_tasks_filtered("service", service_id)
-            .await?;
+        let tasks = self.list_tasks_filtered("service", service_id).await?;
         let nodes = self.list_nodes().await?;
         let node_names: HashMap<String, String> = nodes
             .into_iter()
@@ -150,7 +146,11 @@ impl DockerClient {
     }
 
     /// 改节点可用性（active/pause/drain）。drain 会迁走 task，UI 二次确认。
-    pub async fn set_node_availability(&self, id: &str, availability: NodeAvailability) -> Result<()> {
+    pub async fn set_node_availability(
+        &self,
+        id: &str,
+        availability: NodeAvailability,
+    ) -> Result<()> {
         let node = self.docker.inspect_node(id).await?;
         let version = node.version.and_then(|v| v.index).unwrap_or(0);
         let mut spec = node
@@ -239,7 +239,10 @@ fn service_mode(service: &Service) -> (ServiceMode, u64) {
         .and_then(|s| s.mode.as_ref())
         .and_then(|m| m.replicated.as_ref());
     match replicated {
-        Some(r) => (ServiceMode::Replicated, r.replicas.unwrap_or(0).max(0) as u64),
+        Some(r) => (
+            ServiceMode::Replicated,
+            r.replicas.unwrap_or(0).max(0) as u64,
+        ),
         None => (ServiceMode::Global, 0),
     }
 }
@@ -267,9 +270,7 @@ fn service_stack(service: &Service) -> String {
 fn service_summary(s: Service) -> ServiceSummary {
     let (mode, replicas) = service_mode(&s);
     let status = s.service_status.as_ref();
-    let desired = status
-        .and_then(|st| st.desired_tasks)
-        .unwrap_or(replicas);
+    let desired = status.and_then(|st| st.desired_tasks).unwrap_or(replicas);
     ServiceSummary {
         id: s.id.clone().unwrap_or_default().into(),
         name: s
@@ -333,7 +334,10 @@ fn service_detail(s: Service) -> ServiceDetail {
             format!(
                 "parallelism {} · order {}",
                 u.parallelism.unwrap_or(1),
-                u.order.as_ref().map(enum_str).unwrap_or_else(|| "stop-first".into())
+                u.order
+                    .as_ref()
+                    .map(enum_str)
+                    .unwrap_or_else(|| "stop-first".into())
             )
         })
         .unwrap_or_else(|| "—".to_owned());
@@ -419,7 +423,12 @@ fn node_summary(n: Node) -> NodeSummary {
             .and_then(|d| d.hostname.clone())
             .unwrap_or_default()
             .into(),
-        role: if spec.and_then(|s| s.role.as_ref()).map(enum_str).unwrap_or_default() == "manager" {
+        role: if spec
+            .and_then(|s| s.role.as_ref())
+            .map(enum_str)
+            .unwrap_or_default()
+            == "manager"
+        {
             NodeRole::Manager
         } else {
             NodeRole::Worker
@@ -460,11 +469,7 @@ fn node_summary(n: Node) -> NodeSummary {
             })
             .unwrap_or_default()
             .into(),
-        cpus: resources
-            .and_then(|r| r.nano_cpus)
-            .unwrap_or(0)
-            .max(0) as u64
-            / 1_000_000_000,
+        cpus: resources.and_then(|r| r.nano_cpus).unwrap_or(0).max(0) as u64 / 1_000_000_000,
         memory_bytes: resources.and_then(|r| r.memory_bytes).unwrap_or(0).max(0) as u64,
         reachability: manager
             .and_then(|m| m.reachability.as_ref())

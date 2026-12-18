@@ -7,6 +7,7 @@
 
 use super::bitmap::BitmapNormalizer;
 use anyhow::{Result, anyhow, ensure};
+use ironrdp_bulk::{BulkCompressor, CompressionType as BulkType};
 use ironrdp_core::{ReadCursor, decode_cursor, encode_vec};
 use ironrdp_pdu::fast_path::{
     FastPathHeader, FastPathUpdate, FastPathUpdatePdu, Fragmentation, UpdateCode,
@@ -17,7 +18,6 @@ use ironrdp_pdu::rdp::headers::{
 };
 use ironrdp_pdu::surface_commands::{FrameAction, SurfaceCommand};
 use ironrdp_pdu::{mcs, slow_path};
-use ironrdp_bulk::{BulkCompressor, CompressionType as BulkType};
 
 // 大于 8K BGRA 整屏，限制损坏的分片序列无限积累。
 const MAX_UPDATE: usize = 256 * 1024 * 1024;

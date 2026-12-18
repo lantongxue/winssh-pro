@@ -21,8 +21,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use gpui_kit::component::{
-    ActiveTheme as _, Icon, IconName, ResizableState, Sizable as _, StyledExt as _,
-    WindowExt as _,
+    ActiveTheme as _, Icon, IconName, ResizableState, Sizable as _, StyledExt as _, WindowExt as _,
     button::{Button, ButtonCustomVariant, ButtonVariants as _},
     dock::{
         BasePanel, DockArea, DockPlacement, PaneRef, Panel, PanelEvent, PanelId, TabGroup,
@@ -126,15 +125,13 @@ impl SessionGroupPanel {
         window: &mut Window,
         cx: &mut App,
     ) -> Entity<Self> {
-        let resolved_name = name
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| {
-                let host_names: Vec<SharedString> = sessions
-                    .iter()
-                    .map(|s| s.read(cx).host().name.clone())
-                    .collect();
-                default_group_name(&host_names)
-            });
+        let resolved_name = name.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| {
+            let host_names: Vec<SharedString> = sessions
+                .iter()
+                .map(|s| s.read(cx).host().name.clone())
+                .collect();
+            default_group_name(&host_names)
+        });
 
         let initial_sftp_open = sessions.iter().any(|s| s.read(cx).is_sftp_open());
 
@@ -205,7 +202,11 @@ impl SessionGroupPanel {
                 cx.stop_propagation();
                 Workspace::open_new_session_group_dialog(Vec::new(), window, cx);
             })
-            .child(Icon::new(AppIcon::Layers).with_size(px(12.)).text_color(teal))
+            .child(
+                Icon::new(AppIcon::Layers)
+                    .with_size(px(12.))
+                    .text_color(teal),
+            )
             .child(SharedString::from(t!("session_group.new")))
             .into_any_element()
     }
@@ -244,10 +245,7 @@ impl SessionGroupPanel {
                 return;
             };
             if let Ok(group) = panel.view().downcast::<Self>() {
-                let focused = group
-                    .read(cx)
-                    .focus_handle(cx)
-                    .contains_focused(window, cx);
+                let focused = group.read(cx).focus_handle(cx).contains_focused(window, cx);
                 candidates.push((focused, group));
             }
         });
@@ -302,14 +300,7 @@ impl SessionGroupPanel {
                 });
             }
         }
-        let group = Self::new(
-            name,
-            sessions,
-            broadcast,
-            dock_area.downgrade(),
-            window,
-            cx,
-        );
+        let group = Self::new(name, sessions, broadcast, dock_area.downgrade(), window, cx);
         let handle = panel_handle(group.clone());
         dock_area.update(cx, |area, cx| {
             area.add_panel_view(handle, DockPlacement::Center, None, window, cx);
@@ -602,7 +593,12 @@ impl SessionGroupPanel {
         self.focus_member(focused_id, window, cx);
     }
 
-    pub fn set_broadcast(&mut self, enabled: bool, window: Option<&mut Window>, cx: &mut Context<Self>) {
+    pub fn set_broadcast(
+        &mut self,
+        enabled: bool,
+        window: Option<&mut Window>,
+        cx: &mut Context<Self>,
+    ) {
         if self.broadcast == enabled {
             return;
         }
@@ -700,9 +696,7 @@ impl SessionGroupPanel {
         }
         self.sftp_open = open;
         self.sync_member_sftp_visibility(open, window, cx);
-        if !open
-            && let Some(focused) = self.focused_session()
-        {
+        if !open && let Some(focused) = self.focused_session() {
             focused.update(cx, |s, cx| s.focus_primary(window, cx));
         }
         cx.notify();
@@ -1046,12 +1040,7 @@ impl SessionGroupPanel {
         cx.stop_propagation();
     }
 
-    fn on_exit_pane_zoom(
-        &mut self,
-        _: &ExitPaneZoom,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn on_exit_pane_zoom(&mut self, _: &ExitPaneZoom, _: &mut Window, cx: &mut Context<Self>) {
         if self.zoomed.is_some() {
             self.zoomed = None;
             cx.notify();
@@ -1200,117 +1189,113 @@ impl SessionGroupPanel {
                                     }),
                             ),
                     )
-                    .child(
-                        v_flex().gap_1().children(rows.into_iter().enumerate().map(
-                            |(ix, (member_id, name, login, connected, muted))| {
-                                let receiving = connected && !muted;
-                                let group_item = group.clone();
-                                let badge_label: SharedString = if !connected {
-                                    t!("session_group.broadcast_chip_offline").into()
-                                } else if muted {
-                                    t!("session_group.broadcast_chip_muted").into()
-                                } else {
-                                    t!("session_group.broadcast_receiving").into()
-                                };
+                    .child(v_flex().gap_1().children(rows.into_iter().enumerate().map(
+                        |(ix, (member_id, name, login, connected, muted))| {
+                            let receiving = connected && !muted;
+                            let group_item = group.clone();
+                            let badge_label: SharedString = if !connected {
+                                t!("session_group.broadcast_chip_offline").into()
+                            } else if muted {
+                                t!("session_group.broadcast_chip_muted").into()
+                            } else {
+                                t!("session_group.broadcast_receiving").into()
+                            };
 
-                                h_flex()
-                                    .id(("session-group-scope-row", ix))
-                                    .w_full()
-                                    .items_center()
-                                    .gap_2()
-                                    .px_1p5()
-                                    .py_1()
-                                    .rounded(px(6.))
-                                    .border_1()
-                                    .border_color(if receiving {
-                                        amber.opacity(0.45)
-                                    } else {
-                                        cx.theme().border.opacity(0.6)
-                                    })
-                                    .bg(if receiving {
-                                        amber.opacity(0.10)
-                                    } else {
-                                        palette::surface(cx)
-                                    })
-                                    .when(connected, |this| {
-                                        this.cursor(CursorStyle::PointingHand)
-                                            .hover(|s| s.bg(palette::surface_strong(cx)))
-                                            .on_click(move |_, _, cx| {
-                                                group_item.update(cx, |this, cx| {
-                                                    this.toggle_member_muted(member_id, cx);
-                                                });
-                                            })
-                                    })
-                                    .when(!connected, |this| this.opacity(0.55))
-                                    .child(
-                                        div()
-                                            .flex_shrink_0()
-                                            .flex()
-                                            .items_center()
-                                            .justify_center()
-                                            .size(px(13.))
-                                            .rounded(px(3.))
-                                            .border_1()
-                                            .border_color(if receiving {
-                                                amber
-                                            } else {
-                                                palette::idle(cx)
-                                            })
-                                            .when(receiving, |b| {
-                                                b.bg(amber).child(
-                                                    Icon::new(IconName::Check)
-                                                        .with_size(px(9.))
-                                                        .text_color(cx.theme().background),
-                                                )
-                                            }),
-                                    )
-                                    .child(
-                                        v_flex()
-                                            .flex_1()
-                                            .min_w_0()
-                                            .child(
-                                                div()
-                                                    .truncate()
-                                                    .text_xs()
-                                                    .font_medium()
-                                                    .text_color(cx.theme().foreground)
-                                                    .child(name),
+                            h_flex()
+                                .id(("session-group-scope-row", ix))
+                                .w_full()
+                                .items_center()
+                                .gap_2()
+                                .px_1p5()
+                                .py_1()
+                                .rounded(px(6.))
+                                .border_1()
+                                .border_color(if receiving {
+                                    amber.opacity(0.45)
+                                } else {
+                                    cx.theme().border.opacity(0.6)
+                                })
+                                .bg(if receiving {
+                                    amber.opacity(0.10)
+                                } else {
+                                    palette::surface(cx)
+                                })
+                                .when(connected, |this| {
+                                    this.cursor(CursorStyle::PointingHand)
+                                        .hover(|s| s.bg(palette::surface_strong(cx)))
+                                        .on_click(move |_, _, cx| {
+                                            group_item.update(cx, |this, cx| {
+                                                this.toggle_member_muted(member_id, cx);
+                                            });
+                                        })
+                                })
+                                .when(!connected, |this| this.opacity(0.55))
+                                .child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .flex()
+                                        .items_center()
+                                        .justify_center()
+                                        .size(px(13.))
+                                        .rounded(px(3.))
+                                        .border_1()
+                                        .border_color(if receiving {
+                                            amber
+                                        } else {
+                                            palette::idle(cx)
+                                        })
+                                        .when(receiving, |b| {
+                                            b.bg(amber).child(
+                                                Icon::new(IconName::Check)
+                                                    .with_size(px(9.))
+                                                    .text_color(cx.theme().background),
                                             )
-                                            .child(
-                                                div()
-                                                    .truncate()
-                                                    .font_family(
-                                                        cx.theme().mono_font_family.clone(),
-                                                    )
-                                                    .text_size(px(10.))
-                                                    .text_color(palette::idle(cx))
-                                                    .child(login),
-                                            ),
-                                    )
-                                    .child(
-                                        div()
-                                            .flex_shrink_0()
-                                            .px_1p5()
-                                            .py_0p5()
-                                            .rounded(px(4.))
-                                            .text_size(px(10.))
-                                            .bg(if receiving {
-                                                amber.opacity(0.16)
-                                            } else {
-                                                palette::recessed(cx)
-                                            })
-                                            .text_color(if !connected {
-                                                palette::coral()
-                                            } else if receiving {
-                                                amber
-                                            } else {
-                                                palette::idle(cx)
-                                            })
-                                            .child(badge_label),
-                                    )
-                            },
-                        )),
-                    )
+                                        }),
+                                )
+                                .child(
+                                    v_flex()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .child(
+                                            div()
+                                                .truncate()
+                                                .text_xs()
+                                                .font_medium()
+                                                .text_color(cx.theme().foreground)
+                                                .child(name),
+                                        )
+                                        .child(
+                                            div()
+                                                .truncate()
+                                                .font_family(cx.theme().mono_font_family.clone())
+                                                .text_size(px(10.))
+                                                .text_color(palette::idle(cx))
+                                                .child(login),
+                                        ),
+                                )
+                                .child(
+                                    div()
+                                        .flex_shrink_0()
+                                        .px_1p5()
+                                        .py_0p5()
+                                        .rounded(px(4.))
+                                        .text_size(px(10.))
+                                        .bg(if receiving {
+                                            amber.opacity(0.16)
+                                        } else {
+                                            palette::recessed(cx)
+                                        })
+                                        .text_color(if !connected {
+                                            palette::coral()
+                                        } else if receiving {
+                                            amber
+                                        } else {
+                                            palette::idle(cx)
+                                        })
+                                        .child(badge_label),
+                                )
+                        },
+                    )))
                     .into_any_element()
             })
             .into_any_element()
@@ -1388,117 +1373,112 @@ impl SessionGroupPanel {
                             .child(SharedString::from(t!("session_group.add_popover_title"))),
                     )
                     .child(
-                        div()
-                            .w_full()
-                            .max_h(px(260.))
-                            .overflow_y_scrollbar()
-                            .child(
-                                v_flex()
-                                    .w_full()
-                                    .gap_1()
-                                    .pr_1()
-                                    .when(!standalone.is_empty(), |list| {
-                                        list.child(
-                                            div()
-                                                .text_size(px(10.5))
-                                                .font_medium()
-                                                .text_color(palette::idle(cx))
-                                                .child(SharedString::from(t!(
-                                                    "session_group.add_open_section"
-                                                ))),
-                                        )
-                                        .children(standalone.into_iter().enumerate().map(
-                                            |(ix, tab)| {
-                                                let host = tab.read(cx).host().clone();
-                                                let login = SharedString::from(host.address());
-                                                let group_clone = group.clone();
-                                                let dock_clone = dock_area.clone();
-                                                h_flex()
-                                                    .id(("session-group-add-open", ix))
-                                                    .w_full()
-                                                    .items_center()
-                                                    .gap_2()
-                                                    .px_2()
-                                                    .py_1()
-                                                    .rounded(px(6.))
-                                                    .cursor(CursorStyle::PointingHand)
-                                                    .hover(|s| s.bg(palette::surface_strong(cx)))
-                                                    .on_click(move |_, window, cx| {
-                                                        group_clone.update(cx, |this, _| {
-                                                            this.add_popover_open = false;
-                                                        });
-                                                        if let Some(area) = dock_clone.as_ref() {
-                                                            Self::absorb_standalone(
-                                                                &group_clone,
-                                                                tab.clone(),
-                                                                area,
-                                                                window,
-                                                                cx,
-                                                            );
-                                                        }
-                                                    })
-                                                    .child(
-                                                        div()
-                                                            .flex_shrink_0()
-                                                            .size(px(6.))
-                                                            .rounded_full()
-                                                            .bg(palette::green()),
-                                                    )
-                                                    .child(
-                                                        v_flex()
-                                                            .flex_1()
-                                                            .min_w_0()
-                                                            .child(
-                                                                div()
-                                                                    .truncate()
-                                                                    .text_xs()
-                                                                    .font_medium()
-                                                                    .text_color(
-                                                                        cx.theme().foreground,
-                                                                    )
-                                                                    .child(host.name),
-                                                            )
-                                                            .child(
-                                                                div()
-                                                                    .truncate()
-                                                                    .font_family(
-                                                                        cx.theme()
-                                                                            .mono_font_family
-                                                                            .clone(),
-                                                                    )
-                                                                    .text_size(px(10.))
-                                                                    .text_color(palette::idle(cx))
-                                                                    .child(login),
-                                                            ),
-                                                    )
-                                                    .child(
-                                                        div()
-                                                            .flex_shrink_0()
-                                                            .px_1p5()
-                                                            .py_0p5()
-                                                            .rounded(px(4.))
-                                                            .bg(palette::teal().opacity(0.14))
-                                                            .text_size(px(10.))
-                                                            .text_color(palette::teal())
-                                                            .child(SharedString::from(t!(
-                                                                "session_group.add_absorb_badge"
-                                                            ))),
-                                                    )
-                                            },
-                                        ))
-                                    })
-                                    .when(!saved_hosts.is_empty(), |list| {
-                                        list.child(
-                                            div()
-                                                .pt_1()
-                                                .text_size(px(10.5))
-                                                .font_medium()
-                                                .text_color(palette::idle(cx))
-                                                .child(SharedString::from(t!(
-                                                    "session_group.add_saved_section"
-                                                ))),
-                                        )
-                                        .children(saved_hosts.into_iter().enumerate().map(
+                        div().w_full().max_h(px(260.)).overflow_y_scrollbar().child(
+                            v_flex()
+                                .w_full()
+                                .gap_1()
+                                .pr_1()
+                                .when(!standalone.is_empty(), |list| {
+                                    list.child(
+                                        div()
+                                            .text_size(px(10.5))
+                                            .font_medium()
+                                            .text_color(palette::idle(cx))
+                                            .child(SharedString::from(t!(
+                                                "session_group.add_open_section"
+                                            ))),
+                                    )
+                                    .children(
+                                        standalone.into_iter().enumerate().map(|(ix, tab)| {
+                                            let host = tab.read(cx).host().clone();
+                                            let login = SharedString::from(host.address());
+                                            let group_clone = group.clone();
+                                            let dock_clone = dock_area.clone();
+                                            h_flex()
+                                                .id(("session-group-add-open", ix))
+                                                .w_full()
+                                                .items_center()
+                                                .gap_2()
+                                                .px_2()
+                                                .py_1()
+                                                .rounded(px(6.))
+                                                .cursor(CursorStyle::PointingHand)
+                                                .hover(|s| s.bg(palette::surface_strong(cx)))
+                                                .on_click(move |_, window, cx| {
+                                                    group_clone.update(cx, |this, _| {
+                                                        this.add_popover_open = false;
+                                                    });
+                                                    if let Some(area) = dock_clone.as_ref() {
+                                                        Self::absorb_standalone(
+                                                            &group_clone,
+                                                            tab.clone(),
+                                                            area,
+                                                            window,
+                                                            cx,
+                                                        );
+                                                    }
+                                                })
+                                                .child(
+                                                    div()
+                                                        .flex_shrink_0()
+                                                        .size(px(6.))
+                                                        .rounded_full()
+                                                        .bg(palette::green()),
+                                                )
+                                                .child(
+                                                    v_flex()
+                                                        .flex_1()
+                                                        .min_w_0()
+                                                        .child(
+                                                            div()
+                                                                .truncate()
+                                                                .text_xs()
+                                                                .font_medium()
+                                                                .text_color(cx.theme().foreground)
+                                                                .child(host.name),
+                                                        )
+                                                        .child(
+                                                            div()
+                                                                .truncate()
+                                                                .font_family(
+                                                                    cx.theme()
+                                                                        .mono_font_family
+                                                                        .clone(),
+                                                                )
+                                                                .text_size(px(10.))
+                                                                .text_color(palette::idle(cx))
+                                                                .child(login),
+                                                        ),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .flex_shrink_0()
+                                                        .px_1p5()
+                                                        .py_0p5()
+                                                        .rounded(px(4.))
+                                                        .bg(palette::teal().opacity(0.14))
+                                                        .text_size(px(10.))
+                                                        .text_color(palette::teal())
+                                                        .child(SharedString::from(t!(
+                                                            "session_group.add_absorb_badge"
+                                                        ))),
+                                                )
+                                        }),
+                                    )
+                                })
+                                .when(!saved_hosts.is_empty(), |list| {
+                                    list.child(
+                                        div()
+                                            .pt_1()
+                                            .text_size(px(10.5))
+                                            .font_medium()
+                                            .text_color(palette::idle(cx))
+                                            .child(SharedString::from(t!(
+                                                "session_group.add_saved_section"
+                                            ))),
+                                    )
+                                    .children(
+                                        saved_hosts.into_iter().enumerate().map(
                                             |(ix, (folder, host))| {
                                                 let host_id = host.id.clone();
                                                 let login = SharedString::from(format!(
@@ -1583,21 +1563,22 @@ impl SessionGroupPanel {
                                                             ))),
                                                     )
                                             },
-                                        ))
-                                    })
-                                    .when(empty, |list| {
-                                        list.child(
-                                            div()
-                                                .py_4()
-                                                .text_center()
-                                                .text_xs()
-                                                .text_color(palette::idle(cx))
-                                                .child(SharedString::from(t!(
-                                                    "session_group.add_empty"
-                                                ))),
-                                        )
-                                    }),
-                            ),
+                                        ),
+                                    )
+                                })
+                                .when(empty, |list| {
+                                    list.child(
+                                        div()
+                                            .py_4()
+                                            .text_center()
+                                            .text_xs()
+                                            .text_color(palette::idle(cx))
+                                            .child(SharedString::from(t!(
+                                                "session_group.add_empty"
+                                            ))),
+                                    )
+                                }),
+                        ),
                     )
                     .into_any_element()
             })
@@ -1611,8 +1592,7 @@ impl SessionGroupPanel {
         let active_count = self.active_broadcast_count(cx);
         let danger = cx.theme().danger;
         let amber = palette::amber();
-        let title: SharedString =
-            t!("session_group.danger_title", count => active_count).into();
+        let title: SharedString = t!("session_group.danger_title", count => active_count).into();
 
         Some(
             h_flex()
@@ -1687,9 +1667,9 @@ impl SessionGroupPanel {
                                 .danger()
                                 .xsmall()
                                 .label(t!("session_group.danger_confirm_all"))
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.confirm_danger_all(cx)
-                                })),
+                                .on_click(
+                                    cx.listener(|this, _, _, cx| this.confirm_danger_all(cx)),
+                                ),
                         ),
                 )
                 .into_any_element(),
@@ -1742,26 +1722,20 @@ impl SessionGroupPanel {
                             .flex_shrink_0()
                             .text_color(tone),
                         )
-                        .child(
-                            div()
-                                .font_medium()
-                                .text_color(cx.theme().foreground)
-                                .child(SharedString::from(t!(
-                                    "session_group.zoom_banner",
-                                    host => host_name
-                                ))),
-                        )
+                        .child(div().font_medium().text_color(cx.theme().foreground).child(
+                            SharedString::from(t!(
+                                "session_group.zoom_banner",
+                                host => host_name
+                            )),
+                        ))
                         .when(broadcasting, |this| {
-                            this.child(
-                                div()
-                                    .text_color(palette::amber())
-                                    .font_medium()
-                                    .child(SharedString::from(t!(
-                                        "session_group.zoom_broadcast_warn",
-                                        active => active,
-                                        total => total
-                                    ))),
-                            )
+                            this.child(div().text_color(palette::amber()).font_medium().child(
+                                SharedString::from(t!(
+                                    "session_group.zoom_broadcast_warn",
+                                    active => active,
+                                    total => total
+                                )),
+                            ))
                         }),
                 )
                 .child(
@@ -1872,7 +1846,9 @@ impl SessionGroupPanel {
                     .bg(coral.opacity(0.10))
                     .text_size(px(10.))
                     .text_color(coral)
-                    .child(SharedString::from(t!("session_group.broadcast_chip_offline")))
+                    .child(SharedString::from(t!(
+                        "session_group.broadcast_chip_offline"
+                    )))
                     .into_any_element(),
             )
         } else if member.broadcast_muted {
@@ -1892,7 +1868,10 @@ impl SessionGroupPanel {
                     .cursor(CursorStyle::PointingHand)
                     .text_size(px(10.))
                     .text_color(palette::idle(cx))
-                    .hover(|s| s.border_color(amber.opacity(0.6)).text_color(cx.theme().foreground))
+                    .hover(|s| {
+                        s.border_color(amber.opacity(0.6))
+                            .text_color(cx.theme().foreground)
+                    })
                     .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         cx.stop_propagation();
@@ -1930,7 +1909,11 @@ impl SessionGroupPanel {
                         cx.stop_propagation();
                         this.toggle_member_muted(member_id, cx);
                     }))
-                    .child(Icon::new(AppIcon::Radio).with_size(px(10.)).text_color(amber))
+                    .child(
+                        Icon::new(AppIcon::Radio)
+                            .with_size(px(10.))
+                            .text_color(amber),
+                    )
                     .child(SharedString::from(t!("session_group.broadcast_chip_on")))
                     .into_any_element(),
             )
@@ -1960,139 +1943,142 @@ impl SessionGroupPanel {
                             this.focus_member(member_id, window, cx);
                         }),
                     )
-            // 24px 紧凑窗格身份顶条
-            .child(
-                h_flex()
-                    .flex_shrink_0()
-                    .h(PANE_HEADER_HEIGHT)
-                    .w_full()
-                    .px_2()
-                    .gap_2()
-                    .items_center()
-                    .justify_between()
-                    .rounded_t(px(5.))
-                    .bg(header_bg)
-                    .border_b_1()
-                    .border_color(header_border)
-                    .child(
-                        h_flex()
-                            .min_w_0()
-                            .flex_1()
-                            .items_center()
-                            .gap_1p5()
-                            .child(
-                                div()
-                                    .flex_shrink_0()
-                                    .size(px(6.))
-                                    .rounded_full()
-                                    .bg(if connected { palette::green() } else { coral }),
-                            )
-                            .child(
-                                div()
-                                    .flex_shrink_0()
-                                    .max_w(px(150.))
-                                    .truncate()
-                                    .text_size(px(11.))
-                                    .font_semibold()
-                                    .text_color(if connected {
-                                        cx.theme().foreground
-                                    } else {
-                                        palette::idle(cx)
-                                    })
-                                    .child(host_name),
-                            )
-                            .child(
-                                div()
-                                    .min_w_0()
-                                    .truncate()
-                                    .font_family(cx.theme().mono_font_family.clone())
-                                    .text_size(px(10.))
-                                    .text_color(palette::idle(cx))
-                                    .child(address),
-                            ),
-                    )
+                    // 24px 紧凑窗格身份顶条
                     .child(
                         h_flex()
                             .flex_shrink_0()
+                            .h(PANE_HEADER_HEIGHT)
+                            .w_full()
+                            .px_2()
+                            .gap_2()
                             .items_center()
-                            .gap_0p5()
-                            .children(bcast_chip)
-                            .when(!connected && can_reconnect, |bar| {
-                                let session = member.session.clone();
-                                bar.child(
-                                    Button::new(("session-group-pane-reconnect", member_id))
-                                        .ghost()
-                                        .xsmall()
-                                        .icon(
-                                            Icon::new(AppIcon::RefreshCw)
-                                                .with_size(px(11.))
-                                                .text_color(palette::teal()),
+                            .justify_between()
+                            .rounded_t(px(5.))
+                            .bg(header_bg)
+                            .border_b_1()
+                            .border_color(header_border)
+                            .child(
+                                h_flex()
+                                    .min_w_0()
+                                    .flex_1()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .child(
+                                        div()
+                                            .flex_shrink_0()
+                                            .size(px(6.))
+                                            .rounded_full()
+                                            .bg(if connected { palette::green() } else { coral }),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_shrink_0()
+                                            .max_w(px(150.))
+                                            .truncate()
+                                            .text_size(px(11.))
+                                            .font_semibold()
+                                            .text_color(if connected {
+                                                cx.theme().foreground
+                                            } else {
+                                                palette::idle(cx)
+                                            })
+                                            .child(host_name),
+                                    )
+                                    .child(
+                                        div()
+                                            .min_w_0()
+                                            .truncate()
+                                            .font_family(cx.theme().mono_font_family.clone())
+                                            .text_size(px(10.))
+                                            .text_color(palette::idle(cx))
+                                            .child(address),
+                                    ),
+                            )
+                            .child(
+                                h_flex()
+                                    .flex_shrink_0()
+                                    .items_center()
+                                    .gap_0p5()
+                                    .children(bcast_chip)
+                                    .when(!connected && can_reconnect, |bar| {
+                                        let session = member.session.clone();
+                                        bar.child(
+                                            Button::new((
+                                                "session-group-pane-reconnect",
+                                                member_id,
+                                            ))
+                                            .ghost()
+                                            .xsmall()
+                                            .icon(
+                                                Icon::new(AppIcon::RefreshCw)
+                                                    .with_size(px(11.))
+                                                    .text_color(palette::teal()),
+                                            )
+                                            .loading(reconnecting)
+                                            .tooltip(t!("session_group.pane_reconnect"))
+                                            .on_click(move |_, window, cx| {
+                                                cx.stop_propagation();
+                                                session.update(cx, |s, cx| {
+                                                    s.reconnect_session(window, cx)
+                                                });
+                                            }),
                                         )
-                                        .loading(reconnecting)
-                                        .tooltip(t!("session_group.pane_reconnect"))
-                                        .on_click(move |_, window, cx| {
-                                            cx.stop_propagation();
-                                            session.update(cx, |s, cx| {
-                                                s.reconnect_session(window, cx)
-                                            });
-                                        }),
-                                )
-                            })
-                            .child(
-                                Button::new(("session-group-pane-zoom", member_id))
-                                    .ghost()
-                                    .xsmall()
-                                    .icon(
-                                        Icon::new(if zoomed {
-                                            AppIcon::Minimize2
-                                        } else {
-                                            AppIcon::Maximize2
-                                        })
-                                        .with_size(px(11.))
-                                        .text_color(palette::idle(cx)),
-                                    )
-                                    .tooltip(if zoomed {
-                                        t!("session_group.pane_unzoom")
-                                    } else {
-                                        t!("session_group.pane_zoom")
                                     })
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        cx.stop_propagation();
-                                        this.toggle_zoom(member_id, window, cx);
-                                    })),
-                            )
-                            .child(
-                                Button::new(("session-group-pane-detach", member_id))
-                                    .ghost()
-                                    .xsmall()
-                                    .icon(
-                                        Icon::new(AppIcon::ExternalLink)
-                                            .with_size(px(11.))
-                                            .text_color(palette::idle(cx)),
+                                    .child(
+                                        Button::new(("session-group-pane-zoom", member_id))
+                                            .ghost()
+                                            .xsmall()
+                                            .icon(
+                                                Icon::new(if zoomed {
+                                                    AppIcon::Minimize2
+                                                } else {
+                                                    AppIcon::Maximize2
+                                                })
+                                                .with_size(px(11.))
+                                                .text_color(palette::idle(cx)),
+                                            )
+                                            .tooltip(if zoomed {
+                                                t!("session_group.pane_unzoom")
+                                            } else {
+                                                t!("session_group.pane_zoom")
+                                            })
+                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                                cx.stop_propagation();
+                                                this.toggle_zoom(member_id, window, cx);
+                                            })),
                                     )
-                                    .tooltip(t!("session_group.pane_detach"))
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        cx.stop_propagation();
-                                        this.detach_member(member_id, window, cx);
-                                    })),
-                            )
-                            .child(
-                                Button::new(("session-group-pane-close", member_id))
-                                    .ghost()
-                                    .xsmall()
-                                    .icon(
-                                        Icon::new(IconName::Close)
-                                            .with_size(px(11.))
-                                            .text_color(palette::idle(cx)),
+                                    .child(
+                                        Button::new(("session-group-pane-detach", member_id))
+                                            .ghost()
+                                            .xsmall()
+                                            .icon(
+                                                Icon::new(AppIcon::ExternalLink)
+                                                    .with_size(px(11.))
+                                                    .text_color(palette::idle(cx)),
+                                            )
+                                            .tooltip(t!("session_group.pane_detach"))
+                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                                cx.stop_propagation();
+                                                this.detach_member(member_id, window, cx);
+                                            })),
                                     )
-                                    .tooltip(t!("session_group.pane_close"))
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        cx.stop_propagation();
-                                        this.close_member(member_id, window, cx);
-                                    })),
+                                    .child(
+                                        Button::new(("session-group-pane-close", member_id))
+                                            .ghost()
+                                            .xsmall()
+                                            .icon(
+                                                Icon::new(IconName::Close)
+                                                    .with_size(px(11.))
+                                                    .text_color(palette::idle(cx)),
+                                            )
+                                            .tooltip(t!("session_group.pane_close"))
+                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                                cx.stop_propagation();
+                                                this.close_member(member_id, window, cx);
+                                            })),
+                                    ),
                             ),
-                    ),
-            )
+                    )
                     // 终端网格本体（直接嵌入成员的 TerminalPane，零多余包装层）
                     .child(div().flex_1().min_h_0().w_full().children(pane)),
             )
@@ -2183,7 +2169,11 @@ impl Panel for SessionGroupPanel {
                         .text_size(px(10.))
                         .font_semibold()
                         .text_color(amber)
-                        .child(Icon::new(AppIcon::Radio).with_size(px(10.)).text_color(amber))
+                        .child(
+                            Icon::new(AppIcon::Radio)
+                                .with_size(px(10.))
+                                .text_color(amber),
+                        )
                         .child(SharedString::from(active_bcast.to_string())),
                 )
             })
@@ -2201,11 +2191,7 @@ impl Panel for SessionGroupPanel {
             )
     }
 
-    fn title_suffix(
-        &mut self,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<impl IntoElement> {
+    fn title_suffix(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         Some(Self::tab_bar_create_button(cx.entity_id(), cx))
     }
 
@@ -2224,30 +2210,38 @@ impl Render for SessionGroupPanel {
         let has_offline = online_count < total_count;
 
         let focused_session = self.focused_session();
-        let (focused_host, focused_cwd, focused_connected, focused_telemetry, focused_grid, has_sftp) =
-            match focused_session.as_ref() {
-                Some(session) => {
-                    let s = session.read(cx);
-                    (
-                        Some(s.host().name.clone()),
-                        Some(s.current_directory(cx)),
-                        s.is_connected(cx),
-                        s.current_telemetry(),
-                        s.current_grid(cx),
-                        s.has_file_panel(),
-                    )
-                }
-                None => (None, None, false, None, Default::default(), false),
-            };
+        let (
+            focused_host,
+            focused_cwd,
+            focused_connected,
+            focused_telemetry,
+            focused_grid,
+            has_sftp,
+        ) = match focused_session.as_ref() {
+            Some(session) => {
+                let s = session.read(cx);
+                (
+                    Some(s.host().name.clone()),
+                    Some(s.current_directory(cx)),
+                    s.is_connected(cx),
+                    s.current_telemetry(),
+                    s.current_grid(cx),
+                    s.has_file_panel(),
+                )
+            }
+            None => (None, None, false, None, Default::default(), false),
+        };
         let sftp_open = self.sftp_open && has_sftp;
 
         let scope_popover = self.render_scope_popover(cx);
         let add_popover = self.render_add_popover(cx);
         let menu = SessionGroupMenu::new("session-group-more-menu")
             .has_offline(has_offline)
-            .on_action(cx.listener(|this, action: &SessionGroupAction, window, cx| {
-                this.handle_menu_action(action, window, cx);
-            }))
+            .on_action(
+                cx.listener(|this, action: &SessionGroupAction, window, cx| {
+                    this.handle_menu_action(action, window, cx);
+                }),
+            )
             .into_any_element();
 
         let mut bar = SessionGroupBar::new(self.name.clone(), online_count, total_count)
@@ -2267,11 +2261,11 @@ impl Render for SessionGroupPanel {
             bar = bar.focused(host, cwd);
         }
         if has_sftp {
-            bar = bar.sftp_active(sftp_open).on_sftp(cx.listener(
-                |this, _, window, cx| {
+            bar = bar
+                .sftp_active(sftp_open)
+                .on_sftp(cx.listener(|this, _, window, cx| {
                     this.toggle_sftp(window, cx);
-                },
-            ));
+                }));
         }
 
         let danger_banner = self.render_danger_banner(cx);
@@ -2317,9 +2311,7 @@ impl Render for SessionGroupPanel {
             .child(status_bar)
             .into_any_element();
 
-        let body = if sftp_open
-            && let Some(focused) = focused_session.clone()
-        {
+        let body = if sftp_open && let Some(focused) = focused_session.clone() {
             let height = self
                 .sftp_resizable_state
                 .read(cx)

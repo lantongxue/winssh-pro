@@ -71,10 +71,7 @@ fn bitmap_updates_after_a_surface_frame_do_not_wait_for_nonexistent_surface_mark
     desktop.take();
     desktop.feed(&bitmap_row(0, 23));
     desktop.tick();
-    assert_eq!(
-        &pixels(&desktop.take())[..8],
-        &[23, 23, 23, 255].repeat(2)
-    );
+    assert_eq!(&pixels(&desktop.take())[..8], &[23, 23, 23, 255].repeat(2));
 }
 
 fn bitmap_row(y: u16, value: u8) -> Vec<u8> {

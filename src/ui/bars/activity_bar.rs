@@ -172,7 +172,8 @@ impl ActivityBar {
             palette::idle(cx)
         };
 
-        let badge = (view == SidebarView::Probe && self.probe_alerts > 0).then_some(self.probe_alerts);
+        let badge =
+            (view == SidebarView::Probe && self.probe_alerts > 0).then_some(self.probe_alerts);
         let button = pill(ElementId::Name(view.id().into()), view.icon(), tone, cx)
             .tooltip(view.label())
             .accessibility_id(view.label())

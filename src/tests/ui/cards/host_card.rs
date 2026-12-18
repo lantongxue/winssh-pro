@@ -69,7 +69,10 @@ fn protocol_icons_are_unique_across_kinds() {
 #[test]
 fn ssh_right_meta_shows_platform_or_nothing() {
     let ubuntu = sample_host(HostKind::Ssh, "Ubuntu 24.04");
-    assert_eq!(right_meta(&ubuntu), Some(RightMeta::Platform("Ubuntu".into())));
+    assert_eq!(
+        right_meta(&ubuntu),
+        Some(RightMeta::Platform("Ubuntu".into()))
+    );
 
     let bare = sample_host(HostKind::Ssh, "");
     assert_eq!(right_meta(&bare), None);
@@ -115,11 +118,11 @@ fn click_streak_guards_against_duplicate_connect() {
 #[cfg(test)]
 mod ui_interactions {
     use super::*;
-    use std::cell::Cell;
     use gpui_kit::{
         Context, InputEvent as _, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent,
         MouseUpEvent, Render, Window, div, px,
     };
+    use std::cell::Cell;
 
     struct CardHarness {
         host: Host,
@@ -232,9 +235,7 @@ mod ui_interactions {
 
     /// 双击悬停浮出的 ▶ 按钮时，仅连接一次（不会因为 click_count=1/2 连开两次，也不会冒泡到行双击）。
     #[gpui_kit::test]
-    fn double_clicking_quick_connect_button_connects_only_once(
-        cx: &mut gpui_kit::TestAppContext,
-    ) {
+    fn double_clicking_quick_connect_button_connects_only_once(cx: &mut gpui_kit::TestAppContext) {
         let (select_count, connect_count, cx) = setup_card(cx);
         let button_pos = cx
             .debug_bounds("host-card-connect:h1")

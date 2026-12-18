@@ -9,9 +9,23 @@ fn line(kind: &str, size: &str, mtime: &str, mode: &str, name: &str, link: &str)
 fn parse_maps_fields_and_sorts_dirs_first() {
     let output = format!(
         "{}{}{}",
-        line("regular file", "1100", "1700000000", "644", "nginx.conf", ""),
+        line(
+            "regular file",
+            "1100",
+            "1700000000",
+            "644",
+            "nginx.conf",
+            ""
+        ),
         line("directory", "4096", "1700000000", "755", "conf.d", ""),
-        line("symbolic link", "22", "1700000000", "777", "modules", "/usr/lib/nginx/modules"),
+        line(
+            "symbolic link",
+            "22",
+            "1700000000",
+            "777",
+            "modules",
+            "/usr/lib/nginx/modules"
+        ),
     );
     let entries = parse("/etc/nginx", &output);
     assert_eq!(entries.len(), 3);
@@ -21,10 +35,16 @@ fn parse_maps_fields_and_sorts_dirs_first() {
     assert_eq!(entries[0].mode.as_ref(), "drwxr-xr-x");
     assert_eq!(entries[0].path.as_ref(), "/etc/nginx/conf.d");
     // 软链接带目标。
-    let link = entries.iter().find(|e| e.name.as_ref() == "modules").unwrap();
+    let link = entries
+        .iter()
+        .find(|e| e.name.as_ref() == "modules")
+        .unwrap();
     assert_eq!(link.kind, FileKind::Symlink);
     assert_eq!(link.link_target.as_ref(), "/usr/lib/nginx/modules");
-    let file = entries.iter().find(|e| e.name.as_ref() == "nginx.conf").unwrap();
+    let file = entries
+        .iter()
+        .find(|e| e.name.as_ref() == "nginx.conf")
+        .unwrap();
     assert_eq!(file.size, 1100);
     assert_eq!(file.mode.as_ref(), "-rw-r--r--");
 }
@@ -49,7 +69,12 @@ fn tar_listing_takes_only_direct_children() {
         ("nginx/conf.d/", tar::EntryType::Directory, 0o755, b""),
         ("nginx/nginx.conf", tar::EntryType::Regular, 0o644, b"abc"),
         // 更深的条目不该出现在一层列举里。
-        ("nginx/conf.d/default.conf", tar::EntryType::Regular, 0o644, b"x"),
+        (
+            "nginx/conf.d/default.conf",
+            tar::EntryType::Regular,
+            0o644,
+            b"x",
+        ),
     ]);
     let entries = parse_tar("/etc/nginx", &bytes);
     let names: Vec<&str> = entries.iter().map(|e| e.name.as_ref()).collect();

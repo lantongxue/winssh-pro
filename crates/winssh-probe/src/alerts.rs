@@ -315,9 +315,9 @@ impl AlertEngine {
                     for node in nodes {
                         let key = format!("rtt:{}", node.host_id);
                         seen_keys.insert(key.clone());
-                        let breached = node
-                            .rtt_ms
-                            .is_some_and(|v| (v as f32) >= rule.threshold && node.consecutive_failures == 0);
+                        let breached = node.rtt_ms.is_some_and(|v| {
+                            (v as f32) >= rule.threshold && node.consecutive_failures == 0
+                        });
                         let val = node.rtt_ms.unwrap_or(0);
                         let title = t!(
                             "probe.alert_rtt_title",

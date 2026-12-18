@@ -47,10 +47,7 @@ fn encode_and_decode_roundtrip_clamps_out_of_range_policy() {
         decoded.policy.background_interval_secs,
         ProbePolicy::BG_INTERVAL_RANGE.0
     );
-    assert_eq!(
-        decoded.policy.history_points,
-        ProbePolicy::HISTORY_RANGE.0
-    );
+    assert_eq!(decoded.policy.history_points, ProbePolicy::HISTORY_RANGE.0);
 }
 
 #[test]
@@ -151,7 +148,10 @@ fn sample_host() -> Host {
 #[test]
 fn link_kind_reflects_jump_proxy_and_easytier() {
     let mut host = sample_host();
-    assert_eq!(ProbeLinkKind::from_host(&host, false), ProbeLinkKind::Direct);
+    assert_eq!(
+        ProbeLinkKind::from_host(&host, false),
+        ProbeLinkKind::Direct
+    );
     assert_eq!(ProbeLinkKind::from_host(&host, true), ProbeLinkKind::Socks5);
 
     host.proxy = HostProxy {

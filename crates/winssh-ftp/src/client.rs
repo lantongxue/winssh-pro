@@ -140,7 +140,8 @@ impl Site {
         let (stream, data_host) = match (self.security, &self.via) {
             (FtpSecurity::Implicit, None) => {
                 let stream =
-                    Stream::connect_secure_implicit((host, self.port), self.connector()?, host).await?;
+                    Stream::connect_secure_implicit((host, self.port), self.connector()?, host)
+                        .await?;
                 let peer = stream
                     .get_ref()
                     .await
@@ -153,7 +154,8 @@ impl Site {
                 // 那就把代理打通的隧道挂到回环上的一个一次性口子上，让它连那个口子。
                 let tunnel = dial(Some(via), host, self.port).await?;
                 let local = relay(tunnel).await?;
-                let stream = Stream::connect_secure_implicit(local, self.connector()?, host).await?;
+                let stream =
+                    Stream::connect_secure_implicit(local, self.connector()?, host).await?;
                 (stream, data_host(true, None, host))
             }
             (security, via) => {
@@ -167,7 +169,8 @@ impl Site {
                 (stream, data_host(via.is_some(), peer, host))
             }
         };
-        let mut stream = stream.passive_stream_builder(data_dialer(self.via.clone(), data_host.clone()));
+        let mut stream =
+            stream.passive_stream_builder(data_dialer(self.via.clone(), data_host.clone()));
 
         if self.security == FtpSecurity::Implicit {
             // 隐式 FTPS 没有 `AUTH TLS` 那一步，suppaftp 也就不会替我们发
@@ -178,7 +181,9 @@ impl Site {
             }
         }
 
-        stream.login(self.user.as_str(), self.password.as_str()).await?;
+        stream
+            .login(self.user.as_str(), self.password.as_str())
+            .await?;
 
         // FEAT 是 RFC 2389 才有的，老服务器回 500 —— 那就当什么扩展都没有，
         // 列目录退回 LIST、数据通道退回 PASV。
@@ -192,9 +197,7 @@ impl Site {
         }
         // 默认是 ASCII 模式：换行会被改写，二进制文件就坏了。
         stream.transfer_type(FileType::Binary).await?;
-        let ipv6 = data_host
-            .parse::<IpAddr>()
-            .is_ok_and(|ip| ip.is_ipv6());
+        let ipv6 = data_host.parse::<IpAddr>().is_ok_and(|ip| ip.is_ipv6());
         stream.set_mode(match caps.epsv || ipv6 {
             true => Mode::ExtendedPassive,
             false => Mode::Passive,
@@ -266,7 +269,9 @@ async fn relay(tunnel: TcpStream) -> FtpResult<SocketAddr> {
         .map_err(FtpError::ConnectionError)?;
     let local = listener.local_addr().map_err(FtpError::ConnectionError)?;
     tokio::spawn(async move {
-        if let Ok(Ok((mut inbound, _))) = tokio::time::timeout(CONNECT_TIMEOUT, listener.accept()).await {
+        if let Ok(Ok((mut inbound, _))) =
+            tokio::time::timeout(CONNECT_TIMEOUT, listener.accept()).await
+        {
             let mut tunnel = tunnel;
             let _ = tokio::io::copy_bidirectional(&mut inbound, &mut tunnel).await;
         }

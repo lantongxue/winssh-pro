@@ -316,7 +316,10 @@ const OWNED: &[(&str, &[u8])] = &[
         include_bytes!("../assets/icons/ungroup.svg"),
     ),
     ("icons/zap.svg", include_bytes!("../assets/icons/zap.svg")),
-    ("icons/radar.svg", include_bytes!("../assets/icons/radar.svg")),
+    (
+        "icons/radar.svg",
+        include_bytes!("../assets/icons/radar.svg"),
+    ),
     ("icons/bell.svg", include_bytes!("../assets/icons/bell.svg")),
     ("icons/list.svg", include_bytes!("../assets/icons/list.svg")),
     // 操作系统的品牌标识，见 [`crate::ui::OsIcon`]。单独放一层 `os/`：

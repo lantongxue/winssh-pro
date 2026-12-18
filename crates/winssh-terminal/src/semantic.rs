@@ -88,19 +88,15 @@ impl MarkScanner {
         // `advance_until_terminated` 在每个字节之后回头看 `terminated()`，
         // 进门前必须是干净的，不然它一步都不走，调用方的循环就转不动了。
         self.sink.mark = None;
-        self.sink.screen_change = None;
+        self.sink.screen_change = false;
+        self.sink.reset = false;
         let consumed = self.parser.advance_until_terminated(&mut self.sink, bytes);
         (consumed, self.sink.mark.take())
     }
 
-    /// 当前分段末尾是否进入或离开了备用屏（CSI ? 47/1047/1049 h/l）。
-    pub fn screen_change(&self) -> Option<bool> {
-        self.sink.screen_change
-    }
-
-    /// 在 C 标记上读这一刻的工作目录。一次收包可以跨越多条命令。
-    pub fn pending_cwd(&self) -> Option<&str> {
-        self.sink.cwd.as_deref()
+    /// 清除回卷区（CSI 3 J）与终端复位都会使之前的折叠坐标失效。
+    pub fn reset(&self) -> bool {
+        self.sink.reset
     }
 
     /// 取走本轮扫描中旁路捕到的最新工作目录（`OSC 7` / `OSC 9;9`）。
@@ -117,7 +113,8 @@ impl MarkScanner {
 struct Sink {
     mark: Option<Mark>,
     cwd: Option<String>,
-    screen_change: Option<bool>,
+    screen_change: bool,
+    reset: bool,
 }
 
 impl Perform for Sink {
@@ -125,16 +122,24 @@ impl Perform for Sink {
         if !ignore
             && intermediates == b"?"
             && matches!(action, 'h' | 'l')
-            && params.iter().any(|param| matches!(param, [47] | [1047] | [1049]))
+            && params
+                .iter()
+                .any(|param| matches!(param, [47] | [1047] | [1049]))
         {
-            self.screen_change = Some(action == 'h');
+            self.screen_change = true;
+        } else if !ignore
+            && intermediates.is_empty()
+            && action == 'J'
+            && params.iter().next() == Some(&[3][..])
+        {
+            self.reset = true;
         }
     }
 
     fn esc_dispatch(&mut self, intermediates: &[u8], ignore: bool, byte: u8) {
         if !ignore && intermediates.is_empty() && byte == b'c' {
             // RIS（终端复位）也会离开备用屏。
-            self.screen_change = Some(false);
+            self.reset = true;
         }
     }
 
@@ -148,7 +153,7 @@ impl Perform for Sink {
 
     /// 扫到标记就喊停，好让调用方在这一刻去读屏幕。
     fn terminated(&self) -> bool {
-        self.mark.is_some() || self.screen_change.is_some()
+        self.mark.is_some() || self.screen_change || self.reset
     }
 }
 

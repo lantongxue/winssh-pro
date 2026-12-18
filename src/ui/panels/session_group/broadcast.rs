@@ -238,9 +238,9 @@ fn segment_is_dangerous(segment: &str) -> bool {
         }
         "dd" => args.iter().any(|a| a.starts_with("of=/dev/")),
         "chmod" => {
-            let recursive = args
-                .iter()
-                .any(|a| *a == "-r" || *a == "--recursive" || (a.starts_with('-') && a.contains('r')));
+            let recursive = args.iter().any(|a| {
+                *a == "-r" || *a == "--recursive" || (a.starts_with('-') && a.contains('r'))
+            });
             let world_write = args.iter().any(|a| *a == "777" || *a == "0777");
             let root_target = args.iter().any(|a| *a == "/" || *a == "/*");
             recursive && world_write && root_target

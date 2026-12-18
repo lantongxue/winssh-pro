@@ -115,11 +115,7 @@ impl SessionGroupBar {
         }
     }
 
-    pub fn focused(
-        mut self,
-        host: impl Into<SharedString>,
-        cwd: impl Into<SharedString>,
-    ) -> Self {
+    pub fn focused(mut self, host: impl Into<SharedString>, cwd: impl Into<SharedString>) -> Self {
         self.focused_host = Some(host.into());
         self.focused_cwd = Some(cwd.into());
         self
@@ -296,9 +292,11 @@ impl SessionGroupBar {
                     let handler = handler.clone();
                     let mut btn = Button::new(mode.button_id())
                         .xsmall()
-                        .icon(Icon::new(mode.icon()).with_size(ICON_SIZE).text_color(
-                            if active { tone } else { palette::idle(cx) },
-                        ))
+                        .icon(
+                            Icon::new(mode.icon())
+                                .with_size(ICON_SIZE)
+                                .text_color(if active { tone } else { palette::idle(cx) }),
+                        )
                         .tooltip(mode.tooltip())
                         .accessibility_id(mode.tooltip())
                         .on_click(move |_, window, cx| handler(&mode, window, cx));

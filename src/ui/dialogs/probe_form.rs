@@ -77,18 +77,15 @@ impl ProbeFormDialog {
         let policy = cfg.policy;
 
         let dialog = cx.new(|cx| {
-            let host_filter = cx.new(|cx| {
-                InputState::new(window, cx).placeholder(t!("probe.search_placeholder"))
-            });
+            let host_filter = cx
+                .new(|cx| InputState::new(window, cx).placeholder(t!("probe.search_placeholder")));
             cx.subscribe(&host_filter, |_, _, _: &InputEvent, cx| cx.notify())
                 .detach();
 
-            let probe_name = cx.new(|cx| {
-                InputState::new(window, cx).placeholder(t!("probe.dialog_probe_name"))
-            });
+            let probe_name =
+                cx.new(|cx| InputState::new(window, cx).placeholder(t!("probe.dialog_probe_name")));
             let probe_target = cx.new(|cx| {
-                InputState::new(window, cx)
-                    .placeholder(t!("probe.instant_target_placeholder"))
+                InputState::new(window, cx).placeholder(t!("probe.instant_target_placeholder"))
             });
 
             Self {
@@ -210,10 +207,8 @@ impl ProbeFormDialog {
                 cx.spawn_in(window, async move |_, cx| {
                     let res = service.set_monitored_hosts(ordered).await;
                     let _ = cx.update(|window, cx| match res {
-                        Ok(()) => window.push_notification(
-                            t!("probe.toast_hosts_saved", count => count),
-                            cx,
-                        ),
+                        Ok(()) => window
+                            .push_notification(t!("probe.toast_hosts_saved", count => count), cx),
                         Err(err) => window.push_notification(format!("{err:#}"), cx),
                     });
                 })
@@ -244,10 +239,8 @@ impl ProbeFormDialog {
                 cx.spawn_in(window, async move |_, cx| {
                     let res = service.add_net_probe(target).await;
                     let _ = cx.update(|window, cx| match res {
-                        Ok(()) => window.push_notification(
-                            t!("probe.toast_probe_created", name => name),
-                            cx,
-                        ),
+                        Ok(()) => window
+                            .push_notification(t!("probe.toast_probe_created", name => name), cx),
                         Err(err) => window.push_notification(format!("{err:#}"), cx),
                     });
                 })
@@ -423,15 +416,17 @@ impl ProbeFormDialog {
                                         format!("probe-pick-cb-{}", host.id).into(),
                                     ))
                                     .checked(checked)
-                                    .on_click(cx.listener(move |this, next: &bool, _, cx| {
-                                        cx.stop_propagation();
-                                        if *next {
-                                            this.selected_hosts.insert(id_cb.clone());
-                                        } else {
-                                            this.selected_hosts.remove(&id_cb);
-                                        }
-                                        cx.notify();
-                                    })),
+                                    .on_click(cx.listener(
+                                        move |this, next: &bool, _, cx| {
+                                            cx.stop_propagation();
+                                            if *next {
+                                                this.selected_hosts.insert(id_cb.clone());
+                                            } else {
+                                                this.selected_hosts.remove(&id_cb);
+                                            }
+                                            cx.notify();
+                                        },
+                                    )),
                                 )
                                 .child(
                                     div()
@@ -489,41 +484,48 @@ impl ProbeFormDialog {
                     .child(Input::new(&self.probe_target).small()),
             )
             .child(
-                v_flex().gap_1().child(field_label(t!("probe.dialog_probe_proto"), cx)).child(
-                    h_flex().gap_1p5().children(NetProbeKind::ALL.into_iter().map(|kind| {
-                        let active = self.probe_kind == kind;
-                        pill_choice(
-                            ElementId::Name(format!("probe-kind-{kind:?}").into()),
-                            kind.label(),
-                            active,
-                            cx,
-                            cx.listener(move |this, _, _, cx| {
-                                this.probe_kind = kind;
-                                cx.notify();
-                            }),
-                        )
-                    })),
-                ),
+                v_flex()
+                    .gap_1()
+                    .child(field_label(t!("probe.dialog_probe_proto"), cx))
+                    .child(
+                        h_flex()
+                            .gap_1p5()
+                            .children(NetProbeKind::ALL.into_iter().map(|kind| {
+                                let active = self.probe_kind == kind;
+                                pill_choice(
+                                    ElementId::Name(format!("probe-kind-{kind:?}").into()),
+                                    kind.label(),
+                                    active,
+                                    cx,
+                                    cx.listener(move |this, _, _, cx| {
+                                        this.probe_kind = kind;
+                                        cx.notify();
+                                    }),
+                                )
+                            })),
+                    ),
             )
             .child(
                 v_flex()
                     .gap_1()
                     .child(field_label(t!("probe.dialog_probe_interval"), cx))
-                    .child(h_flex().gap_1p5().children([15u32, 30, 60, 120].into_iter().map(
-                        |secs| {
-                            let active = self.probe_interval_secs == secs;
-                            pill_choice(
-                                ElementId::Name(format!("probe-iv-{secs}").into()),
-                                format!("{secs}s").into(),
-                                active,
-                                cx,
-                                cx.listener(move |this, _, _, cx| {
-                                    this.probe_interval_secs = secs;
-                                    cx.notify();
-                                }),
-                            )
-                        },
-                    ))),
+                    .child(
+                        h_flex()
+                            .gap_1p5()
+                            .children([15u32, 30, 60, 120].into_iter().map(|secs| {
+                                let active = self.probe_interval_secs == secs;
+                                pill_choice(
+                                    ElementId::Name(format!("probe-iv-{secs}").into()),
+                                    format!("{secs}s").into(),
+                                    active,
+                                    cx,
+                                    cx.listener(move |this, _, _, cx| {
+                                        this.probe_interval_secs = secs;
+                                        cx.notify();
+                                    }),
+                                )
+                            })),
+                    ),
             )
             .child(
                 v_flex()
@@ -562,41 +564,45 @@ impl ProbeFormDialog {
                 v_flex()
                     .gap_1()
                     .child(field_label(t!("probe.dialog_interval_secs"), cx))
-                    .child(h_flex().gap_1p5().children([2u32, 3, 5, 10, 15].into_iter().map(
-                        |secs| {
-                            let active = p.interval_secs == secs;
-                            pill_choice(
-                                ElementId::Name(format!("policy-iv-{secs}").into()),
-                                format!("{secs}s").into(),
-                                active,
-                                cx,
-                                cx.listener(move |this, _, _, cx| {
-                                    this.policy.interval_secs = secs;
-                                    cx.notify();
-                                }),
-                            )
-                        },
-                    ))),
+                    .child(
+                        h_flex()
+                            .gap_1p5()
+                            .children([2u32, 3, 5, 10, 15].into_iter().map(|secs| {
+                                let active = p.interval_secs == secs;
+                                pill_choice(
+                                    ElementId::Name(format!("policy-iv-{secs}").into()),
+                                    format!("{secs}s").into(),
+                                    active,
+                                    cx,
+                                    cx.listener(move |this, _, _, cx| {
+                                        this.policy.interval_secs = secs;
+                                        cx.notify();
+                                    }),
+                                )
+                            })),
+                    ),
             )
             .child(
                 v_flex()
                     .gap_1()
                     .child(field_label(t!("probe.dialog_concurrency"), cx))
-                    .child(h_flex().gap_1p5().children([4usize, 8, 12, 16].into_iter().map(
-                        |conc| {
-                            let active = p.max_concurrency == conc;
-                            pill_choice(
-                                ElementId::Name(format!("policy-conc-{conc}").into()),
-                                format!("{conc}").into(),
-                                active,
-                                cx,
-                                cx.listener(move |this, _, _, cx| {
-                                    this.policy.max_concurrency = conc;
-                                    cx.notify();
-                                }),
-                            )
-                        },
-                    ))),
+                    .child(
+                        h_flex()
+                            .gap_1p5()
+                            .children([4usize, 8, 12, 16].into_iter().map(|conc| {
+                                let active = p.max_concurrency == conc;
+                                pill_choice(
+                                    ElementId::Name(format!("policy-conc-{conc}").into()),
+                                    format!("{conc}").into(),
+                                    active,
+                                    cx,
+                                    cx.listener(move |this, _, _, cx| {
+                                        this.policy.max_concurrency = conc;
+                                        cx.notify();
+                                    }),
+                                )
+                            })),
+                    ),
             )
             .child(policy_switch_row(
                 "policy-reuse-sessions",

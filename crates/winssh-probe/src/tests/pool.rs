@@ -56,7 +56,9 @@ fn removing_last_monitored_host_clears_node_state_and_active_alerts_immediately(
     // 模拟该节点已连续失败 3 次并触发离线告警。
     {
         let mut nodes = runtime.nodes.lock().unwrap();
-        let st = nodes.entry("h-1".into()).or_insert_with(|| NodeState::new(30));
+        let st = nodes
+            .entry("h-1".into())
+            .or_insert_with(|| NodeState::new(30));
         st.total_checks = 3;
         st.failed_checks = 3;
         st.consecutive_failures = 3;

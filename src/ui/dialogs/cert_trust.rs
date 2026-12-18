@@ -18,8 +18,7 @@
 //! 一次。记录和 SSH 主机密钥落在同一张表里，在「受信任主机」窗口里能看到、能删。
 
 use gpui_kit::component::{
-    ActiveTheme as _, Colorize as _, Icon, IconName, Sizable as _, StyledExt as _,
-    WindowExt as _,
+    ActiveTheme as _, Colorize as _, Icon, IconName, Sizable as _, StyledExt as _, WindowExt as _,
     button::{Button, ButtonCustomVariant, ButtonVariants as _},
     checkbox::Checkbox,
     h_flex, v_flex,
@@ -94,12 +93,7 @@ impl Render for CertTrustBody {
                     .text_xs()
                     .text_color(palette::amber())
                     .child(Icon::new(IconName::TriangleAlert).with_size(px(14.)))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(problem_text(info.problem)),
-                    ),
+                    .child(div().flex_1().min_w_0().child(problem_text(info.problem))),
             )
             .child(info_row(
                 t!("cert_trust.label_address").into(),
@@ -255,7 +249,12 @@ impl CertTrustDialog {
     /// 弹出确认框。`info.old_fingerprint` 有值即证书变更形态。
     /// `on_result` 在用户点了"信任/替换"或"取消"之后调用一次，
     /// 由调用方决定后续（落库、钉住指纹重连、把"已拒绝"摆进空状态）。
-    pub fn open(info: &CertInfo, on_result: TrustDecisionHandler, window: &mut Window, cx: &mut App) {
+    pub fn open(
+        info: &CertInfo,
+        on_result: TrustDecisionHandler,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
         let changed = info.old_fingerprint.is_some();
         let body = cx.new(|_| CertTrustBody {
             info: info.clone(),

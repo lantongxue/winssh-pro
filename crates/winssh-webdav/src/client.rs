@@ -135,7 +135,11 @@ impl WebdavClient {
     /// 交回 `None` 是"探不出来"（端点不通、没回 `WWW-Authenticate`）——
     /// 调用方按 Basic 走，让第一次真请求去报真正的原因。
     pub async fn detect_auth(&self, panel: &str) -> Option<AuthMode> {
-        let url = format!("{}/{}", self.credentials.origin, request_path(&self.mount, panel));
+        let url = format!(
+            "{}/{}",
+            self.credentials.origin,
+            request_path(&self.mount, panel)
+        );
         let response = self
             .inner
             .agent
@@ -147,7 +151,11 @@ impl WebdavClient {
             return Some(AuthMode::Basic);
         }
         let header = response.headers().get("www-authenticate")?.to_str().ok()?;
-        match header.trim_start().to_ascii_lowercase().starts_with("digest") {
+        match header
+            .trim_start()
+            .to_ascii_lowercase()
+            .starts_with("digest")
+        {
             true => Some(AuthMode::Digest),
             false => Some(AuthMode::Basic),
         }
@@ -242,7 +250,10 @@ impl WebdavClient {
             .get(&request_path(&self.mount, target))
             .await
             .map_err(relevant)?;
-        let bytes = response.bytes().await.map_err(|error| anyhow!(error.to_string()))?;
+        let bytes = response
+            .bytes()
+            .await
+            .map_err(|error| anyhow!(error.to_string()))?;
         Ok(bytes.to_vec())
     }
 

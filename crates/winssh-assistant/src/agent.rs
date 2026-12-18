@@ -108,17 +108,17 @@ use rig_core::providers::openai::OpenAIConfig;
 use russh::client::Handle;
 use serde::Deserialize;
 
+use crate::local::{self, LocalReview};
+use crate::shell::{self, LocalCommand};
 use crate::transfer::{
     self, FileTransfer, ProgressFn, TransferCard, TransferDirection, TransferRequest,
 };
-use crate::local::{self, LocalReview};
-use crate::shell::{self, LocalCommand};
 use crate::{
     BoundHost, ChatImage, ChatRole, CommandStatus, ModelTarget, Provider, ProviderProtocol,
     ProviderProxy, ProviderProxyMode, thinking,
 };
-use winssh_ssh::{SftpLaunch, SshHandler, exec_script};
 use rust_i18n::t;
+use winssh_ssh::{SftpLaunch, SshHandler, exec_script};
 
 /// 一场运行最多打给模型多少次。够跑完一串"查看 → 判断 → 处理"的循环，
 /// 又不至于让一个跑偏的模型无限烧下去。
@@ -484,11 +484,8 @@ impl HostPool {
             .filter(|t| !t.handle.is_closed())
             .map(|t| t.id.as_ref())
             .collect();
-        let offline_bound_ids: HashSet<&str> = state
-            .offline_bound
-            .iter()
-            .map(|h| h.id.as_ref())
-            .collect();
+        let offline_bound_ids: HashSet<&str> =
+            state.offline_bound.iter().map(|h| h.id.as_ref()).collect();
         let open_ids: HashSet<&str> = state.available.iter().map(|h| h.id.as_ref()).collect();
 
         let mut seen = HashSet::new();
@@ -1002,7 +999,10 @@ pub(crate) fn completion_model(target: &ModelTarget) -> Result<DynModel<Completi
         ProviderProtocol::OpenAiResponses => {
             openai_config(target).connect(http).responses(model).into()
         }
-        ProviderProtocol::Anthropic => anthropic_config(target).connect(http).completion(model).into(),
+        ProviderProtocol::Anthropic => anthropic_config(target)
+            .connect(http)
+            .completion(model)
+            .into(),
     })
 }
 
@@ -1025,8 +1025,12 @@ pub(crate) fn resolve_proxy_spec(proxy: &ProviderProxy) -> Result<Option<Resolve
         } else {
             host.to_owned()
         };
-        let auth = (!config.username.trim().is_empty())
-            .then(|| (config.username.trim().to_owned(), config.password.to_string()));
+        let auth = (!config.username.trim().is_empty()).then(|| {
+            (
+                config.username.trim().to_owned(),
+                config.password.to_string(),
+            )
+        });
         Ok(ResolvedProxy {
             url: format!("socks5h://{host}:{}", config.port),
             auth,
@@ -1338,7 +1342,9 @@ fn preamble(pool: &HostPool) -> String {
 
     let unconnected_saved: Vec<&CatalogHost> = catalog
         .iter()
-        .filter(|host| !open_ids.contains(host.id.as_ref()) && !bound_ids.contains(host.id.as_ref()))
+        .filter(|host| {
+            !open_ids.contains(host.id.as_ref()) && !bound_ids.contains(host.id.as_ref())
+        })
         .collect();
     let saved_text = if unconnected_saved.is_empty() {
         NO_OTHER_HOSTS.to_owned()
@@ -1596,9 +1602,7 @@ impl Gate {
                 if !host_ids.is_empty() && !self.pool.all_bound_alive(&host_ids) {
                     return DispatchAction::skip(switched);
                 }
-                if approve_all_for_run
-                    && let Some(command) = cacheable_command
-                {
+                if approve_all_for_run && let Some(command) = cacheable_command {
                     self.remember_preapproved_command(command);
                 }
                 DispatchAction::Proceed
@@ -1789,7 +1793,11 @@ when the user refers to a server, IP, group, or tag that is not yet bound or con
     ) -> Result<Self::Output, Self::Error> {
         refresh_catalog(&self.pool, &self.events).await;
         let all = self.pool.all_candidates();
-        let query = args.query.as_deref().map(str::trim).filter(|q| !q.is_empty());
+        let query = args
+            .query
+            .as_deref()
+            .map(str::trim)
+            .filter(|q| !q.is_empty());
 
         let matched: Vec<&HostConnectionCandidate> = match query {
             Some(q) => all
@@ -1902,7 +1910,10 @@ conversation. Never call this for pure Q&A or local-only tasks."
             if trimmed.is_empty() {
                 continue;
             }
-            if let Some(found) = candidates.iter().find(|h| candidate_matches_exact(h, trimmed)) {
+            if let Some(found) = candidates
+                .iter()
+                .find(|h| candidate_matches_exact(h, trimmed))
+            {
                 if seen.insert(found.id.clone()) {
                     recommended.push(found.id.clone());
                 }
@@ -1917,7 +1928,12 @@ conversation. Never call this for pure Q&A or local-only tasks."
                 }
             }
         }
-        if let Some(q) = args.query.as_deref().map(str::trim).filter(|q| !q.is_empty()) {
+        if let Some(q) = args
+            .query
+            .as_deref()
+            .map(str::trim)
+            .filter(|q| !q.is_empty())
+        {
             for found in candidates.iter().filter(|h| candidate_matches_fuzzy(h, q)) {
                 if seen.insert(found.id.clone()) {
                     recommended.push(found.id.clone());
@@ -1932,14 +1948,14 @@ conversation. Never call this for pure Q&A or local-only tasks."
         }
 
         let (respond, answer) = oneshot::channel();
-        let asked = self
-            .events
-            .unbounded_send(AgentEvent::HostConnectionAsk(HostConnectionAskRequest {
-                reason: args.reason.into(),
-                candidates,
-                recommended,
-                respond,
-            }));
+        let asked =
+            self.events
+                .unbounded_send(AgentEvent::HostConnectionAsk(HostConnectionAskRequest {
+                    reason: args.reason.into(),
+                    candidates,
+                    recommended,
+                    respond,
+                }));
 
         match (asked, answer.await) {
             (Ok(()), Ok(outcome)) if outcome.skipped => {
@@ -2539,8 +2555,7 @@ impl LocalTool {
             Err(reason) => return serde_json::json!({ "error": reason }),
         };
         let command = action.describe();
-        let (payload, display, ok) = match local::execute(action, local::sensitive_roots()).await
-        {
+        let (payload, display, ok) = match local::execute(action, local::sensitive_roots()).await {
             Ok(outcome) => (outcome.payload, outcome.display, true),
             Err(error) => {
                 let reason = format!("{error:#}");

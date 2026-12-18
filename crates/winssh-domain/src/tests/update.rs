@@ -29,7 +29,10 @@ fn empty_or_broken_values_fall_back_to_defaults() {
 fn missing_fields_keep_their_defaults() {
     // 以后加字段时，旧数据里没有那一项也要能读。
     assert!(decode(r#"{"skipped_version":"0.0.6"}"#).auto_check_updates);
-    assert_eq!(decode(r#"{"auto_check_updates":false}"#).skipped_version, "");
+    assert_eq!(
+        decode(r#"{"auto_check_updates":false}"#).skipped_version,
+        ""
+    );
 }
 
 #[test]

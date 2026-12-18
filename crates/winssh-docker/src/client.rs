@@ -24,20 +24,22 @@ use bollard::models::{
     ImageSummary as ApiImageSummary,
 };
 use bollard::query_parameters::{
-    ContainerArchiveInfoOptionsBuilder, CreateImageOptionsBuilder, DownloadFromContainerOptionsBuilder,
-    ListContainersOptionsBuilder, ListImagesOptionsBuilder, LogsOptionsBuilder,
-    RemoveContainerOptionsBuilder, RemoveImageOptionsBuilder, RestartContainerOptionsBuilder,
-    StatsOptionsBuilder, StopContainerOptionsBuilder, UploadToContainerOptionsBuilder,
+    ContainerArchiveInfoOptionsBuilder, CreateImageOptionsBuilder,
+    DownloadFromContainerOptionsBuilder, ListContainersOptionsBuilder, ListImagesOptionsBuilder,
+    LogsOptionsBuilder, RemoveContainerOptionsBuilder, RemoveImageOptionsBuilder,
+    RestartContainerOptionsBuilder, StatsOptionsBuilder, StopContainerOptionsBuilder,
+    UploadToContainerOptionsBuilder,
 };
 use futures::{Stream, StreamExt};
 use russh::client::Handle;
-use winssh_ssh::exec::{ExecOutput, exec_script};
 use winssh_ssh::SshHandler;
+use winssh_ssh::exec::{ExecOutput, exec_script};
 
 use crate::connector::DialStdioConnector;
 use crate::types::{
     ContainerDetail, ContainerState, ContainerStats, ContainerSummary, EngineInfo, FileEntry,
-    FileKind, ImageSummary, LogLine, Mount, PortMapping, PullProgress, mode_string, parse_exit_code,
+    FileKind, ImageSummary, LogLine, Mount, PortMapping, PullProgress, mode_string,
+    parse_exit_code,
 };
 use crate::{listing, path};
 
@@ -62,7 +64,10 @@ impl std::fmt::Display for ConnectError {
         match self {
             Self::NotInstalled => write!(f, "docker: command not found"),
             Self::PermissionDenied => {
-                write!(f, "permission denied while trying to connect to the Docker daemon socket")
+                write!(
+                    f,
+                    "permission denied while trying to connect to the Docker daemon socket"
+                )
             }
             Self::Other(message) => write!(f, "{message}"),
         }
@@ -160,7 +165,9 @@ impl DockerClient {
     }
 
     pub async fn restart(&self, name: &str, timeout_secs: i32) -> Result<()> {
-        let options = RestartContainerOptionsBuilder::new().t(timeout_secs).build();
+        let options = RestartContainerOptionsBuilder::new()
+            .t(timeout_secs)
+            .build();
         self.docker.restart_container(name, Some(options)).await?;
         Ok(())
     }
@@ -195,11 +202,7 @@ impl DockerClient {
     }
 
     /// 资源读数流。`one_shot` 只取一帧（不持续）。
-    pub fn stats(
-        &self,
-        name: &str,
-        one_shot: bool,
-    ) -> impl Stream<Item = Result<ContainerStats>> {
+    pub fn stats(&self, name: &str, one_shot: bool) -> impl Stream<Item = Result<ContainerStats>> {
         let options = StatsOptionsBuilder::new()
             .stream(!one_shot)
             .one_shot(one_shot)
@@ -242,10 +245,7 @@ impl DockerClient {
                     .and_then(|p| p.total)
                     .unwrap_or(0)
                     .max(0) as u64,
-                error: info
-                    .error_detail
-                    .and_then(|e| e.message)
-                    .map(Into::into),
+                error: info.error_detail.and_then(|e| e.message).map(Into::into),
             })
             .map_err(anyhow::Error::from)
         })
@@ -280,7 +280,9 @@ impl DockerClient {
     /// 取一个路径的元信息（archive HEAD）。下载前探类型/存在性用。
     pub async fn stat(&self, name: &str, remote_path: &str) -> Result<FileEntry> {
         let remote = path::normalize(remote_path);
-        let options = ContainerArchiveInfoOptionsBuilder::new().path(&remote).build();
+        let options = ContainerArchiveInfoOptionsBuilder::new()
+            .path(&remote)
+            .build();
         let stat = self
             .docker
             .get_container_archive_info(name, Some(options))
@@ -403,7 +405,9 @@ impl DockerClient {
 
     /// 拉一个路径的 archive tar 字节（列举/下载共用）。
     async fn archive_bytes(&self, name: &str, remote: &str) -> Result<Vec<u8>> {
-        let options = DownloadFromContainerOptionsBuilder::new().path(remote).build();
+        let options = DownloadFromContainerOptionsBuilder::new()
+            .path(remote)
+            .build();
         let mut stream = self.docker.download_from_container(name, Some(options));
         let mut bytes = Vec::new();
         while let Some(chunk) = stream.next().await {
@@ -526,7 +530,11 @@ pub(crate) fn enum_str<T: serde::Serialize>(value: &T) -> String {
 
 /// id 短形式：去掉 `sha256:` 前缀取前 12 位。
 pub(crate) fn short_id(id: &str) -> String {
-    id.strip_prefix("sha256:").unwrap_or(id).chars().take(12).collect()
+    id.strip_prefix("sha256:")
+        .unwrap_or(id)
+        .chars()
+        .take(12)
+        .collect()
 }
 
 fn container_summary(m: ApiContainerSummary) -> ContainerSummary {
@@ -585,15 +593,11 @@ fn container_detail(r: ContainerInspectResponse) -> ContainerDetail {
         .unwrap_or_default()
         .trim_start_matches('/')
         .to_owned();
-    let command = config
-        .cmd
-        .clone()
-        .map(|c| c.join(" "))
-        .unwrap_or_else(|| {
-            let mut parts = vec![r.path.clone().unwrap_or_default()];
-            parts.extend(r.args.clone().unwrap_or_default());
-            parts.join(" ")
-        });
+    let command = config.cmd.clone().map(|c| c.join(" ")).unwrap_or_else(|| {
+        let mut parts = vec![r.path.clone().unwrap_or_default()];
+        parts.extend(r.args.clone().unwrap_or_default());
+        parts.join(" ")
+    });
     let restart_policy = r
         .host_config
         .as_ref()
@@ -618,12 +622,7 @@ fn container_detail(r: ContainerInspectResponse) -> ContainerDetail {
             source: m.source.unwrap_or_default().into(),
             destination: m.destination.unwrap_or_default().into(),
             read_only: !m.rw.unwrap_or(true),
-            kind: m
-                .typ
-                .as_ref()
-                .map(enum_str)
-                .unwrap_or_default()
-                .into(),
+            kind: m.typ.as_ref().map(enum_str).unwrap_or_default().into(),
         })
         .collect();
     let env = config
@@ -644,7 +643,10 @@ fn container_detail(r: ContainerInspectResponse) -> ContainerDetail {
         id: short_id(&full_id).into(),
         full_id: full_id.into(),
         name: name.into(),
-        image: config.image.unwrap_or_else(|| r.image.unwrap_or_default()).into(),
+        image: config
+            .image
+            .unwrap_or_else(|| r.image.unwrap_or_default())
+            .into(),
         state,
         status: status.into(),
         created: r.created.map(|t| t.timestamp()).unwrap_or(0),
@@ -760,10 +762,7 @@ pub(crate) fn compute_stats(s: &ContainerStatsResponse) -> ContainerStats {
         .as_ref()
         .map(|nets| {
             nets.values().fold((0u64, 0u64), |(rx, tx), n| {
-                (
-                    rx + n.rx_bytes.unwrap_or(0),
-                    tx + n.tx_bytes.unwrap_or(0),
-                )
+                (rx + n.rx_bytes.unwrap_or(0), tx + n.tx_bytes.unwrap_or(0))
             })
         })
         .unwrap_or((0, 0));

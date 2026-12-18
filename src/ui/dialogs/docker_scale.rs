@@ -51,9 +51,7 @@ impl DockerScaleDialog {
             id,
             name: name.clone(),
             current,
-            replicas: cx.new(|cx| {
-                InputState::new(window, cx).default_value(current.to_string())
-            }),
+            replicas: cx.new(|cx| InputState::new(window, cx).default_value(current.to_string())),
             applying: false,
             error: None,
             on_done,
@@ -113,13 +111,7 @@ impl DockerScaleDialog {
         if self.applying {
             return;
         }
-        let Ok(replicas) = self
-            .replicas
-            .read(cx)
-            .value()
-            .trim()
-            .parse::<u64>()
-        else {
+        let Ok(replicas) = self.replicas.read(cx).value().trim().parse::<u64>() else {
             self.error = Some(SharedString::from("invalid replicas"));
             cx.notify();
             return;

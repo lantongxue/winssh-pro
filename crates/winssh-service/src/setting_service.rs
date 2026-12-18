@@ -192,11 +192,15 @@ impl SettingService {
         }
         match loaded.14 {
             Ok(enabled) => smart_drop::set_global(enabled),
-            Err(error) => log::warn!("终端智能拖入文件设置读不出来，这次运行按默认开启处理：{error:#}"),
+            Err(error) => {
+                log::warn!("终端智能拖入文件设置读不出来，这次运行按默认开启处理：{error:#}")
+            }
         }
         match loaded.15 {
             Ok(enabled) => block_mode::set_global(enabled),
-            Err(error) => log::warn!("终端命令块模式设置读不出来，这次运行按默认关闭处理：{error:#}"),
+            Err(error) => {
+                log::warn!("终端命令块模式设置读不出来，这次运行按默认关闭处理：{error:#}")
+            }
         }
     }
 

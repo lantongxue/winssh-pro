@@ -20,7 +20,6 @@ mod probe;
 mod snippet_vault;
 
 pub use clash::{ClashView, ClashViewEvent};
-pub(crate) use command_history::open_shell_integration_confirm;
 pub use command_history::{CommandHistoryView, HistoryRunHandler, ShellIntegrationHandler};
 pub use credential_vault::{CredentialVaultEvent, CredentialVaultView, VaultFilter};
 pub use docker::{DockerView, DockerViewEvent};

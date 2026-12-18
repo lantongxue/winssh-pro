@@ -19,8 +19,9 @@
 use std::rc::Rc;
 
 use gpui_kit::component::{
-    ActiveTheme as _, Icon, IconName, IndexPath, Selectable,
-    WindowExt as _, button::{Button, ButtonVariants as _}, h_flex,
+    ActiveTheme as _, Icon, IconName, IndexPath, Selectable, WindowExt as _,
+    button::{Button, ButtonVariants as _},
+    h_flex,
     list::{List, ListDelegate, ListEvent, ListState},
     v_flex,
 };
@@ -32,10 +33,7 @@ use gpui_kit::{
 
 use rust_i18n::t;
 
-use crate::terminal::{
-    Emulator, font,
-    scheme,
-};
+use crate::terminal::{Emulator, font, scheme};
 use crate::ui::dialogs::max_form_height;
 use crate::ui::elements::TerminalGridElement;
 use crate::ui::theme::ansi;
@@ -244,9 +242,7 @@ impl SchemePicker {
             .h_full()
             .border_r_1()
             .border_color(cx.theme().border)
-            .child(
-                List::new(&self.list).search_placeholder(t!("settings.terminal_scheme_search")),
-            )
+            .child(List::new(&self.list).search_placeholder(t!("settings.terminal_scheme_search")))
     }
 
     /// 右栏：一整片真终端，底下挂一行说明。
@@ -326,19 +322,16 @@ impl SchemePicker {
                                 )
                             }),
                     )
-                    .child(
-                        h_flex()
-                            .flex_shrink_0()
-                            .gap_0p5()
-                            .children(ansi::ansi16_for_host(&self.selected, cx).map(|color| {
-                                div()
-                                    .size(px(10.))
-                                    .rounded_sm()
-                                    .border_1()
-                                    .border_color(cx.theme().border)
-                                    .bg(rgb(color))
-                            })),
-                    ),
+                    .child(h_flex().flex_shrink_0().gap_0p5().children(
+                        ansi::ansi16_for_host(&self.selected, cx).map(|color| {
+                            div()
+                                .size(px(10.))
+                                .rounded_sm()
+                                .border_1()
+                                .border_color(cx.theme().border)
+                                .bg(rgb(color))
+                        }),
+                    )),
             )
     }
 }
@@ -419,12 +412,10 @@ pub fn scheme_trigger(
         )
         .child(div().flex_1().min_w_0().truncate().child(label))
         .child(
-            h_flex()
-                .flex_shrink_0()
-                .gap_0p5()
-                .children(ansi::ansi16_for_host(&selected, cx).map(|color| {
-                    div().size(px(6.)).rounded_full().bg(rgb(color))
-                })),
+            h_flex().flex_shrink_0().gap_0p5().children(
+                ansi::ansi16_for_host(&selected, cx)
+                    .map(|color| div().size(px(6.)).rounded_full().bg(rgb(color))),
+            ),
         )
         .child(
             Icon::new(IconName::ChevronDown)
@@ -623,7 +614,9 @@ impl ListDelegate for SchemePickerDelegate {
     }
 
     fn items_count(&self, section: usize, _: &App) -> usize {
-        self.sections.get(section).map_or(0, |section| section.items.len())
+        self.sections
+            .get(section)
+            .map_or(0, |section| section.items.len())
     }
 
     fn render_item(

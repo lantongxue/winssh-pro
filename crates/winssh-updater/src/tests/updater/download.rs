@@ -13,7 +13,10 @@ fn safe_version_strips_path_separators() {
 #[test]
 fn safe_file_name_drops_directories() {
     assert_eq!(safe_file_name("winssh-pro-x64.deb"), "winssh-pro-x64.deb");
-    assert_eq!(safe_file_name("../../winssh-pro-x64.deb"), "winssh-pro-x64.deb");
+    assert_eq!(
+        safe_file_name("../../winssh-pro-x64.deb"),
+        "winssh-pro-x64.deb"
+    );
     assert_eq!(safe_file_name("/tmp/x"), "x");
     assert_eq!(safe_file_name(""), "update.bin");
     assert_eq!(safe_file_name(".."), "update.bin");

@@ -34,7 +34,10 @@ fn avcc_length_prefix_splits_nals() {
     }
     let mut nals = Vec::new();
     for_each_nal(&stream, |nal| nals.push(nal.to_vec()));
-    assert_eq!(nals, vec![vec![0x67, 0x42], vec![0x68, 0xce], vec![0x65, 0x11, 0x22]]);
+    assert_eq!(
+        nals,
+        vec![vec![0x67, 0x42], vec![0x68, 0xce], vec![0x65, 0x11, 0x22]]
+    );
 }
 
 #[test]
@@ -56,7 +59,10 @@ fn videotoolbox_decodes_a_real_stream_to_bgra() {
     let data = std::fs::read(path).expect("read sample");
     let mut decoder = VideoToolboxDecoder::new().expect("decoder");
     assert!(decoder.wait_until_ready());
-    assert!(!decoder.supports_yuv420(), "BGRA 直出，不 advertises YUV420");
+    assert!(
+        !decoder.supports_yuv420(),
+        "BGRA 直出，不 advertises YUV420"
+    );
     // 整份样本一次喂入：参数集与所有帧都在里面，最后一帧必须解得出来。
     let frame = decoder.decode(&data).expect("decode");
     assert_eq!((frame.width(), frame.height()), (64, 64));

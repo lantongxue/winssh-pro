@@ -232,7 +232,11 @@ pub fn binary_is_package_managed() -> bool {
         return false;
     };
     let exe = std::fs::canonicalize(exe).unwrap_or_else(|_| PathBuf::from("/usr/bin/winssh-pro"));
-    let probe = if which("dpkg").is_some() { "dpkg" } else { "rpm" };
+    let probe = if which("dpkg").is_some() {
+        "dpkg"
+    } else {
+        "rpm"
+    };
     let args: &[&str] = if probe == "dpkg" { &["-S"] } else { &["-qf"] };
     Command::new(probe)
         .args(args)
@@ -260,11 +264,7 @@ fn install_linux_package(package: &Path, format: PackageFormat) -> Result<Instal
         ),
         PackageFormat::Rpm => (
             "dnf",
-            vec![
-                "install".into(),
-                "-y".into(),
-                package.display().to_string(),
-            ],
+            vec!["install".into(), "-y".into(), package.display().to_string()],
         ),
     };
 

@@ -152,8 +152,7 @@ fn line_under(content: &Content, click: GridPoint) -> Option<LogicalLine> {
     }
     if guard == MAX_WRAP_ROWS {
         let after = end_line + 1;
-        if after + (content.display_offset as i32) < content.screen_lines as i32
-            && wraps(end_line)
+        if after + (content.display_offset as i32) < content.screen_lines as i32 && wraps(end_line)
         {
             complete = false;
         }
@@ -1246,7 +1245,7 @@ pub fn link_at(content: &Content, click: GridPoint, detect_files: bool) -> Optio
     })
 }
 
-/// 命令块使用 UTF-8 字节偏移，不需要构造终端网格。输入必须落在字符开头，
+/// 纯文本链接使用 UTF-8 字节偏移。输入必须落在字符开头，
 /// 返回范围为左闭右开的字节区间，可直接索引原文。
 pub fn text_link_at(
     text: &str,
@@ -1263,7 +1262,7 @@ pub fn text_link_at(
     Some((start..end, target))
 }
 
-/// 网格和命令块共用同一套识别逻辑。内部坐标为字符下标，含首尾。
+/// 网格和纯文本共用同一套识别逻辑。内部坐标为字符下标，含首尾。
 fn link_span_at(
     text: &str,
     column: usize,

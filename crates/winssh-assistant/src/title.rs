@@ -55,12 +55,7 @@ pub async fn generate_title(target: ModelTarget, excerpt: String) -> Result<Opti
         return Ok(None);
     }
     let model = crate::agent::completion_model(&target)?;
-    match tokio::time::timeout(
-        TITLE_TIMEOUT,
-        generate_with_model(model, &target, &clipped),
-    )
-    .await
-    {
+    match tokio::time::timeout(TITLE_TIMEOUT, generate_with_model(model, &target, &clipped)).await {
         Ok(result) => result,
         Err(_) => anyhow::bail!("title generation timed out"),
     }
@@ -102,10 +97,7 @@ fn clip_excerpt(raw: &str) -> String {
         return trimmed.to_owned();
     }
     let head: String = trimmed.chars().take(TITLE_INPUT_HEAD).collect();
-    let tail: String = trimmed
-        .chars()
-        .skip(count - TITLE_INPUT_TAIL)
-        .collect();
+    let tail: String = trimmed.chars().skip(count - TITLE_INPUT_TAIL).collect();
     format!("{head}\n…\n{tail}")
 }
 
@@ -130,7 +122,9 @@ pub(crate) fn sanitize_title(raw: &str) -> Option<String> {
             .to_owned();
         text = strip_known_prefix(&text).trim().to_owned();
         text = text
-            .trim_end_matches(['。', '.', '！', '!', '？', '?', '：', ':', '；', ';', '，', ','])
+            .trim_end_matches([
+                '。', '.', '！', '!', '？', '?', '：', ':', '；', ';', '，', ',',
+            ])
             .trim()
             .to_owned();
         text = strip_wrapping_delimiters(&text).trim().to_owned();

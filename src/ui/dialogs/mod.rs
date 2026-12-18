@@ -59,9 +59,7 @@ pub use remote_copy::{
     RemoteCopyChannel, RemoteCopyDialog, RemoteCopyHandler, RemoteCopyRequest, RemoteCopyTarget,
     RemoteTransferKind,
 };
-pub use session_group::{
-    SessionGroupCandidate, SessionGroupCreateRequest, SessionGroupDialog,
-};
+pub use session_group::{SessionGroupCandidate, SessionGroupCreateRequest, SessionGroupDialog};
 pub use sftp_chmod::{ChmodHandler, SftpChmodDialog};
 pub use sftp_form::{SftpFormDialog, SftpFormKind, SftpNameHandler};
 pub use snippet_form::{SnippetFormDialog, SnippetSavedHandler};

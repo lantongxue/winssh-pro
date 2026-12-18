@@ -18,7 +18,9 @@ use gpui_kit::{
     Styled as _, WeakEntity, Window, div, prelude::FluentBuilder as _, px,
 };
 
-use crate::docker::{NodeAvailability, NodeRole, NodeSummary, TaskSummary, node_state_tone, task_state_tone};
+use crate::docker::{
+    NodeAvailability, NodeRole, NodeSummary, TaskSummary, node_state_tone, task_state_tone,
+};
 use crate::service::DockerService;
 use crate::ui::{
     dialogs::DockerConfirmDialog,
@@ -105,7 +107,12 @@ impl DockerNodePanel {
         .detach();
     }
 
-    fn act_availability(&mut self, target: NodeAvailability, window: &mut Window, cx: &mut Context<Self>) {
+    fn act_availability(
+        &mut self,
+        target: NodeAvailability,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let apply = {
             let panel = cx.entity().downgrade();
             let service = self.service.clone();
@@ -159,7 +166,10 @@ impl DockerNodePanel {
     fn render_header(&self, cx: &mut Context<Self>) -> AnyElement {
         let node = self.node.clone();
         let availability = node.as_ref().map(|n| n.availability);
-        let state = node.as_ref().map(|n| n.state.to_string()).unwrap_or_default();
+        let state = node
+            .as_ref()
+            .map(|n| n.state.to_string())
+            .unwrap_or_default();
         let role = node.as_ref().map(|n| n.role);
         let leader = node.as_ref().map(|n| n.leader).unwrap_or(false);
         let dot = match node_state_tone(&state) {
@@ -179,7 +189,14 @@ impl DockerNodePanel {
             .items_center()
             .gap_2()
             .child(div().size(px(8.)).flex_shrink_0().rounded_full().bg(dot))
-            .child(div().min_w_0().truncate().text_sm().font_semibold().child(self.hostname.clone()))
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_sm()
+                    .font_semibold()
+                    .child(self.hostname.clone()),
+            )
             .child(
                 div()
                     .flex_shrink_0()
@@ -188,9 +205,19 @@ impl DockerNodePanel {
                     .py_0p5()
                     .rounded_full()
                     .bg(palette::surface_strong(cx))
-                    .text_color(if role == Some(NodeRole::Manager) { palette::sky() } else { palette::idle(cx) })
+                    .text_color(if role == Some(NodeRole::Manager) {
+                        palette::sky()
+                    } else {
+                        palette::idle(cx)
+                    })
                     .child(SharedString::from(match role {
-                        Some(NodeRole::Manager) => if leader { "manager · leader" } else { "manager" },
+                        Some(NodeRole::Manager) => {
+                            if leader {
+                                "manager · leader"
+                            } else {
+                                "manager"
+                            }
+                        }
                         _ => "worker",
                     })),
             )
@@ -204,7 +231,9 @@ impl DockerNodePanel {
                     .border_1()
                     .border_color(avail_color.opacity(0.4))
                     .text_color(avail_color)
-                    .child(SharedString::from(availability.map(|a| a.as_str()).unwrap_or("—"))),
+                    .child(SharedString::from(
+                        availability.map(|a| a.as_str()).unwrap_or("—"),
+                    )),
             )
             .child(div().flex_1())
             .child(
@@ -250,21 +279,46 @@ impl DockerNodePanel {
 
     fn render_overview(&self, cx: &App) -> AnyElement {
         let Some(n) = self.node.clone() else {
-            return div().p_4().text_sm().text_color(palette::idle(cx)).child("…").into_any_element();
+            return div()
+                .p_4()
+                .text_sm()
+                .text_color(palette::idle(cx))
+                .child("…")
+                .into_any_element();
         };
         v_flex()
             .gap_3()
             .p_4()
             .child(section(t!("docker.node.role"), cx))
-            .child(kv(t!("docker.node.role"), if n.role == NodeRole::Manager { "manager" } else { "worker" }, cx))
+            .child(kv(
+                t!("docker.node.role"),
+                if n.role == NodeRole::Manager {
+                    "manager"
+                } else {
+                    "worker"
+                },
+                cx,
+            ))
             .child(kv(t!("docker.node.state"), n.state.clone(), cx))
-            .child(kv(t!("docker.node.availability"), n.availability.as_str(), cx))
+            .child(kv(
+                t!("docker.node.availability"),
+                n.availability.as_str(),
+                cx,
+            ))
             .child(kv(t!("docker.node.addr"), n.addr.clone(), cx))
             .child(kv(t!("docker.node.engine"), n.engine_version.clone(), cx))
             .child(kv(t!("docker.node.platform"), n.platform.clone(), cx))
-            .child(kv(t!("docker.node.resources"), format!("{} CPU · {}", n.cpus, human_size(n.memory_bytes)), cx))
+            .child(kv(
+                t!("docker.node.resources"),
+                format!("{} CPU · {}", n.cpus, human_size(n.memory_bytes)),
+                cx,
+            ))
             .when(!n.reachability.is_empty(), |this| {
-                this.child(kv(t!("docker.node.reachability"), n.reachability.clone(), cx))
+                this.child(kv(
+                    t!("docker.node.reachability"),
+                    n.reachability.clone(),
+                    cx,
+                ))
             })
             .into_any_element()
     }
@@ -288,8 +342,20 @@ impl DockerNodePanel {
                     .border_b_1()
                     .border_color(cx.theme().border)
                     .text_size(px(11.5))
-                    .child(div().w(px(34.)).font_family(cx.theme().mono_font_family.clone()).text_color(palette::idle(cx)).child(format!("#{}", task.slot)))
-                    .child(div().w(px(150.)).truncate().text_color(cx.theme().foreground).child(task.service_name.clone()))
+                    .child(
+                        div()
+                            .w(px(34.))
+                            .font_family(cx.theme().mono_font_family.clone())
+                            .text_color(palette::idle(cx))
+                            .child(format!("#{}", task.slot)),
+                    )
+                    .child(
+                        div()
+                            .w(px(150.))
+                            .truncate()
+                            .text_color(cx.theme().foreground)
+                            .child(task.service_name.clone()),
+                    )
                     .child(
                         div()
                             .flex_shrink_0()
@@ -302,14 +368,35 @@ impl DockerNodePanel {
                             .text_color(color)
                             .child(task.state.clone()),
                     )
-                    .child(div().flex_1().min_w_0().truncate().font_family(cx.theme().mono_font_family.clone()).text_size(px(10.5)).text_color(palette::idle(cx)).child(task.container_id.clone()))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .font_family(cx.theme().mono_font_family.clone())
+                            .text_size(px(10.5))
+                            .text_color(palette::idle(cx))
+                            .child(task.container_id.clone()),
+                    )
                     .into_any_element()
             })
             .collect();
         v_flex()
-            .child(div().px_4().pt_3().pb_1().child(section(t!("docker.node.tasks"), cx)))
+            .child(
+                div()
+                    .px_4()
+                    .pt_3()
+                    .pb_1()
+                    .child(section(t!("docker.node.tasks"), cx)),
+            )
             .when(rows.is_empty(), |this| {
-                this.child(div().p_4().text_xs().text_color(palette::idle(cx)).child("…"))
+                this.child(
+                    div()
+                        .p_4()
+                        .text_xs()
+                        .text_color(palette::idle(cx))
+                        .child("…"),
+                )
             })
             .children(rows)
             .into_any_element()
@@ -317,7 +404,11 @@ impl DockerNodePanel {
 }
 
 fn section(label: impl Into<SharedString>, cx: &App) -> impl IntoElement {
-    div().text_size(px(11.)).font_semibold().text_color(palette::idle(cx)).child(label.into())
+    div()
+        .text_size(px(11.))
+        .font_semibold()
+        .text_color(palette::idle(cx))
+        .child(label.into())
 }
 
 fn kv(key: impl Into<SharedString>, value: impl Into<SharedString>, cx: &App) -> impl IntoElement {
@@ -325,7 +416,13 @@ fn kv(key: impl Into<SharedString>, value: impl Into<SharedString>, cx: &App) ->
         .items_center()
         .gap_2()
         .text_size(px(12.))
-        .child(div().w(px(96.)).flex_shrink_0().text_color(palette::idle(cx)).child(key.into()))
+        .child(
+            div()
+                .w(px(96.))
+                .flex_shrink_0()
+                .text_color(palette::idle(cx))
+                .child(key.into()),
+        )
         .child(
             div()
                 .flex_1()
@@ -345,7 +442,11 @@ fn human_size(bytes: u64) -> String {
         value /= 1024.0;
         unit += 1;
     }
-    if unit == 0 { format!("{bytes} B") } else { format!("{value:.1} {}", UNITS[unit]) }
+    if unit == 0 {
+        format!("{bytes} B")
+    } else {
+        format!("{value:.1} {}", UNITS[unit])
+    }
 }
 
 impl EventEmitter<PanelEvent> for DockerNodePanel {}
@@ -378,7 +479,12 @@ impl Panel for DockerNodePanel {
         h_flex()
             .items_center()
             .gap_1p5()
-            .child(Icon::new(AppIcon::Docker).with_size(px(13.)).flex_shrink_0().text_color(palette::teal()))
+            .child(
+                Icon::new(AppIcon::Docker)
+                    .with_size(px(13.))
+                    .flex_shrink_0()
+                    .text_color(palette::teal()),
+            )
             .child(div().min_w_0().truncate().child(self.hostname.clone()))
             .child(
                 Button::new("docker-node-close")
@@ -392,11 +498,7 @@ impl Panel for DockerNodePanel {
             )
     }
 
-    fn title_suffix(
-        &mut self,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<impl IntoElement> {
+    fn title_suffix(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         Some(super::SessionGroupPanel::tab_bar_create_button(
             cx.entity_id(),
             cx,
@@ -414,9 +516,23 @@ impl Render for DockerNodePanel {
             .size_full()
             .track_focus(&self.focus_handle)
             .bg(cx.theme().background)
-            .child(div().flex_shrink_0().px_4().pt_3().pb_2().child(self.render_header(cx)))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .px_4()
+                    .pt_3()
+                    .pb_2()
+                    .child(self.render_header(cx)),
+            )
             .when_some(self.error.clone(), |this, e| {
-                this.child(div().px_4().pb_1().text_xs().text_color(cx.theme().danger).child(e))
+                this.child(
+                    div()
+                        .px_4()
+                        .pb_1()
+                        .text_xs()
+                        .text_color(cx.theme().danger)
+                        .child(e),
+                )
             })
             .child(
                 div()

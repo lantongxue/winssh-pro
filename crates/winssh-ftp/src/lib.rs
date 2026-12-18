@@ -24,7 +24,7 @@ const _: &str = include_str!("../../../locales/app.yml");
 
 pub mod client;
 pub mod listing;
-pub mod tls;
 mod settings;
+pub mod tls;
 
 pub use settings::{FtpSecurity, FtpSettings, decode, encode, port_after_switch};

@@ -14,14 +14,7 @@
 //! 都复用同一套：对终端来说，SSH 通道和本机 PTY 都只是一条双向字节流，
 //! 输入经 `Transport` 送往对端，输出经 `write_output` 喂回解析器。
 
-use std::{
-    borrow::Cow,
-    collections::HashMap,
-    io,
-    path::PathBuf,
-    sync::Arc,
-    time::Instant,
-};
+use std::{borrow::Cow, collections::HashMap, io, path::PathBuf, sync::Arc, time::Instant};
 
 use alacritty_terminal::{
     event::{Event as AlacEvent, EventListener, Notify as _, OnResize, VoidListener, WindowSize},
@@ -48,23 +41,21 @@ use gpui_kit::{
 use polling::{Event as PollEvent, PollMode, Poller};
 
 use super::{
-    blocks::{
-        ActiveBlock, CommandBlock, LiveSlice, MAX_BLOCK_OUTPUT_LINES, MAX_BLOCKS,
-        MAX_CAPTURE_BYTES, MAX_RETAINED_BYTES, MAX_RETAINED_LINES, compute_live_slice, extract_captured_output, parse_cwd_from_title,
-    },
+    blocks::{BlockTracker, CommandFold, RunningFold},
     keys::to_esc_str,
     local_shell::{default_shell, default_working_directory},
+    projection::Projection,
     search::SearchState,
     semantic::{Mark, MarkScanner, command_bounds},
 };
 
-use winssh_domain::command_history::CommandRun;
 use super::shell_integration::should_record;
+use russh::{Channel, client::Handle, client::Msg as ClientMsg};
+use rust_i18n::t;
+use winssh_domain::command_history::CommandRun;
 use winssh_serial::SerialConnection;
 use winssh_ssh::{SshHandler, spawn_bridge};
 use winssh_telnet::TelnetConnection;
-use russh::{Channel, client::Handle, client::Msg as ClientMsg};
-use rust_i18n::t;
 
 /// 回卷缓冲保留多少行。10000 行是常见的默认值，也是 zed 的默认值。
 const SCROLL_HISTORY_LINES: usize = 10_000;
@@ -320,6 +311,10 @@ impl SelectionRange {
 #[derive(Clone, Debug, Default)]
 pub struct Content {
     pub cells: Vec<GridCell>,
+    /// 当前屏幕上能折叠的命令行，已换算为屏幕行号。
+    pub folds: Vec<CommandFold>,
+    /// 当前屏幕上正在执行中的命令块区域（已回车提交、等待下一条提示符）。
+    pub running_fold: Option<RunningFold>,
     pub cursor: Option<Cursor>,
     pub selection: Option<SelectionRange>,
     /// 可见区域相对缓冲底部的偏移，0 表示贴着最新的输出。
@@ -362,9 +357,6 @@ pub enum EmulatorEvent {
     /// 和标题一个路子：事件只说"有变化"，内容另取 —— 这个枚举是 `Copy` 的，
     /// 一条命令文本挂在上面就不是了，而它每帧都在被到处传。
     CommandRecorded,
-    /// 命令块列表、活动命令块或 OSC 133 标记可用状态变了。
-    /// 内容由 [`Emulator::blocks`] / [`Emulator::active_block`] 读取。
-    BlocksChanged,
     /// 远端在等着 rz / sz 的交代：[`Emulator::zmodem_offer`] 现在有东西了。
     ZmodemOffer,
     /// 有几句要跟用户说的话（自动落盘时跳过的文件），用
@@ -578,11 +570,12 @@ impl Emulator {
         // EventLoop 必须持有一份 Term，且 pty_read 会在调用 read 之前预占其锁。
         // TapPty 不返回可解析字节，给它一个最小的独立终端。若共用真实终端，
         // 队列满时读线程会等前台取数据，而前台会等读线程释放这把锁。
-        let placeholder = Term::new(
-            Config::default(),
-            &CaptureSize { columns: 2, screen_lines: 1 },
-            VoidListener,
-        );
+        let mut minimum = bounds;
+        minimum.bounds.size = Size {
+            width: minimum.cell_width * 2.,
+            height: minimum.line_height,
+        };
+        let placeholder = Term::new(Config::default(), &minimum, VoidListener);
         let event_loop = EventLoop::new(
             Arc::new(FairMutex::new(placeholder)),
             VoidListener,
@@ -886,81 +879,114 @@ impl Emulator {
         lines
     }
 
-    /// 这条终端有没有收到过任何 OSC 133 语义提示符标记。
-    pub fn has_semantic_marks(&self) -> bool {
-        self.blocks.has_semantic_marks
-    }
-
-    /// 只在当前窗格启用时捕获命令输出。关闭会丢弃未完成的捕获，保留已有块与
-    /// 命令历史识别状态。中途开启从下一条 C 标记开始，避免展示不完整的输出。
+    /// 命令块只影响本地行映射。切换开关既不发送输入，也不改命令历史状态机。
     pub fn set_block_mode(&mut self, enabled: bool, cx: &mut Context<Self>) {
         if self.blocks.enabled == enabled {
             return;
         }
+        let mut term = self.term.lock();
         self.blocks.enabled = enabled;
-        if !enabled && let CommandState::Running { capture, .. } = &mut self.command {
-            *capture = None;
-        }
-        cx.emit(EmulatorEvent::BlocksChanged);
+        self.blocks.clear();
+        self.blocks.sync(&term);
+        term.selection = None;
+        drop(term);
         self.refresh(cx);
     }
 
-    /// 已执行完毕的命令块列表（按执行先后顺序，最新在末尾）。
-    pub fn blocks(&self) -> &[CommandBlock] {
-        &self.blocks.blocks
+    pub fn block_mode(&self) -> bool {
+        self.blocks.enabled
     }
 
-    /// 正在执行中的命令块元数据；处于提示符或空闲态时为 `None`。
-    pub fn active_block(&self) -> Option<ActiveBlock> {
-        self.command.capture().map(|block| block.active.clone())
+    pub fn folds_enabled(&self) -> bool {
+        self.blocks.enabled
+            && self.search.is_none()
+            && !self
+                .term
+                .lock()
+                .mode()
+                .intersects(TermMode::ALT_SCREEN | TermMode::MOUSE_MODE)
     }
 
-    /// 命令块列表的变化代次（新增完成块或清屏时递增），供界面判断是否重算扁平行表。
-    pub fn block_version(&self) -> u64 {
-        self.blocks.block_version
+    fn projection(&self, term: &Term<EventProxy>) -> Projection {
+        self.blocks.projection(term, self.search.is_some())
     }
 
-    /// 界面决定是否画完整终端时，prepaint 尚未为这一帧取快照。
-    pub fn is_alt_screen(&self) -> bool {
-        self.blocks.in_alt_screen
-    }
-
-    /// 当前是否停在一个确认空着、且 Shell 已用 `133;B` 标明结束的提示符上。
-    ///
-    /// 重跑历史命令会把整行直接送进当前输入，因此不能只判断"没有捕获中的命令"：
-    /// 用户可能已经在提示符后敲了半条命令，或者只在运行中关闭过命令块捕获。
-    /// 这里采用保守判定：见到 `133;B` 才是可重跑起点，此后只要向终端送过任意输入
-    /// （包括尚未回显的键入）就立即失效，直到 Shell 再次发出新的提示符结束标记。
-    pub fn at_clean_prompt(&self) -> bool {
-        matches!(
-            self.command,
-            CommandState::Prompt {
-                clean: true,
-                ..
-            }
-        )
-    }
-
-    /// 底部活动切片必须和即将绘制的光标位置一致，读实时网格，不额外克隆一份快照。
-    pub fn live_slice(&self, max_rows: usize) -> LiveSlice {
-        let term = self.term.lock();
-        let grid = term.grid();
-        let cursor = grid.cursor.point.line.0;
-        let mut anchor = self.blocks.anchor.map_or(cursor, |line| line - grid.history_size() as i32);
-        // 主屏的回卷历史打满后，每滚一行 history_size 不再增长。此时利用独立捕获
-        // 网格里的相对行号，避免长命令的活动区一直只剩最底一行。
-        if grid.history_size() >= SCROLL_HISTORY_LINES {
-            if let Some(block) = self.command.capture() {
-                let captured = block.capture_term.grid();
-                anchor = anchor.min(cursor - captured.cursor.point.line.0 - captured.history_size() as i32);
-            } else {
-                // 提示符下的长输入可能占了多行，软换行旗标仍能指出起点。
-                while anchor > 0 && grid[Line(anchor - 1)][grid.last_column()].flags.contains(Flags::WRAPLINE) {
-                    anchor -= 1;
-                }
-            }
+    pub fn toggle_fold(&mut self, id: u64, cx: &mut Context<Self>) {
+        if self.folds_enabled() {
+            self.blocks.toggle(&mut self.term.lock(), Some(id), false);
+            self.refresh(cx);
         }
-        compute_live_slice(grid, anchor, max_rows)
+    }
+
+    pub fn fold_all(&mut self, collapsed: bool, cx: &mut Context<Self>) {
+        if self.folds_enabled() {
+            self.blocks.toggle(&mut self.term.lock(), None, collapsed);
+            self.refresh(cx);
+        }
+    }
+
+    /// 传入快照中指针命中的行，命令行和展开的输出都能打开同一个块的菜单。
+    pub fn fold_at(&self, line: i32) -> Option<(u64, bool)> {
+        if !self.folds_enabled() {
+            return None;
+        }
+        let term = self.term.lock();
+        self.blocks.at(&term, self.projection(&term).physical(line))
+    }
+
+    pub fn block_cwd_at(&self, line: i32) -> Option<SharedString> {
+        if !self.folds_enabled() {
+            return None;
+        }
+        let term = self.term.lock();
+        self.blocks
+            .cwd_at(&term, self.projection(&term).physical(line))
+            .map(|s| SharedString::from(s.to_owned()))
+    }
+
+    pub fn copy_block(
+        &self,
+        id: u64,
+        include_command: bool,
+        include_output: bool,
+    ) -> Option<String> {
+        if !self.folds_enabled() {
+            return None;
+        }
+        self.blocks
+            .copy(&self.term.lock(), id, include_command, include_output)
+    }
+
+    /// 供吸顶条展示的单行命令摘要。
+    pub fn block_command_preview(&self, id: u64) -> Option<SharedString> {
+        if !self.folds_enabled() {
+            return None;
+        }
+        self.blocks
+            .command_preview(&self.term.lock(), id)
+            .map(SharedString::from)
+    }
+
+    /// 将指定命令块的命令行滚动回视口顶部。
+    pub fn scroll_to_block(&mut self, id: u64, cx: &mut Context<Self>) {
+        if !self.folds_enabled() {
+            return;
+        }
+        let scrolled = {
+            let mut term = self.term.lock();
+            self.blocks.scroll_to_header(&mut term, id)
+        };
+        if scrolled {
+            self.refresh(cx);
+        }
+    }
+
+    /// 已完成命令块的 `(总数, 已折叠数)`；未启用命令块、搜索中或备用屏下为 `(0, 0)`。
+    pub fn block_counts(&self) -> (usize, usize) {
+        if !self.folds_enabled() {
+            return (0, 0);
+        }
+        self.blocks.counts(&self.term.lock())
     }
 
     /// ZMODEM 当前是否正在占用这条终端。
@@ -992,14 +1018,10 @@ impl Emulator {
             return;
         }
         self.exited = true;
-        // 通道关闭时 shell 不一定发 D（例如直接 exit）。收掉活动块，退出码未知。
-        if self.command.capture().is_some()
-            && let Some(run) = self.command.finish(None, &mut self.blocks)
-        {
+        // 断开连接时只结算对端明确标记过的命令。
+        if let Some(run) = self.command.finish(None) {
             self.recorded.push(run);
-            self.blocks.anchor = None;
             cx.emit(EmulatorEvent::CommandRecorded);
-            cx.emit(EmulatorEvent::BlocksChanged);
         }
         cx.emit(EmulatorEvent::Exited);
         cx.notify();
@@ -1027,9 +1049,18 @@ impl Emulator {
             return;
         }
 
-        self.term.lock().resize(bounds);
-        if let CommandState::Running { capture: Some(block), .. } = &mut self.command {
-            block.capture_term.resize(bounds);
+        {
+            let mut term = self.term.lock();
+            let reflow = self.blocks.enabled
+                && (term.columns() != bounds.num_columns()
+                    || term.history_size()
+                        + term.screen_lines().saturating_sub(bounds.num_lines())
+                        > SCROLL_HISTORY_LINES);
+            let starts = reflow.then(|| self.blocks.logical_starts(&term));
+            term.resize(bounds);
+            if let Some(starts) = starts {
+                self.blocks.reflow(&term, &starts);
+            }
         }
         match &self.transport {
             Transport::Pty(pty) => {
@@ -1088,15 +1119,13 @@ impl Emulator {
 
     /// 把一段字节喂给屏幕与标记扫描器（[`Emulator::write_output`] 的终端那半）。
     fn write_terminal(&mut self, bytes: &[u8], cx: &mut Context<Self>) {
-        let outcome = feed(
+        let recorded = feed(
             bytes,
             &self.term,
             &mut self.parser,
             &mut self.marks,
             &mut self.command,
             &mut self.blocks,
-            self.cwd.as_deref(),
-            self.title.as_deref(),
             &mut self.recorded,
         );
         if let Some(cwd) = self.marks.take_cwd()
@@ -1105,11 +1134,8 @@ impl Emulator {
             self.cwd = Some(cwd);
             cx.emit(EmulatorEvent::CwdChanged);
         }
-        if outcome.recorded {
+        if recorded {
             cx.emit(EmulatorEvent::CommandRecorded);
-        }
-        if outcome.blocks_changed {
-            cx.emit(EmulatorEvent::BlocksChanged);
         }
         self.note_output_under_search(cx);
     }
@@ -1131,10 +1157,14 @@ impl Emulator {
         self.clear_selection();
         self.scroll(Scroll::Bottom, cx);
         let bytes: Cow<'static, [u8]> = bytes.into();
-        if !bytes.is_empty()
-            && let CommandState::Prompt { clean, .. } = &mut self.command
-        {
-            *clean = false;
+        // 只看提交动作。括号粘贴以 ESC [ 201 ~ 结束，粘贴正文里的换行不算回车。
+        if self.blocks.enabled && !bytes.is_empty() {
+            let submit = matches!(bytes.last(), Some(b'\r' | b'\n'));
+            self.blocks.input(&self.term.lock(), submit, || {
+                self.cwd
+                    .clone()
+                    .or_else(|| super::cwd::parse_title_directory(self.title.as_deref()?))
+            });
         }
         match &self.transport {
             Transport::Pty(pty) => pty.notify(bytes),
@@ -1728,16 +1758,28 @@ impl Emulator {
         if self.content.mode.contains(TermMode::ALT_SCREEN) {
             return;
         }
-        self.term.lock().scroll_display(scroll);
+        let mut term = self.term.lock();
+        if let Scroll::Delta(lines) = scroll {
+            let view = self.projection(&term);
+            let offset = view.offset().saturating_add_signed(lines as isize);
+            let delta = view.raw_offset(offset) as i32 - term.grid().display_offset() as i32;
+            term.scroll_display(Scroll::Delta(delta));
+        } else {
+            term.scroll_display(scroll);
+        }
+        drop(term);
         self.refresh(cx);
     }
 
-    /// 把视口滚到"往回看 `display_offset` 行"的位置。滚动条拖动时用它。
+    /// 滚动条与滚轮都以折叠后的可见行计数。
     pub fn scroll_to(&mut self, display_offset: usize, cx: &mut Context<Self>) {
-        let current = self.term.lock().grid().display_offset();
-        let delta = display_offset as i32 - current as i32;
+        let mut term = self.term.lock();
+        let target = self.projection(&term).raw_offset(display_offset);
+        let delta = target as i32 - term.grid().display_offset() as i32;
         if delta != 0 {
-            self.scroll(Scroll::Delta(delta), cx);
+            term.scroll_display(Scroll::Delta(delta));
+            drop(term);
+            self.refresh(cx);
         }
     }
 
@@ -1748,11 +1790,11 @@ impl Emulator {
     /// 不为了刷一个滑块把整帧卡在锁上。
     pub fn scrollback(&self) -> Option<Scrollback> {
         let term = self.term.try_lock_unfair()?;
-        let grid = term.grid();
+        let view = self.projection(&term);
         Some(Scrollback {
-            history: grid.history_size(),
-            display_offset: grid.display_offset(),
-            screen_lines: grid.screen_lines(),
+            history: view.history(),
+            display_offset: view.offset(),
+            screen_lines: term.screen_lines(),
         })
     }
 
@@ -1867,15 +1909,6 @@ impl Emulator {
         term.scroll_display(Scroll::Bottom);
         drop(term);
         self.blocks.clear();
-        if let CommandState::Running { capture: Some(block), .. } = &mut self.command {
-            // 避免运行中清屏后，结束时旧输出又从捕获缓冲里冒出来。
-            block.capture_term.grid_mut().reset();
-            block.capture_parser = Processor::new();
-            block.captured_bytes = 0;
-            block.truncated = false;
-            block.strip_leading_blank = false;
-        }
-        cx.emit(EmulatorEvent::BlocksChanged);
         self.refresh(cx);
     }
 
@@ -1895,10 +1928,34 @@ impl Emulator {
 
     /// 选中的文本。没选中任何东西时是 `None`。
     pub fn selected_text(&self) -> Option<String> {
-        self.term
-            .lock()
-            .selection_to_string()
-            .filter(|text| !text.is_empty())
+        let term = self.term.lock();
+        let view = self.projection(&term);
+        if view.is_identity() {
+            return term.selection_to_string().filter(|text| !text.is_empty());
+        }
+        // 拖过折叠区时只复制可见的文字。每个片段仍由 Alacritty 合并软换行。
+        let selection = term.selection.as_ref()?;
+        let range = selection.to_range(&term)?;
+        let mut start = range.start;
+        let mut pieces = Vec::new();
+        for gap in view.hidden() {
+            if gap.end <= start.line.0 || gap.start > range.end.line.0 {
+                continue;
+            }
+            if start.line.0 < gap.start {
+                let end = AlacPoint::new(Line(gap.start - 1), term.last_column());
+                pieces.push(term.bounds_to_string(start, end));
+            }
+            start = AlacPoint::new(Line(gap.end), Column(0));
+        }
+        if start <= range.end {
+            pieces.push(term.bounds_to_string(start, range.end));
+        }
+        let mut text = pieces.join("\n");
+        if selection.ty == SelectionType::Lines {
+            text.push('\n');
+        }
+        (!text.is_empty()).then_some(text)
     }
 
     /// 现在有没有选中什么。
@@ -1934,22 +1991,23 @@ impl Emulator {
         ty: SelectionType,
         cx: &mut Context<Self>,
     ) {
-        self.term.lock().selection = Some(Selection::new(ty, point.to_alacritty(), side));
+        let mut term = self.term.lock();
+        let mut start = point.to_alacritty();
+        start.line = Line(self.projection(&term).physical(point.line));
+        term.selection = Some(Selection::new(ty, start, side));
+        drop(term);
         self.refresh(cx);
     }
 
     /// 把选中的那一端拖到新的位置。没有正在选的东西时什么也不做。
-    pub fn extend_selection(
-        &mut self,
-        point: GridPoint,
-        side: Direction,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn extend_selection(&mut self, point: GridPoint, side: Direction, cx: &mut Context<Self>) {
         let mut term = self.term.lock();
         let Some(mut selection) = term.selection.take() else {
             return;
         };
-        selection.update(point.to_alacritty(), side);
+        let mut end = point.to_alacritty();
+        end.line = Line(self.projection(&term).physical(point.line));
+        selection.update(end, side);
         term.selection = Some(selection);
         drop(term);
         self.refresh(cx);
@@ -1973,14 +2031,22 @@ impl Emulator {
         }
         let mut term = self.term.lock();
         let before = term.grid().display_offset();
-        term.scroll_display(Scroll::Delta(lines));
-        let after = term.grid().display_offset();
+        let view = self.projection(&term);
+        let offset = view
+            .offset()
+            .saturating_add_signed(lines as isize)
+            .min(view.history());
+        let after = view.raw_offset(offset);
+        term.scroll_display(Scroll::Delta(after as i32 - before as i32));
         let row = if lines > 0 {
             0
         } else {
-            term.screen_lines().saturating_sub(1)
+            view.visible_rows().saturating_sub(1)
         };
-        let point = AlacPoint::new(Line(row as i32 - after as i32), Column(column));
+        let point = AlacPoint::new(
+            Line(view.physical(row as i32 - offset as i32)),
+            Column(column),
+        );
         if let Some(mut selection) = term.selection.take() {
             selection.update(point, side);
             term.selection = Some(selection);
@@ -2026,22 +2092,52 @@ impl Emulator {
         // `Vec::with_capacity`，是刷屏时最稳定的一笔分配开销。
         let mut cells = std::mem::take(&mut self.content.cells);
         cells.clear();
-        cells.reserve(content.display_iter.size_hint().0);
-        cells.extend(content.display_iter.map(|cell| GridCell {
-            point: GridPoint::from_alacritty(cell.point),
-            cell: cell.cell.clone(),
-        }));
-
         let grid = term.grid();
+        let view = self.projection(&term);
+        let mut folds = std::mem::take(&mut self.content.folds);
+        self.blocks
+            .visible(&term, &view, self.search.is_some(), &mut folds);
+        let running_fold = self.blocks.running(&term, &view, self.search.is_some());
+        if view.is_identity() {
+            cells.reserve(content.display_iter.size_hint().0);
+            cells.extend(content.display_iter.map(|cell| GridCell {
+                point: GridPoint::from_alacritty(cell.point),
+                cell: cell.cell.clone(),
+            }));
+        } else {
+            // 折叠只改变取哪几行。仍然是一屏原始字格，颜色、字形、链接与选区共用同一坐标系。
+            cells.reserve(view.visible_rows() * grid.columns());
+            for row in 0..view.visible_rows() {
+                let line = row as i32 - view.offset() as i32;
+                let source = &grid[Line(view.physical(line))];
+                cells.extend((0..grid.columns()).map(|column| GridCell {
+                    point: GridPoint { line, column },
+                    cell: source[Column(column)].clone(),
+                }));
+            }
+        }
+        let project = |point: GridPoint| {
+            Some(GridPoint {
+                line: view.visual(point.line)?,
+                column: point.column,
+            })
+        };
         self.content = Content {
             cells,
-            cursor: cursor(content.cursor, content.mode),
-            selection: content.selection.map(|range| SelectionRange {
-                start: GridPoint::from_alacritty(range.start),
-                end: GridPoint::from_alacritty(range.end),
+            folds,
+            running_fold,
+            cursor: cursor(content.cursor, content.mode).and_then(|mut c| {
+                c.point = project(c.point)?;
+                Some(c)
             }),
-            display_offset: grid.display_offset(),
-            history_size: grid.history_size(),
+            selection: content.selection.and_then(|range| {
+                Some(SelectionRange {
+                    start: project(GridPoint::from_alacritty(range.start))?,
+                    end: project(GridPoint::from_alacritty(range.end))?,
+                })
+            }),
+            display_offset: view.offset(),
+            history_size: view.history(),
             screen_lines: grid.screen_lines(),
             columns: grid.columns(),
             mode: content.mode,
@@ -2119,73 +2215,7 @@ fn last_lines(text: &str, count: usize) -> String {
     lines[end.saturating_sub(count)..end].join("\n")
 }
 
-/// `feed` 处理完一段字节后的副作用汇总。
-#[derive(Default)]
-struct FeedOutcome {
-    recorded: bool,
-    blocks_changed: bool,
-}
-
-/// 命令块跟踪器：记住是否收到过 OSC 133、当前提示符锚点以及已完成区块。
-#[derive(Default)]
-struct BlockTracker {
-    enabled: bool,
-    has_semantic_marks: bool,
-    in_alt_screen: bool,
-    next_block_id: u64,
-    /// 当前提示符或命令输出的起点，含回卷区。
-    anchor: Option<i32>,
-    blocks: Vec<CommandBlock>,
-    retained_bytes: usize,
-    retained_lines: usize,
-    block_version: u64,
-}
-
-impl BlockTracker {
-    fn alloc_id(&mut self) -> u64 {
-        self.next_block_id = self.next_block_id.wrapping_add(1);
-        self.next_block_id
-    }
-
-    fn anchor_at_cursor(&mut self, term: &Term<EventProxy>) {
-        self.anchor = Some(term.grid().cursor.point.line.0 + term.history_size() as i32);
-    }
-
-    fn push_block(&mut self, block: CommandBlock) {
-        self.retained_bytes += block.retained_bytes();
-        self.retained_lines += block.line_count();
-        self.blocks.push(block);
-        let mut drop_count = 0;
-        while self.blocks.len() - drop_count > MAX_BLOCKS
-            || self.retained_bytes > MAX_RETAINED_BYTES
-            || self.retained_lines > MAX_RETAINED_LINES
-        {
-            let oldest = &self.blocks[drop_count];
-            self.retained_bytes -= oldest.retained_bytes();
-            self.retained_lines -= oldest.line_count();
-            drop_count += 1;
-        }
-        self.blocks.drain(..drop_count);
-        self.block_version = self.block_version.wrapping_add(1);
-    }
-
-    fn clear(&mut self) {
-        self.blocks.clear();
-        self.retained_bytes = 0;
-        self.retained_lines = 0;
-        self.anchor = Some(0);
-        self.block_version = self.block_version.wrapping_add(1);
-    }
-}
-
-/// 把一段字节同时喂给屏幕和标记扫描器，认出来的命令追加进 `recorded`，
-/// 完整的命令块落进 `tracker`。
-///
-/// 从 [`Emulator::write_output`] 里分出来，为的是这一段能脱开 GPUI 测
-/// —— 它是真正干活的那部分（错开喂、读光标、刮文本、捕输出），而 `Context` 在这里
-/// 只用来发通知。测试于是可以拿一个真的 `Term` 加一段真的字节流来验，
-/// 不必起一个应用。
-#[allow(clippy::too_many_arguments)]
+/// 屏幕和 OSC 历史解析器共用原始字节。折叠只读取解析完成的主屏网格。
 fn feed(
     bytes: &[u8],
     term: &FairMutex<Term<EventProxy>>,
@@ -2193,248 +2223,89 @@ fn feed(
     marks: &mut MarkScanner,
     state: &mut CommandState,
     tracker: &mut BlockTracker,
-    cwd: Option<&str>,
-    title: Option<&str>,
     recorded: &mut Vec<CommandRun>,
-) -> FeedOutcome {
-    let mut outcome = FeedOutcome::default();
+) -> bool {
+    let mut term = term.lock();
+    let before = recorded.len();
     let mut rest = bytes;
+    // Alacritty 没有累计滚出行数。给主屏留一小段计数余量，读完立刻截回原上限。
+    // 若单批输出连余量都打满，就按实际留存的网格重建，避免旧锚点隐藏无关内容。
+    const RESERVE: usize = 512;
     while !rest.is_empty() {
-        let (consumed, mark) = marks.advance(rest);
-        // 扫描器进门前一定是干净的，所以它必然吃掉至少一个字节。真要是原地
-        // 不动，宁可丢掉这一段里的标记也不能空转 —— 挂死比少记一条坏得多。
+        let tracking = tracker.enabled && !term.mode().contains(TermMode::ALT_SCREEN);
+        let limit = if tracking {
+            // 普通 LF 最多每字节滚动一行，分段避免高速输出反复触发全量重建。
+            term.grid_mut()
+                .update_history(SCROLL_HISTORY_LINES + RESERVE);
+            (SCROLL_HISTORY_LINES + RESERVE - 1)
+                .saturating_sub(term.history_size())
+                .max(1)
+        } else {
+            rest.len()
+        };
+        let (consumed, mark) = marks.advance(&rest[..rest.len().min(limit)]);
         debug_assert!(consumed > 0, "OSC 扫描器没有前进");
         let (head, tail) = rest.split_at(if consumed == 0 { rest.len() } else { consumed });
-
-        let mut term = term.lock();
         parser.advance(&mut *term, head);
-        // 扫描器只在标记和切屏处断开。切入的这一段仍是主屏，直到结尾的 CSI；
-        // 切出之前则不送给捕获解析器。备用屏内嵌的 shell 标记也不能结算外层命令。
-        if let CommandState::Running { capture: Some(block), .. } = state {
-            if !tracker.in_alt_screen {
-                block.advance(head);
-            }
-            if marks.screen_change() == Some(true) {
-                block.active.used_alt_screen = true;
-                if block.capture_term.mode().contains(TermMode::ALT_SCREEN) {
-                    block.capture_term.swap_alt();
-                }
+        if tracker.enabled && !term.mode().contains(TermMode::ALT_SCREEN) {
+            let evicted = term.history_size().saturating_sub(SCROLL_HISTORY_LINES);
+            term.grid_mut().update_history(SCROLL_HISTORY_LINES);
+            if marks.reset() || evicted >= RESERVE {
+                tracker.clear();
+            } else {
+                tracker.evict(evicted as i32);
             }
         }
-        if let Some(alt) = marks.screen_change() {
-            tracker.in_alt_screen = alt;
+        if !term.mode().contains(TermMode::ALT_SCREEN)
+            && let Some(mark) = mark
+            && let Some(run) = state.apply(mark, &term)
+        {
+            recorded.push(run);
         }
-
-        if !tracker.in_alt_screen && let Some(mark) = mark {
-            if !tracker.has_semantic_marks {
-                tracker.has_semantic_marks = true;
-                outcome.blocks_changed = true;
-            }
-            // `vte::Parser` 在 7-bit ST（`ESC \`）终止的 OSC 里会在读到 `ESC` 那一字节时
-            // 就派发 `osc_dispatch`，把紧跟的 `\` 留给下一轮循环；主解析器此时正处在
-            // `Escape` 态会静默吃掉 `\`，新建的捕获解析器也必须同步进入 `Escape` 态，
-            // 否则命令输出首字符会多出一个字面量 `\`。
-            let st_pending = head.ends_with(b"\x1b");
-            let (run, changed) = apply_mark(state, mark, &term, tracker, marks.pending_cwd().or(cwd), title, st_pending);
-            if changed {
-                outcome.blocks_changed = true;
-            }
-            if let Some(run) = run {
-                recorded.push(run);
-                outcome.recorded = true;
-            }
-        }
-        drop(term);
-
         rest = tail;
     }
-    outcome
+    tracker.sync(&term);
+    recorded.len() != before
 }
 
-/// 命令识别走到哪一步了 —— OSC 133 的四个标记就是这台小状态机的输入。
-///
-/// 没有标记的 shell 一辈子停在 [`CommandState::Idle`]，于是一条也不记。
-/// 那是明说的取舍：只记 shell 自己讲出来的，不猜。
+/// 持久命令历史只接受 Shell 自己发出的语义标记，不使用本地折叠的推断结果。
 enum CommandState {
-    /// 不在一条命令里：还没见过提示符，或者上一条已经结算完了。
     Idle,
-    /// 提示符画完了（`B`），记着它停在第几列，等用户敲字。
-    Prompt { column: usize, clean: bool },
-    /// 历史只需保存命令文本，捕获缓冲仅命令块模式分配。
-    Running {
-        command: String,
-        capture: Option<Box<BlockCapture>>,
-    },
+    Prompt { column: usize },
+    Running { command: String },
 }
 
 impl CommandState {
-    fn capture(&self) -> Option<&BlockCapture> {
-        match self {
-            Self::Running { capture, .. } => capture.as_deref(),
-            _ => None,
-        }
-    }
-
-    fn finish(&mut self, exit_code: Option<i32>, tracker: &mut BlockTracker) -> Option<CommandRun> {
-        let Self::Running { command, capture } = std::mem::replace(self, Self::Idle) else {
+    fn finish(&mut self, exit_code: Option<i32>) -> Option<CommandRun> {
+        let Self::Running { command } = std::mem::replace(self, Self::Idle) else {
             return None;
         };
-        if let Some(block) = capture {
-            tracker.push_block(block.finish(exit_code));
-        }
         Some(CommandRun { command, exit_code })
     }
-}
 
-struct BlockCapture {
-    active: ActiveBlock,
-    capture_term: Term<VoidListener>,
-    capture_parser: Processor,
-    captured_bytes: usize,
-    truncated: bool,
-    strip_leading_blank: bool,
-}
-
-impl BlockCapture {
-    fn new(active: ActiveBlock, term: &Term<EventProxy>, st_pending: bool) -> Self {
-        let capture_size = CaptureSize {
-            columns: term.columns(),
-            screen_lines: term.screen_lines(),
-        };
-        let config = Config {
-            scrolling_history: MAX_BLOCK_OUTPUT_LINES,
-            ..Config::default()
-        };
-        let mut capture_term = Term::new(config, &capture_size, VoidListener);
-        let mut capture_parser = Processor::new();
-        if st_pending {
-            capture_parser.advance(&mut capture_term, b"\x1b");
-        }
-        Self {
-            active,
-            capture_term,
-            capture_parser,
-            captured_bytes: 0,
-            truncated: false,
-            strip_leading_blank: term.grid().cursor.point.column.0 > 0,
-        }
-    }
-
-    fn advance(&mut self, bytes: &[u8]) {
-        let remaining = MAX_CAPTURE_BYTES - self.captured_bytes;
-        let take = bytes.len().min(remaining);
-        if take > 0 {
-            self.capture_parser.advance(&mut self.capture_term, &bytes[..take]);
-            self.captured_bytes += take;
-        }
-        self.truncated |= take < bytes.len();
-    }
-
-    fn finish(self, exit_code: Option<i32>) -> CommandBlock {
-        let duration = self.active.started_at.elapsed();
-        let (lines, plain_output, history_truncated) =
-            extract_captured_output(&self.capture_term, self.strip_leading_blank);
-        CommandBlock {
-            id: self.active.id,
-            command: self.active.command,
-            cwd: self.active.cwd,
-            started_wall: self.active.started_wall,
-            duration,
-            exit_code,
-            lines,
-            plain_output,
-            truncated: self.truncated || history_truncated,
-            used_alt_screen: self.active.used_alt_screen,
-        }
-    }
-}
-
-/// 按当前主终端的行列数构造捕获用 `Term`。
-struct CaptureSize {
-    columns: usize,
-    screen_lines: usize,
-}
-
-impl Dimensions for CaptureSize {
-    fn total_lines(&self) -> usize {
-        self.screen_lines
-    }
-
-    fn screen_lines(&self) -> usize {
-        self.screen_lines
-    }
-
-    fn columns(&self) -> usize {
-        self.columns
-    }
-}
-
-/// 把一个标记喂给状态机。返回 `(结算出的一条历史, 命令块状态是否变化)`。
-///
-/// `term` 必须已经处理到这个标记那一刻为止 —— [`Emulator::write_output`]
-/// 的错开喂法保证了这件事。
-fn apply_mark(
-    state: &mut CommandState,
-    mark: Mark,
-    term: &Term<EventProxy>,
-    tracker: &mut BlockTracker,
-    cwd: Option<&str>,
-    title: Option<&str>,
-    st_pending: bool,
-) -> (Option<CommandRun>, bool) {
-    match mark {
-        // 没发 D 就以新提示符作为上一条的结束，退出码未知。
-        Mark::PromptStart | Mark::CommandEnd(_) => {
-            tracker.anchor_at_cursor(term);
-            let code = match mark {
-                Mark::CommandEnd(code) => code,
-                _ => None,
-            };
-            let changed = state.capture().is_some();
-            (state.finish(code, tracker), changed)
-        }
-        Mark::PromptEnd => {
-            if tracker.anchor.is_none() {
-                tracker.anchor_at_cursor(term);
-            }
-            *state = CommandState::Prompt {
-                column: term.grid().cursor.point.column.0,
-                clean: true,
-            };
-            (None, false)
-        }
-        Mark::CommandStart => {
-            let CommandState::Prompt { column, .. } = *state else {
-                // 没见过 B 就不知道提示符停在哪儿；重发 C 也不打断正在捕获的块。
-                return (None, false);
-            };
-            let Some(command) = read_command(term, column) else {
-                *state = CommandState::Idle;
-                return (None, false);
-            };
-            let capture = tracker.enabled.then(|| {
-                tracker.anchor_at_cursor(term);
-                let active = ActiveBlock {
-                    id: tracker.alloc_id(),
-                    command: SharedString::from(command.clone()),
-                    cwd: cwd.filter(|value| !value.trim().is_empty())
-                        .map(|value| SharedString::from(value.to_owned()))
-                        .or_else(|| parse_cwd_from_title(title)),
-                    started_at: Instant::now(),
-                    started_wall: SharedString::from(chrono::Local::now().format("%H:%M:%S").to_string()),
-                    used_alt_screen: false,
+    fn apply(&mut self, mark: Mark, term: &Term<EventProxy>) -> Option<CommandRun> {
+        match mark {
+            Mark::PromptStart => return self.finish(None),
+            Mark::CommandEnd(code) => return self.finish(code),
+            Mark::PromptEnd => {
+                *self = Self::Prompt {
+                    column: term.grid().cursor.point.column.0,
                 };
-                Box::new(BlockCapture::new(active, term, st_pending))
-            });
-            *state = CommandState::Running { command, capture };
-            (None, tracker.enabled)
+            }
+            Mark::CommandStart => {
+                if let Self::Prompt { column } = *self {
+                    *self = read_command(term, column)
+                        .map_or(Self::Idle, |command| Self::Running { command });
+                }
+            }
         }
+        None
     }
 }
 
 /// 包装 alacritty 的 `Pty`，把本机 PTY 读出的字节旁路送进 `output_tx`（由前台
 /// `pty_pump` 统一喂进 [`Emulator::write_output`]），使本机 Shell / WSL 与 SSH
-/// 走同一条 OSC 133 命令块 / OSC 7 目录 / ZMODEM 管线，同时继续由 `EventLoop`
+/// 走同一条命令历史 / OSC 7 目录 / ZMODEM 管线，同时继续由 `EventLoop`
 /// 负责跨平台轮询、写入、resize 与子进程退出监听。
 struct TapPty<T> {
     inner: T,
@@ -2470,7 +2341,9 @@ impl<T: tty::EventedPty> io::Read for TapPty<T> {
                 Err(err) => break Err(err),
             }
             if used == limit {
-                self.tx.blocking_send(buf[..used].to_vec()).map_err(|_| io::ErrorKind::BrokenPipe)?;
+                self.tx
+                    .blocking_send(buf[..used].to_vec())
+                    .map_err(|_| io::ErrorKind::BrokenPipe)?;
                 used = 0;
                 if self.draining {
                     continue;
@@ -2480,13 +2353,17 @@ impl<T: tty::EventedPty> io::Read for TapPty<T> {
                     // UnblockedReader 只有返回 Ok(0) 后才重挂唤醒器。提前让出时
                     // 主动补一条可读事件，避免剩余字节一直卡到下一次输入。
                     use polling::os::iocp::{CompletionPacket, PollerIocpExt};
-                    poll.post(CompletionPacket::new(PollEvent::readable(tty::PTY_READ_WRITE_TOKEN)))?;
+                    poll.post(CompletionPacket::new(PollEvent::readable(
+                        tty::PTY_READ_WRITE_TOKEN,
+                    )))?;
                 }
                 break Err(io::ErrorKind::WouldBlock.into());
             }
         };
         if used > 0 {
-            self.tx.blocking_send(buf[..used].to_vec()).map_err(|_| io::ErrorKind::BrokenPipe)?;
+            self.tx
+                .blocking_send(buf[..used].to_vec())
+                .map_err(|_| io::ErrorKind::BrokenPipe)?;
         }
         result
     }
@@ -2647,7 +2524,10 @@ async fn pty_pump(
     cx: &mut gpui_kit::AsyncApp,
 ) {
     while let Some(data) = rx.recv().await {
-        if this.update(cx, |this, cx| this.write_output(&data, cx)).is_err() {
+        if this
+            .update(cx, |this, cx| this.write_output(&data, cx))
+            .is_err()
+        {
             return;
         }
         yield_now().await;

@@ -106,9 +106,7 @@ pub fn infer_region(endpoint: &str) -> Option<String> {
     let segments: Vec<&str> = host.split('.').filter(|s| !s.is_empty()).collect();
     match segments.as_slice() {
         // oss-cn-hangzhou.aliyuncs.com
-        [region, "aliyuncs", "com"] if region.starts_with("oss-") => {
-            Some((*region).to_string())
-        }
+        [region, "aliyuncs", "com"] if region.starts_with("oss-") => Some((*region).to_string()),
         // cos.ap-guangzhou.myqcloud.com
         ["cos", region, "myqcloud", "com"] => Some((*region).to_string()),
         // 服务商注册域（amazonaws / qiniucs）前的那一段就是 region：

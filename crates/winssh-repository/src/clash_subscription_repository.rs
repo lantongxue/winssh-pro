@@ -142,7 +142,10 @@ impl ClashSubscriptionRepository {
         use sea_orm::{ColumnTrait, EntityTrait, QueryFilter, sea_query::Expr};
 
         let result = clash_subscription::Entity::update_many()
-            .col_expr(clash_subscription::Column::UpdatedAt, Expr::value(updated_at))
+            .col_expr(
+                clash_subscription::Column::UpdatedAt,
+                Expr::value(updated_at),
+            )
             .filter(clash_subscription::Column::Id.eq(id))
             .exec(conn)
             .await?;

@@ -1503,7 +1503,7 @@ impl ClashPanel {
                                     this.send(Action::TestDelayAll);
                                 }
                             })),
-                    )
+                    ),
             )
             // 第三行：终端代理 —— 五种壳的"走这台代理"各拉一颗复制钮。
             // 它讲的是"对一个终端该说一声什么"，放总开关那一块下面讲，
@@ -3610,11 +3610,7 @@ impl Panel for ClashPanel {
             )
     }
 
-    fn title_suffix(
-        &mut self,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<impl IntoElement> {
+    fn title_suffix(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         Some(super::SessionGroupPanel::tab_bar_create_button(
             cx.entity_id(),
             cx,

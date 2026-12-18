@@ -42,9 +42,9 @@ use super::sftp_service::{
     TransferHandle, TransferJob,
 };
 use crate::sftp::{FileEntry, FileKind, TransferChild, path};
+use crate::webdav::AuthMode;
 use crate::webdav::client::{WebdavClient, describe, home_within, is_not_found};
 use crate::webdav::store::WebdavEntry;
-use crate::webdav::AuthMode;
 
 /// 一台 WebDAV 主机的服务入口。廉价克隆（`WebdavClient` 内部是 `Arc`）。
 #[derive(Clone)]
@@ -360,7 +360,10 @@ fn spawn_transfer<F>(
     run: F,
 ) -> TransferHandle
 where
-    F: for<'c> FnOnce(&'c TransferJob, &'c PumpCtx<'c>) -> futures::future::BoxFuture<'c, Result<()>>
+    F: for<'c> FnOnce(
+            &'c TransferJob,
+            &'c PumpCtx<'c>,
+        ) -> futures::future::BoxFuture<'c, Result<()>>
         + Send
         + 'static,
 {
@@ -404,7 +407,10 @@ fn report_done(
 /// 等一个网络动作，但取消令牌一响就撒手。一次请求（拿到正文、发完一个正文）
 /// 可能要走很久，只在块与块之间看令牌的话，点了"取消"得干等这一块传完，
 /// 连接卡死时就是永远。丢掉 future 就是掐断那条请求。
-async fn until_cancel<T>(cancel: &CancellationToken, work: impl std::future::Future<Output = T>) -> Result<T> {
+async fn until_cancel<T>(
+    cancel: &CancellationToken,
+    work: impl std::future::Future<Output = T>,
+) -> Result<T> {
     tokio::select! {
         biased;
         _ = cancel.cancelled() => bail!("{}", crate::sftp::CANCELED),
@@ -559,7 +565,9 @@ async fn download_folder(
         .map(|file| {
             TransferChild::new(
                 gpui_kit::SharedString::from(
-                    relative_local(&file.local, local_root).display().to_string(),
+                    relative_local(&file.local, local_root)
+                        .display()
+                        .to_string(),
                 ),
                 file.size,
             )

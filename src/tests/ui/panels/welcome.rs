@@ -175,7 +175,13 @@ fn match_hosts_searches_name_address_protocol_group_and_respects_limit() {
         ),
         group(
             "桌面",
-            vec![host_of("win-box", HostKind::Rdp, "admin", "192.168.1.9", 3389)],
+            vec![host_of(
+                "win-box",
+                HostKind::Rdp,
+                "admin",
+                "192.168.1.9",
+                3389,
+            )],
         ),
     ];
 

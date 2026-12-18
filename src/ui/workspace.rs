@@ -248,9 +248,9 @@ impl Workspace {
                 WelcomeEvent::OpenHost(host) => this.host_explorer.update(cx, |explorer, cx| {
                     explorer.focus_or_open_host(host, window, cx)
                 }),
-                WelcomeEvent::OpenHostSftp(host) => this.host_explorer.update(cx, |explorer, cx| {
-                    explorer.open_host_sftp(host, window, cx)
-                }),
+                WelcomeEvent::OpenHostSftp(host) => this
+                    .host_explorer
+                    .update(cx, |explorer, cx| explorer.open_host_sftp(host, window, cx)),
                 WelcomeEvent::QuickConnect(host) => this
                     .host_explorer
                     .update(cx, |explorer, cx| explorer.open_host(host, window, cx)),
@@ -363,14 +363,8 @@ impl Workspace {
         .detach();
 
         // 全球监测（探针）视图：共享进程级 ProbeRuntime，仅监控本机主机库里的服务器。
-        let probe_view = cx.new(|cx| {
-            ProbeView::new(
-                ProbeService::open(),
-                dock_area.downgrade(),
-                window,
-                cx,
-            )
-        });
+        let probe_view =
+            cx.new(|cx| ProbeView::new(ProbeService::open(), dock_area.downgrade(), window, cx));
         let initial_groups = host_explorer.read(cx).groups().to_vec();
         probe_view.update(cx, |probe, cx| probe.set_host_groups(initial_groups, cx));
         cx.subscribe_in(

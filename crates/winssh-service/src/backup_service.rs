@@ -14,9 +14,9 @@ use std::time::Duration;
 use anyhow::{Context as _, Result, bail};
 use sea_orm::{ConnectionTrait, DatabaseConnection};
 
+use crate::SettingService;
 use crate::backup::{self, BackupConfig, BackupRemoteFile};
 use crate::db;
-use crate::SettingService;
 
 /// 这个文件名看着像不像我们自己写上去的备份副本。
 ///
@@ -280,7 +280,8 @@ impl BackupService {
                 if let Ok(last_time) =
                     chrono::NaiveDateTime::parse_from_str(last_str, "%Y-%m-%d %H:%M:%S")
                 {
-                    now.signed_duration_since(last_time).num_minutes() >= config.interval_mins as i64
+                    now.signed_duration_since(last_time).num_minutes()
+                        >= config.interval_mins as i64
                 } else {
                     true
                 }

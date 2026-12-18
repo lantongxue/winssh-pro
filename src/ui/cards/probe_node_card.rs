@@ -191,28 +191,29 @@ impl RenderOnce for ProbeNodeCard {
         let menu_sftp = self.on_open_sftp.clone();
         let menu_remove = self.on_remove.clone();
         let id_menu = host_id.clone();
-        let menu_handler: ProbeNodeActionHandler = Rc::new(move |action, window, cx| match action {
-            ProbeNodeAction::ViewDetail => {
-                if let Some(cb) = menu_select.as_ref() {
-                    cb(id_menu.clone(), window, cx);
+        let menu_handler: ProbeNodeActionHandler =
+            Rc::new(move |action, window, cx| match action {
+                ProbeNodeAction::ViewDetail => {
+                    if let Some(cb) = menu_select.as_ref() {
+                        cb(id_menu.clone(), window, cx);
+                    }
                 }
-            }
-            ProbeNodeAction::OpenSsh => {
-                if let Some(cb) = menu_ssh.as_ref() {
-                    cb(id_menu.clone(), window, cx);
+                ProbeNodeAction::OpenSsh => {
+                    if let Some(cb) = menu_ssh.as_ref() {
+                        cb(id_menu.clone(), window, cx);
+                    }
                 }
-            }
-            ProbeNodeAction::OpenSftp => {
-                if let Some(cb) = menu_sftp.as_ref() {
-                    cb(id_menu.clone(), window, cx);
+                ProbeNodeAction::OpenSftp => {
+                    if let Some(cb) = menu_sftp.as_ref() {
+                        cb(id_menu.clone(), window, cx);
+                    }
                 }
-            }
-            ProbeNodeAction::Remove => {
-                if let Some(cb) = menu_remove.as_ref() {
-                    cb(id_menu.clone(), window, cx);
+                ProbeNodeAction::Remove => {
+                    if let Some(cb) = menu_remove.as_ref() {
+                        cb(id_menu.clone(), window, cx);
+                    }
                 }
-            }
-        });
+            });
 
         let boot_total = format_boot_bytes(n.boot_rx_bytes.saturating_add(n.boot_tx_bytes));
 
@@ -228,7 +229,10 @@ impl RenderOnce for ProbeNodeCard {
             .border_color(border_color)
             .when(n.status == NodeStatus::Offline, |this| this.opacity(0.84))
             .cursor_pointer()
-            .hover(|s| s.bg(palette::surface(cx)).border_color(cx.theme().ring.opacity(0.5)))
+            .hover(|s| {
+                s.bg(palette::surface(cx))
+                    .border_color(cx.theme().ring.opacity(0.5))
+            })
             .on_click(move |_, window, cx| {
                 if let Some(cb) = on_select.as_ref() {
                     cb(id_select.clone(), window, cx);
@@ -340,10 +344,12 @@ impl RenderOnce for ProbeNodeCard {
                                     .icon(AppIcon::Trash)
                                     .tooltip(rust_i18n::t!("probe.btn_remove_host"))
                                     .accessibility_id(rust_i18n::t!("probe.btn_remove_host"))
-                                    .on_click(move |_, window, cx| {
-                                        cx.stop_propagation();
-                                        on_remove(id_remove.clone(), window, cx);
-                                    }),
+                                    .on_click(
+                                        move |_, window, cx| {
+                                            cx.stop_propagation();
+                                            on_remove(id_remove.clone(), window, cx);
+                                        },
+                                    ),
                                 )
                             }),
                     )
@@ -416,22 +422,12 @@ impl RenderOnce for ProbeNodeCard {
                         h_flex()
                             .items_center()
                             .gap_2()
-                            .child(
-                                div()
-                                    .text_color(palette::teal())
-                                    .child(SharedString::from(format!(
-                                        "↓ {}",
-                                        format_rate(n.net_in_kbps)
-                                    ))),
-                            )
-                            .child(
-                                div()
-                                    .text_color(palette::sky())
-                                    .child(SharedString::from(format!(
-                                        "↑ {}",
-                                        format_rate(n.net_out_kbps)
-                                    ))),
-                            ),
+                            .child(div().text_color(palette::teal()).child(SharedString::from(
+                                format!("↓ {}", format_rate(n.net_in_kbps)),
+                            )))
+                            .child(div().text_color(palette::sky()).child(SharedString::from(
+                                format!("↑ {}", format_rate(n.net_out_kbps)),
+                            ))),
                     )
                     .child(
                         div()

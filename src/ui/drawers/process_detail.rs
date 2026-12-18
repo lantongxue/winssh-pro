@@ -34,8 +34,8 @@ use gpui_kit::component::{
 use gpui_kit::{
     AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, Hsla,
     InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Task, WeakEntity, Window, div,
-    linear_color_stop, linear_gradient, prelude::FluentBuilder as _, px, rgb,
+    StatefulInteractiveElement as _, Styled as _, Task, WeakEntity, Window, div, linear_color_stop,
+    linear_gradient, prelude::FluentBuilder as _, px, rgb,
 };
 use rust_i18n::t;
 
@@ -170,7 +170,13 @@ impl Render for ProcessDetailFooter {
                     .items_center()
                     .gap_1p5()
                     .min_w_0()
-                    .child(div().size(px(7.)).rounded_full().bg(dot_color).flex_shrink_0())
+                    .child(
+                        div()
+                            .size(px(7.))
+                            .rounded_full()
+                            .bg(dot_color)
+                            .flex_shrink_0(),
+                    )
                     .child(
                         div()
                             .min_w_0()
@@ -212,9 +218,8 @@ impl Render for ProcessDetailFooter {
                             .on_click({
                                 let drawer = drawer.clone();
                                 move |_, window, cx| {
-                                    drawer.update(cx, |this, cx| {
-                                        this.confirm_kill(true, window, cx)
-                                    });
+                                    drawer
+                                        .update(cx, |this, cx| this.confirm_kill(true, window, cx));
                                 }
                             }),
                     )
@@ -246,8 +251,7 @@ impl ProcessDetailDrawer {
         let footer = cx.new(|cx| ProcessDetailFooter::new(drawer.clone(), cx));
         let weak = drawer.downgrade();
 
-        let host_subtitle: SharedString =
-            format!("{} ({})", host.name, host.hostname).into();
+        let host_subtitle: SharedString = format!("{} ({})", host.name, host.hostname).into();
         let sheet_width = (window.viewport_size().width * 0.68)
             .min(px(620.))
             .max(px(460.));
@@ -380,8 +384,12 @@ impl ProcessDetailDrawer {
             cpu: initial_cpu,
             state: ProcessState::Unknown('?'),
         };
-        self.collector =
-            ProcessDetailCollector::new(seed.user.clone(), seed.command.clone(), seed.cpu, seeded_trend);
+        self.collector = ProcessDetailCollector::new(
+            seed.user.clone(),
+            seed.command.clone(),
+            seed.cpu,
+            seeded_trend,
+        );
         self.seed = seed;
         self.detail = None;
         self.exited = false;
@@ -450,15 +458,17 @@ impl ProcessDetailDrawer {
             let mut next_metadata = first_with_metadata;
             let mut next_window = first_with_window;
             loop {
-                let Ok(Some((service, pid, with_metadata, with_window))) = this.update(cx, |this, cx| {
-                    if this.paused || this.exited {
-                        return None;
-                    }
-                    this.loading = true;
-                    cx.notify();
-                    let need_meta = next_metadata || this.collector.needs_metadata();
-                    Some((this.service.clone(), this.seed.pid, need_meta, next_window))
-                }) else {
+                let Ok(Some((service, pid, with_metadata, with_window))) =
+                    this.update(cx, |this, cx| {
+                        if this.paused || this.exited {
+                            return None;
+                        }
+                        this.loading = true;
+                        cx.notify();
+                        let need_meta = next_metadata || this.collector.needs_metadata();
+                        Some((this.service.clone(), this.seed.pid, need_meta, next_window))
+                    })
+                else {
                     return;
                 };
 
@@ -552,13 +562,7 @@ impl ProcessDetailDrawer {
         });
     }
 
-    fn execute_kill(
-        &mut self,
-        pid: u32,
-        force: bool,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn execute_kill(&mut self, pid: u32, force: bool, window: &mut Window, cx: &mut Context<Self>) {
         let service = self.service.clone();
         let on_killed = self.actions.on_process_killed.clone();
         cx.spawn_in(window, async move |this, cx| {
@@ -939,29 +943,33 @@ impl ProcessDetailDrawer {
                 h_flex()
                     .w_full()
                     .gap_2()
-                    .child(self.render_kpi_tile(
-                        t!("monitor.detail.kpi_cpu").into(),
-                        format!("{:.1}%", detail.cpu_percent).into(),
-                        t!(
-                            "monitor.detail.cpu_total",
-                            time => format_cpu_time(detail.total_cpu_secs)
-                        )
-                        .into(),
-                        blue,
-                        cx,
-                    ))
-                    .child(self.render_kpi_tile(
-                        t!("monitor.detail.kpi_memory").into(),
-                        format_memory_kb(detail.memory.rss_kb).into(),
-                        format!(
-                            "{:.1}% · VSZ {}",
-                            detail.mem_percent,
-                            format_memory_kb(detail.memory.vmsize_kb)
-                        )
-                        .into(),
-                        teal,
-                        cx,
-                    ))
+                    .child(
+                        self.render_kpi_tile(
+                            t!("monitor.detail.kpi_cpu").into(),
+                            format!("{:.1}%", detail.cpu_percent).into(),
+                            t!(
+                                "monitor.detail.cpu_total",
+                                time => format_cpu_time(detail.total_cpu_secs)
+                            )
+                            .into(),
+                            blue,
+                            cx,
+                        ),
+                    )
+                    .child(
+                        self.render_kpi_tile(
+                            t!("monitor.detail.kpi_memory").into(),
+                            format_memory_kb(detail.memory.rss_kb).into(),
+                            format!(
+                                "{:.1}% · VSZ {}",
+                                detail.mem_percent,
+                                format_memory_kb(detail.memory.vmsize_kb)
+                            )
+                            .into(),
+                            teal,
+                            cx,
+                        ),
+                    )
                     .child(self.render_kpi_tile(
                         t!("monitor.detail.kpi_threads").into(),
                         detail.threads.to_string().into(),
@@ -1458,13 +1466,9 @@ impl ProcessDetailDrawer {
                                 row.child(Tag::secondary().small().child(enabled.clone()))
                             })
                             .when(service.user_unit, |row| {
-                                row.child(
-                                    Tag::secondary()
-                                        .small()
-                                        .child(SharedString::from(t!(
-                                            "monitor.detail.service_user_scope"
-                                        ))),
-                                )
+                                row.child(Tag::secondary().small().child(SharedString::from(t!(
+                                    "monitor.detail.service_user_scope"
+                                ))))
                             }),
                     )
                     .when(can_journal, |row| {
@@ -1604,19 +1608,21 @@ impl ProcessDetailDrawer {
                 true,
                 cx,
             ))
-            .child(self.render_path_row(
-                1,
-                t!("monitor.detail.exe_label").into(),
-                &detail.exe,
-                detail
-                    .exe
-                    .as_str()
-                    .and_then(parent_dir)
-                    .map(SharedString::from),
-                detail.exe_deleted,
-                false,
-                cx,
-            ))
+            .child(
+                self.render_path_row(
+                    1,
+                    t!("monitor.detail.exe_label").into(),
+                    &detail.exe,
+                    detail
+                        .exe
+                        .as_str()
+                        .and_then(parent_dir)
+                        .map(SharedString::from),
+                    detail.exe_deleted,
+                    false,
+                    cx,
+                ),
+            )
             .when(show_root, |card| {
                 card.child(self.render_path_row(
                     2,
@@ -1687,7 +1693,13 @@ impl ProcessDetailDrawer {
 
                         let open_btn = Button::new(("proc-detail-open-dir", key))
                             .xsmall()
-                            .map(|btn| if primary_action { btn.primary() } else { btn.outline() })
+                            .map(|btn| {
+                                if primary_action {
+                                    btn.primary()
+                                } else {
+                                    btn.outline()
+                                }
+                            })
                             .icon(IconName::FolderOpen)
                             .label(t!("monitor.detail.open_dir"))
                             .tooltip(SharedString::from(t!(
@@ -1739,7 +1751,9 @@ impl ProcessDetailDrawer {
                     .text_xs()
                     .text_color(palette::amber())
                     .child(Icon::new(IconName::TriangleAlert).with_size(px(11.)))
-                    .child(SharedString::from(t!("monitor.detail.path_permission_denied")))
+                    .child(SharedString::from(t!(
+                        "monitor.detail.path_permission_denied"
+                    )))
                     .into_any_element(),
                 PathRead::Unavailable => div()
                     .text_xs()
@@ -1820,28 +1834,36 @@ impl ProcessDetailDrawer {
                     v_flex()
                         .w_full()
                         .gap_1()
-                        .children(detail.args.iter().take(show_limit).enumerate().map(
-                            |(ix, arg)| render_arg_row(ix, arg, &mono, cx),
-                        ))
-                        .when(hidden > 0 || (self.args_expanded && arg_count > COLLAPSED_ARG_LIMIT), |list| {
-                            let label: SharedString = if hidden > 0 {
-                                t!("monitor.detail.args_show_more", count => hidden).into()
-                            } else {
-                                t!("monitor.detail.args_collapse").into()
-                            };
-                            list.child(
-                                h_flex().pt_1().child(
-                                    Button::new("proc-detail-toggle-args")
-                                        .ghost()
-                                        .xsmall()
-                                        .label(label)
-                                        .on_click(cx.listener(|this, _, _, cx| {
-                                            this.args_expanded = !this.args_expanded;
-                                            cx.notify();
-                                        })),
-                                ),
-                            )
-                        }),
+                        .children(
+                            detail
+                                .args
+                                .iter()
+                                .take(show_limit)
+                                .enumerate()
+                                .map(|(ix, arg)| render_arg_row(ix, arg, &mono, cx)),
+                        )
+                        .when(
+                            hidden > 0 || (self.args_expanded && arg_count > COLLAPSED_ARG_LIMIT),
+                            |list| {
+                                let label: SharedString = if hidden > 0 {
+                                    t!("monitor.detail.args_show_more", count => hidden).into()
+                                } else {
+                                    t!("monitor.detail.args_collapse").into()
+                                };
+                                list.child(
+                                    h_flex().pt_1().child(
+                                        Button::new("proc-detail-toggle-args")
+                                            .ghost()
+                                            .xsmall()
+                                            .label(label)
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.args_expanded = !this.args_expanded;
+                                                cx.notify();
+                                            })),
+                                    ),
+                                )
+                            },
+                        ),
                 )
             })
     }
@@ -1943,12 +1965,7 @@ impl ProcessDetailDrawer {
                                     .label(parent_label)
                                     .tooltip(t!("monitor.detail.jump_ppid_tooltip"))
                                     .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.inspect_other_pid(
-                                            ppid,
-                                            parent_hint.clone(),
-                                            true,
-                                            cx,
-                                        );
+                                        this.inspect_other_pid(ppid, parent_hint.clone(), true, cx);
                                     }))
                                     .into_any_element()
                             } else {
@@ -2009,52 +2026,45 @@ impl ProcessDetailDrawer {
                                         .child(detail.listening_ports.len().to_string()),
                                 ),
                         )
-                        .child(
-                            h_flex()
-                                .w_full()
-                                .flex_wrap()
-                                .gap_1p5()
-                                .children(detail.listening_ports.iter().enumerate().map(
-                                    |(ix, port)| {
-                                        let addr = port.local_address.clone();
-                                        let label: SharedString =
-                                            format!("{} {}", port.protocol, port.local_address)
-                                                .into();
-                                        div()
-                                            .id(("proc-detail-port", ix))
-                                            .cursor_pointer()
-                                            .px_2()
-                                            .py(px(3.))
-                                            .rounded(cx.theme().radius)
-                                            .bg(cx.theme().background)
-                                            .border_1()
-                                            .border_color(cx.theme().border)
-                                            .hover(|s| s.bg(palette::surface(cx)))
-                                            .text_xs()
-                                            .font_family(mono.clone())
-                                            .text_color(cx.theme().foreground)
-                                            .tooltip(|window, cx| {
-                                                Tooltip::new(SharedString::from(t!(
-                                                    "monitor.detail.copy_port"
-                                                )))
-                                                .build(window, cx)
-                                            })
-                                            .on_click(move |_, window, cx| {
-                                                cx.write_to_clipboard(ClipboardItem::new_string(
-                                                    addr.to_string(),
-                                                ));
-                                                window.push_notification(
-                                                    SharedString::from(t!(
-                                                        "monitor.detail.copied_value",
-                                                        value => addr
-                                                    )),
-                                                    cx,
-                                                );
-                                            })
-                                            .child(label)
-                                    },
-                                )),
-                        ),
+                        .child(h_flex().w_full().flex_wrap().gap_1p5().children(
+                            detail.listening_ports.iter().enumerate().map(|(ix, port)| {
+                                let addr = port.local_address.clone();
+                                let label: SharedString =
+                                    format!("{} {}", port.protocol, port.local_address).into();
+                                div()
+                                    .id(("proc-detail-port", ix))
+                                    .cursor_pointer()
+                                    .px_2()
+                                    .py(px(3.))
+                                    .rounded(cx.theme().radius)
+                                    .bg(cx.theme().background)
+                                    .border_1()
+                                    .border_color(cx.theme().border)
+                                    .hover(|s| s.bg(palette::surface(cx)))
+                                    .text_xs()
+                                    .font_family(mono.clone())
+                                    .text_color(cx.theme().foreground)
+                                    .tooltip(|window, cx| {
+                                        Tooltip::new(SharedString::from(t!(
+                                            "monitor.detail.copy_port"
+                                        )))
+                                        .build(window, cx)
+                                    })
+                                    .on_click(move |_, window, cx| {
+                                        cx.write_to_clipboard(ClipboardItem::new_string(
+                                            addr.to_string(),
+                                        ));
+                                        window.push_notification(
+                                            SharedString::from(t!(
+                                                "monitor.detail.copied_value",
+                                                value => addr
+                                            )),
+                                            cx,
+                                        );
+                                    })
+                                    .child(label)
+                            }),
+                        )),
                 )
             })
     }
@@ -2164,7 +2174,12 @@ fn render_section_header(
         })
 }
 
-fn render_kv_line(label: SharedString, value: SharedString, mono: bool, cx: &App) -> impl IntoElement {
+fn render_kv_line(
+    label: SharedString,
+    value: SharedString,
+    mono: bool,
+    cx: &App,
+) -> impl IntoElement {
     h_flex()
         .w_full()
         .items_start()
@@ -2216,7 +2231,12 @@ fn render_kv_line_wide(
 }
 
 /// 渲染单条结构化启动参数：`argv[0]` 为程序名，`--key=value` 左右分色高亮。
-fn render_arg_row(ix: usize, arg: &SharedString, mono: &SharedString, cx: &App) -> impl IntoElement {
+fn render_arg_row(
+    ix: usize,
+    arg: &SharedString,
+    mono: &SharedString,
+    cx: &App,
+) -> impl IntoElement {
     let raw = arg.as_str();
     let content: AnyElement = if ix == 0 {
         div()
@@ -2235,7 +2255,11 @@ fn render_arg_row(ix: usize, arg: &SharedString, mono: &SharedString, cx: &App) 
             .flex_wrap()
             .child(div().text_color(rgb(0x569CD6)).child(flag.to_owned()))
             .child(div().text_color(palette::idle(cx)).child("="))
-            .child(div().text_color(cx.theme().foreground).child(val.to_owned()))
+            .child(
+                div()
+                    .text_color(cx.theme().foreground)
+                    .child(val.to_owned()),
+            )
             .into_any_element()
     } else if raw.starts_with('-') {
         div()
@@ -2327,7 +2351,11 @@ fn short_command_name(command: &str) -> SharedString {
 
 fn format_local_timestamp(epoch_secs: i64) -> String {
     DateTime::from_timestamp(epoch_secs, 0)
-        .map(|utc| utc.with_timezone(&Local).format("%Y-%m-%d %H:%M:%S").to_string())
+        .map(|utc| {
+            utc.with_timezone(&Local)
+                .format("%Y-%m-%d %H:%M:%S")
+                .to_string()
+        })
         .unwrap_or_else(|| epoch_secs.to_string())
 }
 

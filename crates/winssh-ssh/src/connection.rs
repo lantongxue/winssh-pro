@@ -20,8 +20,8 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 
 use winssh_domain::host::Host;
-use winssh_proxy as proxy;
 use winssh_domain::trusted_host::TrustPolicy;
+use winssh_proxy as proxy;
 
 use super::client::SshHandler;
 use super::forward::ForwardRegistry;

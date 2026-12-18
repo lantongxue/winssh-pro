@@ -8,11 +8,11 @@
 //! gpui-kit 的 Markdown 渲染，不自己解析。
 
 use gpui_kit::component::{
-    ActiveTheme as _, Colorize as _, Disableable as _, Icon, IconName,
-    StyledExt as _, WindowExt as _,
-    notification::Notification,
+    ActiveTheme as _, Colorize as _, Disableable as _, Icon, IconName, StyledExt as _,
+    WindowExt as _,
     button::{Button, ButtonCustomVariant, ButtonVariants as _},
     h_flex,
+    notification::Notification,
     progress::Progress,
     text::TextView,
     v_flex,
@@ -23,11 +23,11 @@ use gpui_kit::{
 };
 use rust_i18n::t;
 
+use crate::service::update as update_prefs;
 use crate::service::updater::{
     self, AvailableUpdate, InstallResult, ManualReason, Phase, State, format_bytes,
     state as update_state,
 };
-use crate::service::update as update_prefs;
 use crate::ui::theme::palette;
 
 /// 更新弹窗的正文实体。
@@ -89,39 +89,42 @@ impl Render for UpdateBody {
                             .into_any_element(),
                     ]
                 }
-                Phase::Ready => vec![div()
-                    .text_xs()
-                    .text_color(palette::green())
-                    .child(t!("update.ready"))
-                    .into_any_element()],
-                Phase::Installing => vec![div()
-                    .text_xs()
-                    .text_color(palette::idle(cx))
-                    .child(t!("update.installing"))
-                    .into_any_element()],
-                Phase::Failed(error) => vec![div()
-                    .text_xs()
-                    .text_color(cx.theme().danger)
-                    .child(SharedString::from(error.clone()))
-                    .into_any_element()],
-                Phase::Manual(reason) => vec![div()
-                    .text_xs()
-                    .text_color(palette::idle(cx))
-                    .child(SharedString::from(manual_message(*reason)))
-                    .into_any_element()],
+                Phase::Ready => vec![
+                    div()
+                        .text_xs()
+                        .text_color(palette::green())
+                        .child(t!("update.ready"))
+                        .into_any_element(),
+                ],
+                Phase::Installing => vec![
+                    div()
+                        .text_xs()
+                        .text_color(palette::idle(cx))
+                        .child(t!("update.installing"))
+                        .into_any_element(),
+                ],
+                Phase::Failed(error) => vec![
+                    div()
+                        .text_xs()
+                        .text_color(cx.theme().danger)
+                        .child(SharedString::from(error.clone()))
+                        .into_any_element(),
+                ],
+                Phase::Manual(reason) => vec![
+                    div()
+                        .text_xs()
+                        .text_color(palette::idle(cx))
+                        .child(SharedString::from(manual_message(*reason)))
+                        .into_any_element(),
+                ],
                 Phase::Idle => vec![],
             })
             .child(
                 // 日志可能很长：固定一个高度，交给 TextView 自己的 scrollable
                 // 模式滚动（它要求父容器高度确定，里面有滚动条与虚拟化）。
-                div()
-                    .h(px(260.))
-                    .w_full()
-                    .overflow_hidden()
-                    .child(
-                        TextView::markdown("app-update-notes", update.notes.clone())
-                            .scrollable(true),
-                    ),
+                div().h(px(260.)).w_full().overflow_hidden().child(
+                    TextView::markdown("app-update-notes", update.notes.clone()).scrollable(true),
+                ),
             )
             .children(if update.asset.is_none() {
                 // 没有适用于本平台的产物：只能打开发布页手动下载。
@@ -260,7 +263,13 @@ fn install_ready(body: Entity<UpdateBody>, window: &mut Window, cx: &mut App) {
     let Some(package) = state.package.clone() else {
         return;
     };
-    let Some(kind) = body.read(cx).update.asset.as_ref().map(|asset| asset.kind.clone()) else {
+    let Some(kind) = body
+        .read(cx)
+        .update
+        .asset
+        .as_ref()
+        .map(|asset| asset.kind.clone())
+    else {
         return;
     };
     update_state::mark_installing();

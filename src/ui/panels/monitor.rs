@@ -51,10 +51,10 @@ use gpui_kit::component::{
     v_flex, v_virtual_list,
 };
 use gpui_kit::{
-    AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle,
-    Focusable, Hsla, InteractiveElement as _, IntoElement, ParentElement, Pixels, Render,
-    SharedString, Size, StatefulInteractiveElement as _, Styled, Task, WeakEntity, Window, div,
-    linear_color_stop, linear_gradient, prelude::FluentBuilder as _, px, rgb, size,
+    AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle, Focusable, Hsla,
+    InteractiveElement as _, IntoElement, ParentElement, Pixels, Render, SharedString, Size,
+    StatefulInteractiveElement as _, Styled, Task, WeakEntity, Window, div, linear_color_stop,
+    linear_gradient, prelude::FluentBuilder as _, px, rgb, size,
 };
 
 use crate::{
@@ -1030,30 +1030,36 @@ impl MonitorPanel {
                     .gap_x_3()
                     .gap_y_2()
                     .min_h(CORE_CELL_HEIGHT)
-                    .children(telemetry.cpu_per_core.iter().enumerate().map(|(core, percent)| {
-                        let percent = *percent;
-                        div()
-                            .w(CORE_RING_SIZE)
-                            .h(CORE_CELL_HEIGHT)
-                            .text_center()
-                            .child(
-                                ProgressCircle::new(("monitor-core", core))
-                                    .size(CORE_RING_SIZE)
-                                    .value(percent)
-                                    .color(rgb(CORE_COLORS[core % CORE_COLORS.len()]))
-                                    .text_size(px(11.))
-                                    .font_family(mono.clone())
-                                    .text_color(value_color)
-                                    .child(SharedString::from(format!("{percent:.0}%"))),
-                            )
-                            .child(
+                    .children(
+                        telemetry
+                            .cpu_per_core
+                            .iter()
+                            .enumerate()
+                            .map(|(core, percent)| {
+                                let percent = *percent;
                                 div()
-                                    .text_size(px(10.))
-                                    .line_height(px(12.))
-                                    .text_color(index_color)
-                                    .child(SharedString::from(core.to_string())),
-                            )
-                    })),
+                                    .w(CORE_RING_SIZE)
+                                    .h(CORE_CELL_HEIGHT)
+                                    .text_center()
+                                    .child(
+                                        ProgressCircle::new(("monitor-core", core))
+                                            .size(CORE_RING_SIZE)
+                                            .value(percent)
+                                            .color(rgb(CORE_COLORS[core % CORE_COLORS.len()]))
+                                            .text_size(px(11.))
+                                            .font_family(mono.clone())
+                                            .text_color(value_color)
+                                            .child(SharedString::from(format!("{percent:.0}%"))),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_size(px(10.))
+                                            .line_height(px(12.))
+                                            .text_color(index_color)
+                                            .child(SharedString::from(core.to_string())),
+                                    )
+                            }),
+                    ),
             )
     }
 
@@ -1235,21 +1241,20 @@ impl MonitorPanel {
                                     .text_color(cx.theme().muted_foreground)
                                     .child("▲ Out:"),
                             )
-                            .child(
-                                div().font_bold().text_color(rgb(0xC586C0)).child(
-                                    // 与终端下沿状态栏同一套自适应单位：KB/s → MB/s → GB/s。
-                                    format_rate(t.net_out_kbps),
-                                ),
-                            ),
+                            .child(div().font_bold().text_color(rgb(0xC586C0)).child(
+                                // 与终端下沿状态栏同一套自适应单位：KB/s → MB/s → GB/s。
+                                format_rate(t.net_out_kbps),
+                            )),
                     )
                     .child(
                         h_flex()
                             .justify_between()
                             .child(div().text_color(cx.theme().muted_foreground).child("▼ In:"))
                             .child(
-                                div().font_bold().text_color(rgb(0x4EC9B0)).child(
-                                    format_rate(t.net_in_kbps),
-                                ),
+                                div()
+                                    .font_bold()
+                                    .text_color(rgb(0x4EC9B0))
+                                    .child(format_rate(t.net_in_kbps)),
                             ),
                     ),
             )

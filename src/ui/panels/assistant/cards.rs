@@ -121,9 +121,9 @@ pub(super) fn path_basename(path: &str) -> &str {
 
 /// 按主机名确定性分配柔和语义圆点色，方便在多机执行链里一眼扫清归属。
 fn host_dot_tone(host: &str) -> Hsla {
-    let hash = host
-        .bytes()
-        .fold(0u32, |acc, b| acc.wrapping_mul(31).wrapping_add(u32::from(b)));
+    let hash = host.bytes().fold(0u32, |acc, b| {
+        acc.wrapping_mul(31).wrapping_add(u32::from(b))
+    });
     match hash % 4 {
         0 => palette::teal(),
         1 => palette::sky(),
@@ -754,7 +754,12 @@ fn render_transfer_card(
                 .gap_1p5()
                 .items_center()
                 .min_w_0()
-                .child(Icon::new(icon).with_size(px(11.)).flex_shrink_0().text_color(tone))
+                .child(
+                    Icon::new(icon)
+                        .with_size(px(11.))
+                        .flex_shrink_0()
+                        .text_color(tone),
+                )
                 .child(
                     div()
                         .flex_shrink_0()
@@ -1276,10 +1281,12 @@ impl AssistantPanel {
                                 )))
                                 .xsmall()
                                 .checked(checked)
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    cx.stop_propagation();
-                                    this.toggle_pending_host_selection(&id_chk, cx);
-                                })),
+                                .on_click(cx.listener(
+                                    move |this, _, _, cx| {
+                                        cx.stop_propagation();
+                                        this.toggle_pending_host_selection(&id_chk, cx);
+                                    },
+                                )),
                             )
                             .child(if is_connected {
                                 div()
@@ -1465,69 +1472,67 @@ impl AssistantPanel {
                             .child(format!("{done_count}/{total}")),
                     ),
             )
-            .child(
-                div().children(statuses.iter().map(|(id, name, status)| {
-                    let (icon_el, tone, label): (AnyElement, Hsla, SharedString) = match status {
-                        DialStatus::Connecting => (
-                            Spinner::new()
-                                .xsmall()
-                                .color(palette::teal())
-                                .into_any_element(),
-                            palette::teal(),
-                            t!("assistant.host_ask_status_connecting").into(),
-                        ),
-                        DialStatus::Connected(_) => (
-                            Icon::new(IconName::Check)
-                                .with_size(px(11.))
-                                .text_color(palette::teal())
-                                .into_any_element(),
-                            palette::teal(),
-                            t!("assistant.host_ask_status_connected").into(),
-                        ),
-                        DialStatus::Failed(reason) => (
-                            Icon::new(IconName::Close)
-                                .with_size(px(11.))
-                                .text_color(palette::coral())
-                                .into_any_element(),
-                            palette::coral(),
-                            reason.clone(),
-                        ),
-                    };
+            .child(div().children(statuses.iter().map(|(id, name, status)| {
+                let (icon_el, tone, label): (AnyElement, Hsla, SharedString) = match status {
+                    DialStatus::Connecting => (
+                        Spinner::new()
+                            .xsmall()
+                            .color(palette::teal())
+                            .into_any_element(),
+                        palette::teal(),
+                        t!("assistant.host_ask_status_connecting").into(),
+                    ),
+                    DialStatus::Connected(_) => (
+                        Icon::new(IconName::Check)
+                            .with_size(px(11.))
+                            .text_color(palette::teal())
+                            .into_any_element(),
+                        palette::teal(),
+                        t!("assistant.host_ask_status_connected").into(),
+                    ),
+                    DialStatus::Failed(reason) => (
+                        Icon::new(IconName::Close)
+                            .with_size(px(11.))
+                            .text_color(palette::coral())
+                            .into_any_element(),
+                        palette::coral(),
+                        reason.clone(),
+                    ),
+                };
 
-                    h_flex()
-                        .id(SharedString::from(format!("assistant-ask-dial-{id}")))
-                        .h(px(24.))
-                        .px_1p5()
-                        .mb_0p5()
-                        .gap_1p5()
-                        .items_center()
-                        .rounded(px(4.))
-                        .bg(cx.theme().background)
-                        .border_1()
-                        .border_color(cx.theme().border.opacity(0.75))
-                        .child(icon_el)
-                        .child(
-                            div()
-                                .flex_shrink_0()
-                                .max_w(px(130.))
-                                .truncate()
-                                .font_family(cx.theme().mono_font_family.clone())
-                                .text_size(px(11.))
-                                .font_medium()
-                                .text_color(cx.theme().foreground)
-                                .child(name.clone()),
-                        )
-                        .child(
-                            div()
-                                .ml_auto()
-                                .min_w_0()
-                                .truncate()
-                                .text_size(px(10.))
-                                .text_color(tone)
-                                .child(label),
-                        )
-                })),
-            )
+                h_flex()
+                    .id(SharedString::from(format!("assistant-ask-dial-{id}")))
+                    .h(px(24.))
+                    .px_1p5()
+                    .mb_0p5()
+                    .gap_1p5()
+                    .items_center()
+                    .rounded(px(4.))
+                    .bg(cx.theme().background)
+                    .border_1()
+                    .border_color(cx.theme().border.opacity(0.75))
+                    .child(icon_el)
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .max_w(px(130.))
+                            .truncate()
+                            .font_family(cx.theme().mono_font_family.clone())
+                            .text_size(px(11.))
+                            .font_medium()
+                            .text_color(cx.theme().foreground)
+                            .child(name.clone()),
+                    )
+                    .child(
+                        div()
+                            .ml_auto()
+                            .min_w_0()
+                            .truncate()
+                            .text_size(px(10.))
+                            .text_color(tone)
+                            .child(label),
+                    )
+            })))
             .child(
                 h_flex()
                     .gap_1p5()

@@ -361,13 +361,19 @@ impl ClashSubscriptionService {
                             // 失败也要推后 updated_at，否则下一轮还会判定
                             // "到期"、每分钟重试一个挂掉的地址。
                             let now_str = timestamp();
-                            let _ = this.repo.touch_updated_at(&this.db, &existing.id, &now_str).await;
+                            let _ = this
+                                .repo
+                                .touch_updated_at(&this.db, &existing.id, &now_str)
+                                .await;
                         }
                     },
                     Err(error) => {
                         log::warn!("自动拉取 {} 失败：{error:#}", existing.name);
                         let now_str = timestamp();
-                        let _ = this.repo.touch_updated_at(&this.db, &existing.id, &now_str).await;
+                        let _ = this
+                            .repo
+                            .touch_updated_at(&this.db, &existing.id, &now_str)
+                            .await;
                     }
                 }
             }

@@ -27,10 +27,10 @@ mod netstats;
 mod probe;
 mod proxy;
 mod rdp;
+mod s3;
 mod serial;
 mod service;
 mod session;
-mod s3;
 mod sftp;
 mod single_instance;
 mod snippet;
@@ -47,7 +47,8 @@ mod zmodem;
 
 use gpui_kit::component::{Root, TitleBar};
 use gpui_kit::{
-    AppContext as _, Bounds, Focusable as _, WindowBounds, WindowKind, WindowOptions, px, size,
+    AppContext as _, Bounds, Focusable as _, WindowBounds, WindowKind, WindowOptions, px,
+    size,
 };
 
 use std::borrow::Cow;
@@ -151,7 +152,9 @@ fn main() {
     };
     // 锁得拿到进程结束，所以 `instance` 绑在 `run` 外面。收端也是在这一层取出来
     // 交给开窗那段去等的（见下面的 `single_instance::wake_back`）。
-    let wakes = instance.as_mut().and_then(single_instance::Instance::take_wakes);
+    let wakes = instance
+        .as_mut()
+        .and_then(single_instance::Instance::take_wakes);
 
     gpui_kit::application().with_assets(Assets).run(move |cx| {
         // 语言要在组件库之前定下来：组件库初始化的时候已经在读自己的文案了。

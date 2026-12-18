@@ -286,7 +286,9 @@ impl AssistantPanel {
                                     Button::new("assistant-picker-select-all")
                                         .outline()
                                         .xsmall()
-                                        .label(t!("assistant.picker_select_all", count => open_count))
+                                        .label(
+                                            t!("assistant.picker_select_all", count => open_count),
+                                        )
                                         .on_click(move |_, window, cx| {
                                             panel_all.update(cx, |this, cx| {
                                                 let all: Vec<BoundHost> = this
@@ -369,7 +371,8 @@ impl AssistantPanel {
                                 let is_cur = active_term_id.as_ref() == Some(&target.id);
                                 let panel_row = panel.clone();
                                 let panel_chk = panel.clone();
-                                let host_row = BoundHost::new(target.id.clone(), target.name.clone());
+                                let host_row =
+                                    BoundHost::new(target.id.clone(), target.name.clone());
                                 let host_chk = host_row.clone();
 
                                 h_flex()
@@ -401,12 +404,18 @@ impl AssistantPanel {
                                         )))
                                         .xsmall()
                                         .checked(checked)
-                                        .on_click(move |_, window, cx| {
-                                            cx.stop_propagation();
-                                            panel_chk.update(cx, |this, cx| {
-                                                this.toggle_bound_host(host_chk.clone(), window, cx);
-                                            });
-                                        }),
+                                        .on_click(
+                                            move |_, window, cx| {
+                                                cx.stop_propagation();
+                                                panel_chk.update(cx, |this, cx| {
+                                                    this.toggle_bound_host(
+                                                        host_chk.clone(),
+                                                        window,
+                                                        cx,
+                                                    );
+                                                });
+                                            },
+                                        ),
                                     )
                                     .child(
                                         div()

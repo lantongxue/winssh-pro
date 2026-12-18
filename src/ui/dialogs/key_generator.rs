@@ -334,7 +334,9 @@ impl Render for KeyGeneratorDialog {
             .pb_1()
             .child(field(
                 t!("key_generator.field_name").into(),
-                Input::new(&self.name).font_family(cx.theme().mono_font_family.clone()).w_full(),
+                Input::new(&self.name)
+                    .font_family(cx.theme().mono_font_family.clone())
+                    .w_full(),
                 cx,
             ))
             .child(field(
@@ -346,11 +348,15 @@ impl Render for KeyGeneratorDialog {
                 h_flex()
                     .w_full()
                     .gap_3()
-                    .child(div().flex_1().min_w_0().child(field(
-                        t!("key_generator.field_comment").into(),
-                        Input::new(&self.comment).font_family(cx.theme().mono_font_family.clone()).w_full(),
-                        cx,
-                    )))
+                    .child(
+                        div().flex_1().min_w_0().child(field(
+                            t!("key_generator.field_comment").into(),
+                            Input::new(&self.comment)
+                                .font_family(cx.theme().mono_font_family.clone())
+                                .w_full(),
+                            cx,
+                        )),
+                    )
                     .child(
                         div().flex_1().min_w_0().child(field(
                             t!("key_generator.field_passphrase").into(),

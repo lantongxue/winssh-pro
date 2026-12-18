@@ -49,6 +49,7 @@ use crate::{
     proxy::ProxyMode,
     service::{CredentialService, HostService},
     ui::{
+        Workspace,
         cards::{HOST_CARD_HEIGHT, HostCard},
         dialogs::PersistentSessionDialog,
         menus::HostAction,
@@ -56,7 +57,6 @@ use crate::{
             DockedFtpPanel, DockedS3Panel, DockedSftpPanel, DockedWebdavPanel, EasyTierPanel,
             RdpPanel, SessionEvent, SessionGroupPanel, TerminalPanel, VncPanel,
         },
-        Workspace,
         theme::{AppIcon, palette},
         windows::HostFormWindow,
     },
@@ -701,12 +701,7 @@ impl HostExplorerView {
 
     /// 已有活跃会话就直接切到那一扇标签页，否则照 [`Self::open_host`] 新开一扇。
     /// 欢迎页点击最近列表里的活跃主机走这条路，不重复拨号。
-    pub fn focus_or_open_host(
-        &mut self,
-        host: &Host,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn focus_or_open_host(&mut self, host: &Host, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(dock_area) = self.dock_area.upgrade() {
             let existing = self.sessions.iter().find_map(|session| {
                 if session.host != host.id || !session.panel.alive(cx) {
@@ -998,12 +993,7 @@ impl HostExplorerView {
     /// 走 [`Self::open_host`] 而不是自己造一个面板：名册要记上这一条（卡片上
     /// 那颗会话点才数得到它），代理选了"经组网"的主机也要先把网拉起来。
     /// 开出来的标签页摆在源标签页右边。
-    fn duplicate_session(
-        &mut self,
-        source: EntityId,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn duplicate_session(&mut self, source: EntityId, window: &mut Window, cx: &mut Context<Self>) {
         let Some(panel) = self
             .sessions
             .iter()
@@ -1729,7 +1719,9 @@ impl HostExplorerView {
                             .icon(IconName::Plus)
                             .tooltip(t!("host_explorer.new_host"))
                             .accessibility_id(t!("host_explorer.new_host"))
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(HostExplorerEvent::NewHost))),
+                            .on_click(
+                                cx.listener(|_, _, _, cx| cx.emit(HostExplorerEvent::NewHost)),
+                            ),
                     )
                     .child(
                         Button::new("host-explorer-new-session-group")
@@ -1752,8 +1744,9 @@ impl HostExplorerView {
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_all_groups(cx))),
                     )
                     .child(
-                        collapse_button()
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(HostExplorerEvent::Collapse))),
+                        collapse_button().on_click(
+                            cx.listener(|_, _, _, cx| cx.emit(HostExplorerEvent::Collapse)),
+                        ),
                     ),
             )
     }
@@ -1810,9 +1803,9 @@ impl HostExplorerView {
         }
 
         let overflow_trigger = (!overflow.is_empty()).then(|| {
-            let active_in_overflow = overflow.iter().find_map(|(kind, _)| {
-                (self.filter == HostFilter::Kind(*kind)).then_some(*kind)
-            });
+            let active_in_overflow = overflow
+                .iter()
+                .find_map(|(kind, _)| (self.filter == HostFilter::Kind(*kind)).then_some(*kind));
             let label = match active_in_overflow {
                 Some(kind) => kind.label(),
                 None => SharedString::from(format!("+{}", overflow.len())),
@@ -2030,9 +2023,7 @@ impl HostExplorerView {
                                         .invisible()
                                         .group_hover(GROUP_ROW_GROUP, |style| style.visible())
                                         .child(self.render_group_open_session_group(
-                                            &toggled,
-                                            ssh_count,
-                                            cx,
+                                            &toggled, ssh_count, cx,
                                         )),
                                 )
                             }),
@@ -2270,7 +2261,9 @@ impl HostExplorerView {
                             .rounded(cx.theme().radius)
                             .icon(IconName::Plus)
                             .label(t!("host_explorer.new_host"))
-                            .on_click(cx.listener(|_, _, _, cx| cx.emit(HostExplorerEvent::NewHost))),
+                            .on_click(
+                                cx.listener(|_, _, _, cx| cx.emit(HostExplorerEvent::NewHost)),
+                            ),
                     ),
                 )
             })
@@ -2370,12 +2363,12 @@ impl HostExplorerView {
                                                 .rounded_full()
                                                 .bg(palette::green()),
                                         )
-                                        .child(
-                                            div().text_size(px(11.)).child(SharedString::from(t!(
+                                        .child(div().text_size(px(11.)).child(SharedString::from(
+                                            t!(
                                                 "host_explorer.status_connected",
                                                 count => live
-                                            ))),
-                                        ),
+                                            ),
+                                        ))),
                                 ),
                         )
                         .child(

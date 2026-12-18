@@ -20,7 +20,6 @@ pub use net_probe::{
 };
 pub use pool::{
     GlobalProbeSnapshot, NET_SERIES_POINTS, NetProbeSnapshot, NodeStatus, ProbeNodeSnapshot,
-    ProbeRuntime, TrustLookup, UPTIME_BAR_SLOTS, UptimeSlot, UptimeSlotState,
-    VantageLatencySeries,
+    ProbeRuntime, TrustLookup, UPTIME_BAR_SLOTS, UptimeSlot, UptimeSlotState, VantageLatencySeries,
 };
 pub use sysinfo::{HostSysInfo, SYSINFO_SCRIPT, parse_sysinfo};

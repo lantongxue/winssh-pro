@@ -12,8 +12,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{Context as _, Result};
 use gpui_kit::SharedString;
 
-use winssh_sftp::{FileEntry, FileKind};
 use rust_i18n::t;
+use winssh_sftp::{FileEntry, FileKind};
 
 // 面向用户的错误文案（打不开、不是目录……）走多语言查表，`t!` 展开成本 crate 的
 // `_rust_i18n_t!`；`../../locales` 相对本 crate 的 CARGO_MANIFEST_DIR 指回仓库根。
@@ -161,7 +161,10 @@ impl LocalFileService {
                     );
                 }
                 if metadata.len() > max_bytes {
-                    anyhow::bail!("{}", t!("sftp_err.too_large_to_edit", bytes => metadata.len()));
+                    anyhow::bail!(
+                        "{}",
+                        t!("sftp_err.too_large_to_edit", bytes => metadata.len())
+                    );
                 }
                 std::fs::read(&path).with_context(|| {
                     t!("local_file.read_failed", path => path.display()).to_string()

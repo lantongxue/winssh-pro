@@ -6,7 +6,9 @@
 use std::rc::Rc;
 
 use gpui_kit::base::{ResizeHandleRenderer, ResizeHandleState};
-use gpui_kit::component::{ActiveTheme as _, ResizableState, h_resizable, resizable_panel, v_resizable};
+use gpui_kit::component::{
+    ActiveTheme as _, ResizableState, h_resizable, resizable_panel, v_resizable,
+};
 use gpui_kit::{
     AnyElement, App, AppContext as _, Axis, Entity, IntoElement as _, ParentElement as _, Pixels,
     Styled as _, div, prelude::FluentBuilder as _, px,
@@ -97,18 +99,10 @@ impl GroupSplitStates {
         }
 
         match mode {
-            GroupLayoutMode::Columns => render_strip(
-                "session-group-cols",
-                true,
-                &self.outer,
-                cells,
-            ),
-            GroupLayoutMode::Rows => render_strip(
-                "session-group-rows",
-                false,
-                &self.outer,
-                cells,
-            ),
+            GroupLayoutMode::Columns => {
+                render_strip("session-group-cols", true, &self.outer, cells)
+            }
+            GroupLayoutMode::Rows => render_strip("session-group-rows", false, &self.outer, cells),
             GroupLayoutMode::Auto => {
                 if total == 2 {
                     return render_strip("session-group-auto-2", true, &self.outer, cells);
@@ -117,12 +111,8 @@ impl GroupSplitStates {
                     // 三台时与单会话三格一致：左侧 1 格占满，右侧上下 2 格。
                     self.ensure_inner(1, cx);
                     let first = cells.remove(0);
-                    let right = render_strip(
-                        "session-group-auto-3-right",
-                        false,
-                        &self.inner[0],
-                        cells,
-                    );
+                    let right =
+                        render_strip("session-group-auto-3-right", false, &self.inner[0], cells);
                     return render_strip(
                         "session-group-auto-3-outer",
                         true,

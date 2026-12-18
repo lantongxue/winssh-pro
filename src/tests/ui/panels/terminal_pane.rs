@@ -475,6 +475,10 @@ fn secondary_click_on_file_path_emits_open_file_and_hover_arms_on_modifier(
 ) {
     use std::cell::RefCell;
 
+    // 防止并行测试中途修改全局字号（触发网格重排）或右键模式（切换外层
+    // ContextMenu 包装、改变 GlobalElementId 导致点击状态丢失）。
+    let _font = font::exclusive_for_test();
+    let _right_click = right_click::exclusive_for_test();
     let (_root, pane, cx) = detached_pane(cx);
     let emulator = pane.read_with(cx, |pane, _| {
         pane.emulator.clone().expect("空终端也该有内核")
@@ -617,274 +621,249 @@ fn secondary_click_on_file_path_emits_open_file_and_hover_arms_on_modifier(
     );
 }
 
-/// 命令块里的相对路径必须带着“执行这条命令时”的目录交给宿主；
-/// 用户后来 `cd` 到别处不能改变旧输出里路径的含义。
+/// 在正常终端的同一屏点击箭头，输出消失后直接接上下一提示符。
 #[gpui_kit::test]
-fn command_block_file_link_preserves_the_blocks_execution_cwd(
+fn command_block_click_folds_the_grid_without_selecting_or_resizing(
     cx: &mut gpui_kit::TestAppContext,
 ) {
-    use std::cell::RefCell;
-
+    let _font = font::exclusive_for_test();
+    let _right_click = right_click::exclusive_for_test();
     let (_root, pane, cx) = detached_pane(cx);
-    let opened = Rc::new(RefCell::new(Vec::new()));
-    let sink = opened.clone();
-    cx.update(|_, cx| {
-        cx.subscribe(&pane, move |_, event: &TerminalPaneEvent, _| {
-            if let TerminalPaneEvent::OpenFile(link, cwd) = event {
-                sink.borrow_mut().push((link.clone(), cwd.clone()));
-            }
-        })
-        .detach();
-    });
-
-    let link = FileLink {
-        path: "src/main.rs".into(),
-        line: Some(42),
-        column: Some(7),
-    };
-    pane.update(cx, |pane, cx| {
-        pane.open_block_link(
-            LinkTarget::File(link.clone()),
-            Some(SharedString::from("/srv/old-project")),
-            cx,
-        );
-    });
-
-    assert_eq!(
-        opened.borrow().as_slice(),
-        &[(
-            link,
-            Some(SharedString::from("/srv/old-project"))
-        )]
-    );
-}
-
-/// 虚拟列表的行表只在区块代次或行高变化时重建；普通重绘必须复用同一份 `Rc`，
-/// 否则每帧重展整段历史会把命令块模式拖出 8.3ms 帧预算。
-#[gpui_kit::test]
-fn command_block_rows_cache_reuses_snapshot_until_blocks_or_line_height_change(
-    cx: &mut gpui_kit::TestAppContext,
-) {
-    let (_root, pane, cx) = detached_pane(cx);
-    let emulator = pane.read_with(cx, |pane, _| {
-        pane.emulator.clone().expect("占位终端也应有内核")
-    });
-    emulator.update(cx, |emulator, cx| {
-        emulator.set_block_mode(true, cx);
-        emulator.write_output(
-            b"\x1b]133;A\x1b\\$ \x1b]133;B\x1b\\echo one\r\n\x1b]133;C\x1b\\one\r\n\x1b]133;D;0\x1b\\",
-            cx,
-        );
-    });
-    pane.update(cx, |pane, _| {
-        pane.block_view = Some(BlockViewState::default());
-    });
-
-    let rows_first = pane.update(cx, |pane, cx| {
-        pane.sync_block_rows(&emulator, px(20.), cx);
-        pane.block_view.as_ref().expect("命令块视图已开").rows.clone()
-    });
-    assert_eq!(rows_first.len(), 3);
-
-    let rows_reused = pane.update(cx, |pane, cx| {
-        pane.sync_block_rows(&emulator, px(20.), cx);
-        pane.block_view.as_ref().expect("命令块视图已开").rows.clone()
-    });
-    assert!(
-        Rc::ptr_eq(&rows_first, &rows_reused),
-        "版本和行高都没变时不该重新展平"
-    );
-
-    emulator.update(cx, |emulator, cx| {
-        emulator.write_output(
-            b"\x1b]133;A\x1b\\$ \x1b]133;B\x1b\\echo two\r\n\x1b]133;C\x1b\\two\r\n\x1b]133;D;0\x1b\\",
-            cx,
-        );
-    });
-    let rows_new_block = pane.update(cx, |pane, cx| {
-        pane.sync_block_rows(&emulator, px(20.), cx);
-        pane.block_view.as_ref().expect("命令块视图已开").rows.clone()
-    });
-    assert!(!Rc::ptr_eq(&rows_first, &rows_new_block));
-    assert_eq!(rows_new_block.len(), 6);
-
-    let rows_new_height = pane.update(cx, |pane, cx| {
-        pane.sync_block_rows(&emulator, px(24.), cx);
-        pane.block_view.as_ref().expect("命令块视图已开").rows.clone()
-    });
-    assert!(!Rc::ptr_eq(&rows_new_block, &rows_new_height));
-}
-
-/// 命令块历史盖在实时终端切片上方：点历史中的链接或按钮不能同时开启
-/// 底部 PTY 的选区，也不能向启用鼠标模式的对端报一次按下。
-#[gpui_kit::test]
-fn command_block_history_does_not_forward_pointer_to_the_live_terminal(
-    cx: &mut gpui_kit::TestAppContext,
-) {
-    let (_root, pane, cx) = detached_pane(cx);
-    let history_point = point(px(20.), px(40.));
-    let live_point = point(px(20.), px(140.));
-    pane.update(cx, |pane, _| {
-        pane.block_view = Some(BlockViewState::default());
-        pane.grid.bounds = Bounds::new(point(px(0.), px(120.)), size(px(800.), px(48.)));
-    });
-
-    let down = MouseDownEvent {
-        button: MouseButton::Left,
-        position: history_point,
-        modifiers: gpui_kit::Modifiers::none(),
-        click_count: 1,
-        first_mouse: false,
-    };
-    cx.update(|window, cx| {
-        pane.update(cx, |pane, cx| pane.on_mouse_down(&down, window, cx));
-    });
-
-    pane.read_with(cx, |pane, cx| {
-        assert!(pane.pointer_in_block_history(history_point, cx));
-        assert!(!pane.pointer_in_block_history(live_point, cx));
-        assert!(!pane.selecting);
-        assert!(pane.reported_mouse_buttons.is_empty());
-    });
-}
-
-#[gpui_kit::test]
-fn command_block_layout_yields_the_full_grid_to_alt_screen_programs(
-    cx: &mut gpui_kit::TestAppContext,
-) {
-    let (_root, pane, cx) = detached_pane(cx);
-    let emulator = pane.read_with(cx, |pane, _| {
-        pane.emulator.clone().expect("占位终端也应有内核")
-    });
-    pane.update(cx, |pane, _| {
-        pane.block_view = Some(BlockViewState::default());
-    });
-
-    emulator.update(cx, |emulator, cx| {
-        emulator.set_block_mode(true, cx);
-        emulator.write_output(b"\x1b[?1049h", cx);
-    });
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    pane.read_with(cx, |pane, cx| {
-        assert!(
-            !pane.command_block_layout_visible(cx),
-            "备用屏程序应拿到整个窗格，而不是命令块下方的 6 行切片"
-        );
-        assert!(pane.grid_slice.is_none());
-        assert_eq!(
-            pane.interactive_grid_bounds(cx).size.height,
-            pane.grid.bounds.size.height,
-            "备用屏期间坐标换算也必须使用完整 PTY 高度"
-        );
-    });
-
-    emulator.update(cx, |emulator, cx| {
-        emulator.write_output(b"\x1b[?1049l", cx);
-    });
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    pane.read_with(cx, |pane, cx| {
-        assert!(pane.command_block_layout_visible(cx));
-        let slice = pane.grid_slice.expect("离开备用屏后应恢复实时切片");
-        assert!(slice.rows <= 6);
-        assert_eq!(
-            pane.interactive_grid_bounds(cx).size.height,
-            pane.grid.line_height * slice.rows as f32,
-            "离开备用屏后应恢复只用可见实时切片计算拖选边界"
-        );
-    });
-}
-
-#[gpui_kit::test]
-fn command_block_drag_autoscroll_uses_the_visible_live_slice(cx: &mut gpui_kit::TestAppContext) {
-    let (_root, pane, cx) = detached_pane(cx);
-    let line_height = px(20.);
-    let history_edge = px(240.);
-    pane.update(cx, |pane, _| {
-        pane.block_view = Some(BlockViewState::default());
-        pane.grid = TerminalBounds::new(
-            line_height,
-            px(8.),
-            Bounds::new(point(px(0.), px(120.)), size(px(800.), line_height * 24.)),
-        );
-        pane.grid_slice = Some(GridSlice {
-            first_line: 18,
-            rows: 4,
-            pty_rows: 24,
-        });
-    });
-
-    pane.read_with(cx, |pane, cx| {
-        let visible = pane.interactive_grid_bounds(cx);
-        assert_eq!(visible.top(), px(120.));
-        assert_eq!(visible.size.height, line_height * 4.);
-        assert_eq!(
-            drag_overshoot(history_edge, visible, line_height),
-            -2.,
-            "越过底部 4 行实时切片下沿两行后，拖选应自动向下滚动"
-        );
-        assert_eq!(
-            drag_overshoot(history_edge, pane.grid.bounds, line_height),
-            0.,
-            "旧的全高 PTY 边界会把仍在底层网格内的历史区误判成不可滚动"
-        );
-    });
-}
-
-/// 跟随时要看的是“负滚动偏移 + 正最大滚动量”是否落到 0 附近；
-/// 把两者都当负数的判断会让贴底永远不成立，新块也就不会自动跟随。
-#[gpui_kit::test]
-fn command_block_bottom_detection_accepts_only_the_bottom_viewport(
-    cx: &mut gpui_kit::TestAppContext,
-) {
-    use gpui_kit::component::VirtualListScrollHandle;
-
-    struct ListHarness {
-        sizes: Rc<Vec<Size<Pixels>>>,
-        scroll: VirtualListScrollHandle,
-    }
-    impl Render for ListHarness {
-        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-            let sizes = self.sizes.clone();
-            div().w(px(100.)).h(px(60.)).child(
-                v_virtual_list(
-                    cx.entity(),
-                    "command-block-bottom-probe",
-                    self.sizes.clone(),
-                    move |_, visible, _, _| {
-                        visible
-                            .map(|ix| div().w_full().h(sizes[ix].height))
-                            .collect::<Vec<_>>()
-                    },
-                )
-                .size_full()
-                .track_scroll(&self.scroll),
-            )
+    let emulator = pane.update(cx, |pane, cx| {
+        if !pane.block_mode() {
+            pane.toggle_block_mode(cx);
         }
-    }
+        pane.emulator.clone().unwrap()
+    });
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        emulator.update(cx, |em, cx| {
+            em.write_output(b"$ printf test\r\nfirst\r\nsecond\r\n$ ", cx);
+        });
+        window.draw(cx).clear(cx);
+    });
+    let (id, size) = emulator.read_with(cx, |em, _| {
+        assert_eq!(em.content().cursor.unwrap().point.line, 4);
+        (em.content().folds[0].id, em.bounds().bounds.size)
+    });
+    let arrow_probe: &'static str = Box::leak(format!("terminal-fold-{id}").into_boxed_str());
+    let arrow = cx.debug_bounds(arrow_probe).expect("命令行左侧箭头");
+    cx.simulate_mouse_down(
+        arrow.center(),
+        MouseButton::Left,
+        gpui_kit::Modifiers::none(),
+    );
+    pane.read_with(cx, |pane, _| assert!(!pane.selecting));
+    cx.simulate_mouse_up(
+        arrow.center(),
+        MouseButton::Left,
+        gpui_kit::Modifiers::none(),
+    );
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    emulator.read_with(cx, |em, _| {
+        assert!(em.content().folds[0].collapsed);
+        assert_eq!(em.content().cursor.unwrap().point.line, 2);
+        assert_eq!(em.bounds().bounds.size, size);
+        assert!(!em.has_selection());
+        assert!(em.text().contains("first\nsecond"));
+    });
+    cx.simulate_click(arrow.center(), gpui_kit::Modifiers::none());
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    emulator.read_with(cx, |em, _| {
+        assert!(!em.content().folds[0].collapsed);
+        assert_eq!(em.content().cursor.unwrap().point.line, 4);
+        assert_eq!(em.bounds().bounds.size, size);
+    });
+}
 
-    let sizes = Rc::new(vec![size(px(10.), px(20.)); 20]);
-    let scroll = VirtualListScrollHandle::new();
-    let (_view, cx) = cx.add_window_view({
-        let sizes = sizes.clone();
-        let scroll = scroll.clone();
-        move |_, _| ListHarness { sizes, scroll }
+#[gpui_kit::test]
+fn command_block_actions_copy_and_fold_from_the_same_grid(cx: &mut gpui_kit::TestAppContext) {
+    let _font = font::exclusive_for_test();
+    let _right_click = right_click::exclusive_for_test();
+    let (_root, pane, cx) = detached_pane(cx);
+    let emulator = pane.update(cx, |pane, cx| {
+        if !pane.block_mode() {
+            pane.toggle_block_mode(cx);
+        }
+        pane.emulator.clone().unwrap()
+    });
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        emulator.update(cx, |em, cx| {
+            em.write_output(
+                b"user@box:/src$ pwd\r\n/src\r\nuser@box:/src$ ls\r\nfile.rs\r\nuser@box:/src$ ",
+                cx,
+            );
+        });
+        window.draw(cx).clear(cx);
+        assert_eq!(emulator.read(cx).block_cwd_at(1).as_deref(), Some("/src"));
+        let (id, _) = emulator.read(cx).fold_at(1).unwrap();
+        pane.update(cx, |pane, cx| {
+            pane.on_menu_action(TerminalAction::CollapseAll, window, cx);
+            pane.on_menu_action(TerminalAction::CopyBoth(id), window, cx);
+        });
+        window.draw(cx).clear(cx);
+        assert_eq!(emulator.read(cx).content().cursor.unwrap().point.line, 3);
+        pane.update(cx, |pane, cx| {
+            pane.on_menu_action(TerminalAction::ExpandAll, window, cx);
+        });
+        window.draw(cx).clear(cx);
+        assert_eq!(emulator.read(cx).content().cursor.unwrap().point.line, 5);
+    });
+    assert_eq!(
+        cx.read_from_clipboard()
+            .and_then(|item| item.text())
+            .as_deref(),
+        Some("pwd\n/src")
+    );
+}
+
+/// 点击输出区左侧竖向导轨可一键折叠，折叠后命令行末尾出现行内摘要胶囊，点击胶囊再展开。
+#[gpui_kit::test]
+fn command_block_rail_and_collapsed_pill_toggle_fold(cx: &mut gpui_kit::TestAppContext) {
+    // 防止并行测试在 simulate_click 的 MouseDown -> refresh -> MouseUp 之间切换
+    // right_click::global()，导致 TerminalPane 增删外层 ContextMenu 改变子节点
+    // GlobalElementId、清掉 pending_mouse_down 使 on_click 失灵。
+    let _font = font::exclusive_for_test();
+    let _right_click = right_click::exclusive_for_test();
+    let (_root, pane, cx) = detached_pane(cx);
+    let emulator = pane.update(cx, |pane, cx| {
+        if !pane.block_mode() {
+            pane.toggle_block_mode(cx);
+        }
+        pane.emulator.clone().unwrap()
+    });
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        emulator.update(cx, |em, cx| {
+            em.write_output(b"$ ls\r\nalpha\r\nbeta\r\ngamma\r\n$ ", cx);
+        });
+        window.draw(cx).clear(cx);
+    });
+    let id = emulator.read_with(cx, |em, _| em.content().folds[0].id);
+
+    let rail_probe: &'static str = Box::leak(format!("terminal-fold-rail-{id}").into_boxed_str());
+    let rail = cx.debug_bounds(rail_probe).expect("输出区左侧导轨热区");
+    cx.simulate_click(rail.center(), gpui_kit::Modifiers::none());
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    emulator.read_with(cx, |em, _| {
+        assert!(em.content().folds[0].collapsed);
+        assert!(!em.has_selection());
+    });
+
+    let pill_probe: &'static str = Box::leak(format!("terminal-fold-pill-{id}").into_boxed_str());
+    let pill = cx
+        .debug_bounds(pill_probe)
+        .expect("折叠后的命令行末尾摘要胶囊");
+    cx.simulate_click(pill.center(), gpui_kit::Modifiers::none());
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    emulator.read_with(cx, |em, _| {
+        assert!(!em.content().folds[0].collapsed);
+    });
+}
+
+/// 右侧操作按钮对每个可见命令块常驻显示（无需悬停即可点击复制）；长输出滚出表头时浮现吸顶条并支持定位顶部。
+#[gpui_kit::test]
+fn command_block_action_dock_is_always_visible_and_sticky_bar_jumps_to_top(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    // 防止并行测试中途改全局终端字号（触发 resize 挤出表头）或切换右键模式
+    // （在 simulate_click 的 MouseDown/MouseUp 间增删 ContextMenu 导致
+    // GlobalElementId 变更、清掉 pending_mouse_down 使 on_click 不触发）。
+    let _font = font::exclusive_for_test();
+    let _right_click = right_click::exclusive_for_test();
+    let (_root, pane, cx) = detached_pane(cx);
+    let emulator = pane.update(cx, |pane, cx| {
+        if !pane.block_mode() {
+            pane.toggle_block_mode(cx);
+        }
+        pane.emulator.clone().unwrap()
+    });
+    cx.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        emulator.update(cx, |em, cx| {
+            em.write_output(b"$ echo hi\r\nhello world\r\n$ pwd\r\n/tmp\r\n$ ", cx);
+        });
+        window.draw(cx).clear(cx);
+    });
+    let (id1, id2) = emulator.read_with(cx, |em, _| {
+        (em.content().folds[0].id, em.content().folds[1].id)
+    });
+
+    // 不移动鼠标悬停，两个命令块的右侧操作栏都应当常驻可见。
+    let dock1_probe: &'static str = Box::leak(format!("terminal-fold-dock-{id1}").into_boxed_str());
+    let dock2_probe: &'static str = Box::leak(format!("terminal-fold-dock-{id2}").into_boxed_str());
+    assert!(cx.debug_bounds(dock1_probe).is_some(), "第一个块操作栏应常驻显示");
+    assert!(cx.debug_bounds(dock2_probe).is_some(), "第二个块操作栏应常驻显示");
+
+    let copy_probe: &'static str =
+        Box::leak(format!("terminal-fold-copy-output-{id1}").into_boxed_str());
+    let copy_btn = cx
+        .debug_bounds(copy_probe)
+        .expect("未悬停时也应可直接点击复制输出按钮");
+    cx.simulate_click(copy_btn.center(), gpui_kit::Modifiers::none());
+    assert_eq!(
+        cx.read_from_clipboard()
+            .and_then(|item| item.text())
+            .as_deref(),
+        Some("hello world")
+    );
+
+    // 写入长输出使命令行滚出视口上沿，吸顶条应当浮现并支持一键定位顶部。
+    cx.update(|window, cx| {
+        emulator.update(cx, |em, cx| {
+            let long_out = format!("$ journalctl -n 80\r\n{}$ ", "log line\r\n".repeat(80));
+            em.write_output(long_out.as_bytes(), cx);
+        });
+        window.draw(cx).clear(cx);
+    });
+    let sticky_id = emulator.read_with(cx, |em, _| {
+        let fold = em.content().folds[0];
+        assert_eq!(fold.arrow_row, None);
+        fold.id
+    });
+    let jump_probe: &'static str =
+        Box::leak(format!("terminal-fold-sticky-jump-{sticky_id}").into_boxed_str());
+    let jump_btn = cx
+        .debug_bounds(jump_probe)
+        .expect("长输出滚出命令行时应浮现吸顶条定位按钮");
+    cx.simulate_click(jump_btn.center(), gpui_kit::Modifiers::none());
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    emulator.read_with(cx, |em, _| {
+        let fold = em.content().folds[0];
+        assert_eq!(fold.id, sticky_id);
+        assert_eq!(fold.arrow_row, Some(0));
+    });
+}
+
+/// 同一份满屏历史，分别测普通网格、可折叠网格和全部折叠后的绘制开销。
+#[gpui_kit::test]
+#[ignore = "命令块性能量尺，按需手动跑"]
+fn command_fold_frame_cost(cx: &mut gpui_kit::TestAppContext) {
+    let (_root, pane, cx) = detached_pane(cx);
+    let emulator = pane.update(cx, |pane, cx| {
+        if pane.block_mode() {
+            pane.toggle_block_mode(cx);
+        }
+        pane.emulator.clone().unwrap()
     });
     cx.update(|window, cx| window.draw(cx).clear(cx));
-
-    assert!(
-        !block_history_at_bottom(&scroll),
-        "列表从顶部开始时不该被当成贴底"
-    );
-    scroll.scroll_to_item(19, ScrollStrategy::Top);
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-    assert!(
-        block_history_at_bottom(&scroll),
-        "滚到最后一项后应判定贴底"
-    );
-
-    scroll.set_offset(point(px(0.), px(-40.)));
-    assert!(
-        !block_history_at_bottom(&scroll),
-        "向上滚离底部后不应再自动跟随新块"
-    );
+    let transcript = format!("{}$ ", "$ pwd\r\n/home/user\r\n".repeat(500));
+    emulator.update(cx, |em, cx| em.write_output(transcript.as_bytes(), cx));
+    for stage in ["普通网格", "开启折叠", "全部折叠"] {
+        match stage {
+            "开启折叠" => pane.update(cx, |pane, cx| pane.toggle_block_mode(cx)),
+            "全部折叠" => emulator.update(cx, |em, cx| em.fold_all(true, cx)),
+            _ => {}
+        }
+        for _ in 0..3 {
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        }
+        let start = std::time::Instant::now();
+        for _ in 0..100 {
+            pane.update(cx, |_, cx| cx.notify());
+            cx.update(|window, cx| window.draw(cx).clear(cx));
+        }
+        println!("{stage} {:?}/frame", start.elapsed() / 100);
+    }
 }

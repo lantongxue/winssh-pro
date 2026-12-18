@@ -23,9 +23,7 @@
 //! 拖拽、尺寸管理都由组件自理；四宫格两列的行高同步通过监听
 //! `ResizablePanelEvent::Resized` 把被拖列的比例拷给另一列。
 
-use gpui_kit::component::{
-    ResizableState, h_resizable, resizable_panel, v_resizable,
-};
+use gpui_kit::component::{ResizableState, h_resizable, resizable_panel, v_resizable};
 use gpui_kit::{
     AnyElement, App, AppContext as _, Axis, ElementId, Entity, IntoElement, ParentElement as _,
     Pixels, SharedString, px,

@@ -96,7 +96,11 @@ fn two_field_row(
 }
 
 /// 标题行：图标 + 名称 + 副标题。
-fn render_header(title: SharedString, subtitle: SharedString, cx: &App) -> impl IntoElement + use<> {
+fn render_header(
+    title: SharedString,
+    subtitle: SharedString,
+    cx: &App,
+) -> impl IntoElement + use<> {
     h_flex()
         .items_center()
         .gap(px(10.))
@@ -619,7 +623,9 @@ impl CredentialFormDialog {
         two_field_row(
             field(
                 t!("credential_form.field_username").into(),
-                Input::new(&self.username).font_family(cx.theme().mono_font_family.clone()).w_full(),
+                Input::new(&self.username)
+                    .font_family(cx.theme().mono_font_family.clone())
+                    .w_full(),
                 cx,
             ),
             1.,

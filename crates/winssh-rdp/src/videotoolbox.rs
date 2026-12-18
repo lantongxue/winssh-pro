@@ -36,8 +36,8 @@ use objc2_core_video::{
     kCVPixelFormatType_32BGRA,
 };
 use objc2_video_toolbox::{
-    VTDecompressionOutputCallbackRecord, VTDecompressionSession, VTDecodeFrameFlags,
-    VTDecodeInfoFlags, VTSessionSetProperty, kVTDecompressionPropertyKey_RealTime,
+    VTDecodeFrameFlags, VTDecodeInfoFlags, VTDecompressionOutputCallbackRecord,
+    VTDecompressionSession, VTSessionSetProperty, kVTDecompressionPropertyKey_RealTime,
     kVTVideoDecoderSpecification_EnableHardwareAcceleratedVideoDecoder,
 };
 
@@ -181,9 +181,8 @@ impl VideoToolboxDecoder {
             )));
         }
         // SAFETY: 创建成功转移所有权。
-        let session = unsafe {
-            CFRetained::from_raw(NonNull::new(raw_session).expect("checked non-null"))
-        };
+        let session =
+            unsafe { CFRetained::from_raw(NonNull::new(raw_session).expect("checked non-null")) };
         // 实时解码：不缓冲、不按显示顺序重排，桌面要的是低延迟。
         // SAFETY: 会话有效，键值类型正确（CFBoolean）。
         unsafe {
@@ -225,7 +224,10 @@ impl VideoToolboxDecoder {
             CVPixelBufferGetWidth(buffer),
             CVPixelBufferGetHeight(buffer),
         );
-        if width == 0 || height == 0 || width > usize::from(u16::MAX) || height > usize::from(u16::MAX)
+        if width == 0
+            || height == 0
+            || width > usize::from(u16::MAX)
+            || height > usize::from(u16::MAX)
         {
             return Err(DecoderError::msg("decoded picture size out of range"));
         }
@@ -333,9 +335,8 @@ impl VideoToolboxDecoder {
             )));
         }
         // SAFETY: 创建成功转移所有权。
-        let block = unsafe {
-            CFRetained::from_raw(NonNull::new(raw_block).expect("checked non-null"))
-        };
+        let block =
+            unsafe { CFRetained::from_raw(NonNull::new(raw_block).expect("checked non-null")) };
         let timing = CMSampleTimingInfo {
             duration: unsafe { kCMTimeInvalid },
             presentationTimeStamp: unsafe { kCMTimeInvalid },
@@ -365,9 +366,8 @@ impl VideoToolboxDecoder {
             )));
         }
         // SAFETY: 创建成功转移所有权。
-        let sample = unsafe {
-            CFRetained::from_raw(NonNull::new(raw_sample).expect("checked non-null"))
-        };
+        let sample =
+            unsafe { CFRetained::from_raw(NonNull::new(raw_sample).expect("checked non-null")) };
 
         let mut output = DecompressionOutput {
             status: 0,

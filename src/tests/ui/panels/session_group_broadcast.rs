@@ -40,10 +40,7 @@ fn dangerous_commands_are_detected() {
         "ls; reboot",
         "chmod -R 777 /",
     ] {
-        assert!(
-            is_dangerous_command(cmd),
-            "应当把高危指令识别出来：{cmd}"
-        );
+        assert!(is_dangerous_command(cmd), "应当把高危指令识别出来：{cmd}");
     }
 }
 
@@ -61,10 +58,7 @@ fn safe_commands_are_not_flagged() {
         "chmod -R 755 /var/www/html",
         "echo reboot",
     ] {
-        assert!(
-            !is_dangerous_command(cmd),
-            "普通指令不该误报为高危：{cmd}"
-        );
+        assert!(!is_dangerous_command(cmd), "普通指令不该误报为高危：{cmd}");
     }
 }
 

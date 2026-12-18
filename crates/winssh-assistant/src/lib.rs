@@ -39,11 +39,11 @@ pub use config::{
     ModelConfig, ModelTarget, PRESETS, Provider, ProviderPreset, ProviderProtocol, ProviderProxy,
     ProviderProxyMode, ProviderProxyScheme, matching_preset, preset,
 };
-pub use thinking::{ThinkingEffort, ThinkingSwitch};
-pub use title::generate_title;
 pub use image::ChatImage;
 pub use local::{LocalAction, LocalReview};
 pub use shell::{LocalCommand, ShellKind};
+pub use thinking::{ThinkingEffort, ThinkingSwitch};
+pub use title::generate_title;
 pub use transfer::{
     FileTransfer, ProgressFn, TransferCard, TransferDirection, TransferOutcome, TransferRequest,
 };

@@ -300,9 +300,11 @@ pub fn infer_geo(host: &Host, group_name: &str, auto_geo: bool) -> ProbeGeo {
 fn infer_isp(haystack: &str) -> &'static str {
     if haystack.contains("aws") || haystack.contains("ec2") {
         "AWS"
-    } else if haystack.contains("aliyun") || haystack.contains("ecs") || haystack.contains("阿里") {
+    } else if haystack.contains("aliyun") || haystack.contains("ecs") || haystack.contains("阿里")
+    {
         "阿里云"
-    } else if haystack.contains("tencent") || haystack.contains("cvm") || haystack.contains("腾讯") {
+    } else if haystack.contains("tencent") || haystack.contains("cvm") || haystack.contains("腾讯")
+    {
         "腾讯云"
     } else if haystack.contains("vultr") {
         "Vultr"
@@ -337,10 +339,9 @@ fn fallback_geo(host: &Host) -> ProbeGeo {
         };
     }
     // 没命中关键词时按 host id 落在东亚默认区域，微小偏移防重叠。
-    let hash = host
-        .id
-        .bytes()
-        .fold(0u32, |acc, b| acc.wrapping_mul(31).wrapping_add(u32::from(b)));
+    let hash = host.id.bytes().fold(0u32, |acc, b| {
+        acc.wrapping_mul(31).wrapping_add(u32::from(b))
+    });
     let lat_offset = ((hash % 7) as f32 - 3.) * 1.1;
     let lon_offset = (((hash / 7) % 9) as f32 - 4.) * 1.3;
     ProbeGeo {
@@ -362,9 +363,7 @@ fn is_private_addr(hostname: &str) -> bool {
         return false;
     };
     match ip {
-        std::net::IpAddr::V4(v4) => {
-            v4.is_private() || v4.is_loopback() || v4.is_link_local()
-        }
+        std::net::IpAddr::V4(v4) => v4.is_private() || v4.is_loopback() || v4.is_link_local(),
         std::net::IpAddr::V6(v6) => v6.is_loopback(),
     }
 }

@@ -146,12 +146,12 @@ pub(super) fn open_pane_file(
             resolve_posix_path(&raw, &candidates, home.as_deref()).into()
         } else {
             let home = dirs::home_dir();
-            let candidates = if let Some(dir) = first_existing_local_dir(&candidates, home.as_deref())
-            {
-                vec![dir]
-            } else {
-                candidates
-            };
+            let candidates =
+                if let Some(dir) = first_existing_local_dir(&candidates, home.as_deref()) {
+                    vec![dir]
+                } else {
+                    candidates
+                };
             let path = resolve_local_path(&raw, &candidates, home.as_deref());
             path.to_string_lossy().into_owned().into()
         };
@@ -323,10 +323,7 @@ fn first_posix_cwd(candidates: &[String]) -> Option<&str> {
 /// 多个目录候选里优先选远端真实存在的那个。标题 / 提示符的启发式偶有失手时，
 /// 不能让排在前面的不存在目录截走后面的精确候选；没有候选通过校验则保留原位，
 /// 让随后真正的文件读取错误把具体路径报给用户。
-async fn first_existing_remote_dir(
-    service: &FileService,
-    candidates: &[String],
-) -> Option<String> {
+async fn first_existing_remote_dir(service: &FileService, candidates: &[String]) -> Option<String> {
     for candidate in candidates {
         if let Some(dir) = service.resolve_existing_dir(candidate).await {
             return Some(dir);
@@ -404,8 +401,7 @@ fn first_existing_local_dir(candidates: &[String], home: Option<&Path>) -> Optio
         let raw = local_path_text(candidate);
         let path = expand_local_tilde(raw, home).unwrap_or_else(|| PathBuf::from(raw));
         let path = clean_local_path(&path);
-        path.is_dir()
-            .then(|| path.to_string_lossy().into_owned())
+        path.is_dir().then(|| path.to_string_lossy().into_owned())
     })
 }
 

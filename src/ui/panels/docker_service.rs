@@ -12,8 +12,9 @@ use gpui_kit::component::{
     VirtualListScrollHandle, WindowExt as _,
     button::{Button, ButtonVariants as _},
     dock::{BasePanel, Panel, PanelEvent, PanelId, TabGroup},
+    h_flex,
     scroll::{Scrollbar, ScrollbarMode},
-    h_flex, v_flex, v_virtual_list,
+    v_flex, v_virtual_list,
 };
 use gpui_kit::{
     AnyElement, App, ClipboardItem, Context, EventEmitter, FocusHandle, Focusable,
@@ -162,7 +163,10 @@ impl DockerServicePanel {
         let follow = self.follow;
         let timestamps = self.timestamps;
         self.log_pump = Some(cx.spawn_in(window, async move |this, cx| {
-            let Ok(mut rx) = service.service_logs(&id, follow, LOG_TAIL, timestamps).await else {
+            let Ok(mut rx) = service
+                .service_logs(&id, follow, LOG_TAIL, timestamps)
+                .await
+            else {
                 return;
             };
             while let Some(item) = rx.next().await {
@@ -233,7 +237,9 @@ impl DockerServicePanel {
                             this.update_in(cx, |this, window, cx| match result {
                                 Ok(()) => {
                                     window.push_notification(
-                                        SharedString::from(t!("docker.notify.deleted", name => name)),
+                                        SharedString::from(
+                                            t!("docker.notify.deleted", name => name),
+                                        ),
                                         cx,
                                     );
                                     this.close(window, cx);
@@ -255,7 +261,12 @@ impl DockerServicePanel {
     }
 
     fn copy_logs(&mut self, cx: &mut Context<Self>) {
-        let text = self.logs.iter().map(|l| l.text.as_ref()).collect::<Vec<_>>().join("");
+        let text = self
+            .logs
+            .iter()
+            .map(|l| l.text.as_ref())
+            .collect::<Vec<_>>()
+            .join("");
         cx.write_to_clipboard(ClipboardItem::new_string(text));
     }
 
@@ -264,7 +275,11 @@ impl DockerServicePanel {
     fn render_header(&self, cx: &mut Context<Self>) -> AnyElement {
         let detail = self.detail.clone();
         let mode = detail.as_ref().map(|d| d.mode);
-        let running = self.tasks.iter().filter(|t| t.state.as_ref() == "running").count() as u64;
+        let running = self
+            .tasks
+            .iter()
+            .filter(|t| t.state.as_ref() == "running")
+            .count() as u64;
         let desired = detail.as_ref().map(|d| d.desired).unwrap_or(0);
         let global = mode == Some(ServiceMode::Global);
         let mismatch = running != desired;
@@ -273,8 +288,19 @@ impl DockerServicePanel {
             .min_w_0()
             .items_center()
             .gap_2()
-            .child(Icon::new(AppIcon::Docker).with_size(px(14.)).text_color(palette::teal()))
-            .child(div().min_w_0().truncate().text_sm().font_semibold().child(self.name.clone()))
+            .child(
+                Icon::new(AppIcon::Docker)
+                    .with_size(px(14.))
+                    .text_color(palette::teal()),
+            )
+            .child(
+                div()
+                    .min_w_0()
+                    .truncate()
+                    .text_sm()
+                    .font_semibold()
+                    .child(self.name.clone()),
+            )
             .child(
                 div()
                     .flex_shrink_0()
@@ -283,15 +309,27 @@ impl DockerServicePanel {
                     .py_0p5()
                     .rounded_full()
                     .bg(palette::surface_strong(cx))
-                    .text_color(if global { palette::coral() } else { palette::sky() })
-                    .child(SharedString::from(if global { "global" } else { "replicated" })),
+                    .text_color(if global {
+                        palette::coral()
+                    } else {
+                        palette::sky()
+                    })
+                    .child(SharedString::from(if global {
+                        "global"
+                    } else {
+                        "replicated"
+                    })),
             )
             .child(
                 div()
                     .flex_shrink_0()
                     .font_family(cx.theme().mono_font_family.clone())
                     .text_size(px(11.))
-                    .text_color(if mismatch { palette::amber() } else { palette::green() })
+                    .text_color(if mismatch {
+                        palette::amber()
+                    } else {
+                        palette::green()
+                    })
                     .child(format!("{running}/{desired}")),
             )
             .child(div().flex_1())
@@ -305,7 +343,9 @@ impl DockerServicePanel {
                             .disabled(global)
                             .icon(Icon::new(IconName::ArrowUp).with_size(px(12.)))
                             .label(t!("docker.action.scale"))
-                            .on_click(cx.listener(|this, _, window, cx| this.act_scale(window, cx))),
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.act_scale(window, cx)),
+                            ),
                     )
                     .child(
                         Button::new("docker-service-logs")
@@ -322,7 +362,9 @@ impl DockerServicePanel {
                             .danger()
                             .icon(Icon::new(AppIcon::Trash).with_size(px(12.)))
                             .label(t!("docker.action.remove"))
-                            .on_click(cx.listener(|this, _, window, cx| this.act_remove(window, cx))),
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.act_remove(window, cx)),
+                            ),
                     ),
             )
             .into_any_element()
@@ -335,9 +377,24 @@ impl DockerServicePanel {
             .px_4()
             .border_b_1()
             .border_color(cx.theme().border)
-            .child(self.tab_button("docker-svc-tab-overview", t!("docker.detail.overview"), ServiceTab::Overview, cx))
-            .child(self.tab_button("docker-svc-tab-tasks", t!("docker.service.tasks"), ServiceTab::Tasks, cx))
-            .child(self.tab_button("docker-svc-tab-logs", t!("docker.detail.logs"), ServiceTab::Logs, cx))
+            .child(self.tab_button(
+                "docker-svc-tab-overview",
+                t!("docker.detail.overview"),
+                ServiceTab::Overview,
+                cx,
+            ))
+            .child(self.tab_button(
+                "docker-svc-tab-tasks",
+                t!("docker.service.tasks"),
+                ServiceTab::Tasks,
+                cx,
+            ))
+            .child(self.tab_button(
+                "docker-svc-tab-logs",
+                t!("docker.detail.logs"),
+                ServiceTab::Logs,
+                cx,
+            ))
     }
 
     fn tab_button(
@@ -353,9 +410,17 @@ impl DockerServicePanel {
             .px_3()
             .py_2()
             .text_size(px(12.5))
-            .text_color(if on { cx.theme().foreground } else { palette::idle(cx) })
+            .text_color(if on {
+                cx.theme().foreground
+            } else {
+                palette::idle(cx)
+            })
             .border_b_2()
-            .border_color(if on { palette::blue() } else { gpui_kit::transparent_black() })
+            .border_color(if on {
+                palette::blue()
+            } else {
+                gpui_kit::transparent_black()
+            })
             .when(on, |this| this.font_semibold())
             .child(label.into())
             .on_click(cx.listener(move |this, _, window, cx| this.set_tab(tab, window, cx)))
@@ -363,7 +428,12 @@ impl DockerServicePanel {
 
     fn render_overview(&self, cx: &App) -> AnyElement {
         let Some(d) = self.detail.clone() else {
-            return div().p_4().text_sm().text_color(palette::idle(cx)).child("…").into_any_element();
+            return div()
+                .p_4()
+                .text_sm()
+                .text_color(palette::idle(cx))
+                .child("…")
+                .into_any_element();
         };
         div()
             .id("docker-service-overview")
@@ -376,7 +446,11 @@ impl DockerServicePanel {
                     .child(section(t!("docker.detail.basic"), cx))
                     .child(kv(t!("docker.detail.id"), d.id.clone(), cx))
                     .child(kv(t!("docker.detail.image"), d.image.clone(), cx))
-                    .child(kv(t!("docker.service.update_policy"), d.update_policy.clone(), cx))
+                    .child(kv(
+                        t!("docker.service.update_policy"),
+                        d.update_policy.clone(),
+                        cx,
+                    ))
                     .child(kv(t!("docker.detail.created"), short_time(d.created), cx))
                     .when(!d.ports.is_empty(), |this| {
                         this.child(section(t!("docker.detail.ports"), cx)).children(
@@ -385,31 +459,32 @@ impl DockerServicePanel {
                                     .font_family(cx.theme().mono_font_family.clone())
                                     .text_size(px(11.5))
                                     .text_color(cx.theme().foreground)
-                                    .child(format!("{}→{}/{}", p.host_port, p.container_port, p.protocol))
+                                    .child(format!(
+                                        "{}→{}/{}",
+                                        p.host_port, p.container_port, p.protocol
+                                    ))
                             }),
                         )
                     })
                     .when(!d.constraints.is_empty(), |this| {
-                        this.child(section(t!("docker.service.constraints"), cx)).children(
-                            d.constraints.iter().map(|c| {
+                        this.child(section(t!("docker.service.constraints"), cx))
+                            .children(d.constraints.iter().map(|c| {
                                 div()
                                     .font_family(cx.theme().mono_font_family.clone())
                                     .text_size(px(11.5))
                                     .text_color(cx.theme().foreground)
                                     .child(c.clone())
-                            }),
-                        )
+                            }))
                     })
                     .when(!d.mounts.is_empty(), |this| {
-                        this.child(section(t!("docker.detail.mounts"), cx)).children(
-                            d.mounts.iter().map(|m| {
+                        this.child(section(t!("docker.detail.mounts"), cx))
+                            .children(d.mounts.iter().map(|m| {
                                 div()
                                     .font_family(cx.theme().mono_font_family.clone())
                                     .text_size(px(11.5))
                                     .text_color(cx.theme().foreground)
                                     .child(format!("{} → {}", m.source, m.destination))
-                            }),
-                        )
+                            }))
                     })
                     .when(!d.env.is_empty(), |this| {
                         this.child(section(t!("docker.detail.env"), cx)).child(
@@ -421,7 +496,9 @@ impl DockerServicePanel {
                                 .font_family(cx.theme().mono_font_family.clone())
                                 .text_size(px(11.))
                                 .children(d.env.iter().map(|(k, v)| {
-                                    div().text_color(cx.theme().foreground).child(format!("{k}={v}"))
+                                    div()
+                                        .text_color(cx.theme().foreground)
+                                        .child(format!("{k}={v}"))
                                 })),
                         )
                     }),
@@ -449,8 +526,20 @@ impl DockerServicePanel {
                     .border_b_1()
                     .border_color(cx.theme().border)
                     .text_size(px(11.5))
-                    .child(div().w(px(34.)).font_family(cx.theme().mono_font_family.clone()).text_color(palette::idle(cx)).child(format!("#{}", task.slot)))
-                    .child(div().w(px(80.)).truncate().text_color(cx.theme().foreground).child(task.node_name.clone()))
+                    .child(
+                        div()
+                            .w(px(34.))
+                            .font_family(cx.theme().mono_font_family.clone())
+                            .text_color(palette::idle(cx))
+                            .child(format!("#{}", task.slot)),
+                    )
+                    .child(
+                        div()
+                            .w(px(80.))
+                            .truncate()
+                            .text_color(cx.theme().foreground)
+                            .child(task.node_name.clone()),
+                    )
                     .child(
                         div()
                             .flex_shrink_0()
@@ -463,8 +552,27 @@ impl DockerServicePanel {
                             .text_color(color)
                             .child(task.state.clone()),
                     )
-                    .child(div().flex_1().min_w_0().truncate().font_family(cx.theme().mono_font_family.clone()).text_size(px(10.5)).text_color(palette::idle(cx)).child(if task.container_id.is_empty() { task.message.clone() } else { task.container_id.clone() }))
-                    .child(div().flex_shrink_0().text_size(px(10.5)).text_color(palette::idle(cx)).child(short_time(task.updated)))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .font_family(cx.theme().mono_font_family.clone())
+                            .text_size(px(10.5))
+                            .text_color(palette::idle(cx))
+                            .child(if task.container_id.is_empty() {
+                                task.message.clone()
+                            } else {
+                                task.container_id.clone()
+                            }),
+                    )
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .text_size(px(10.5))
+                            .text_color(palette::idle(cx))
+                            .child(short_time(task.updated)),
+                    )
                     .into_any_element()
             })
             .collect();
@@ -473,7 +581,13 @@ impl DockerServicePanel {
             .size_full()
             .overflow_y_scroll()
             .when(rows.is_empty(), |this| {
-                this.child(div().p_4().text_xs().text_color(palette::idle(cx)).child("…"))
+                this.child(
+                    div()
+                        .p_4()
+                        .text_xs()
+                        .text_color(palette::idle(cx))
+                        .child("…"),
+                )
             })
             .children(rows)
             .into_any_element()
@@ -583,7 +697,11 @@ impl DockerServicePanel {
 }
 
 fn section(label: impl Into<SharedString>, cx: &App) -> impl IntoElement {
-    div().text_size(px(11.)).font_semibold().text_color(palette::idle(cx)).child(label.into())
+    div()
+        .text_size(px(11.))
+        .font_semibold()
+        .text_color(palette::idle(cx))
+        .child(label.into())
 }
 
 fn kv(key: impl Into<SharedString>, value: impl Into<SharedString>, cx: &App) -> impl IntoElement {
@@ -591,7 +709,13 @@ fn kv(key: impl Into<SharedString>, value: impl Into<SharedString>, cx: &App) ->
         .items_center()
         .gap_2()
         .text_size(px(12.))
-        .child(div().w(px(96.)).flex_shrink_0().text_color(palette::idle(cx)).child(key.into()))
+        .child(
+            div()
+                .w(px(96.))
+                .flex_shrink_0()
+                .text_color(palette::idle(cx))
+                .child(key.into()),
+        )
         .child(
             div()
                 .flex_1()
@@ -641,7 +765,12 @@ impl Panel for DockerServicePanel {
         h_flex()
             .items_center()
             .gap_1p5()
-            .child(Icon::new(AppIcon::Docker).with_size(px(13.)).flex_shrink_0().text_color(palette::teal()))
+            .child(
+                Icon::new(AppIcon::Docker)
+                    .with_size(px(13.))
+                    .flex_shrink_0()
+                    .text_color(palette::teal()),
+            )
             .child(div().min_w_0().truncate().child(self.name.clone()))
             .child(
                 Button::new("docker-service-close")
@@ -655,11 +784,7 @@ impl Panel for DockerServicePanel {
             )
     }
 
-    fn title_suffix(
-        &mut self,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<impl IntoElement> {
+    fn title_suffix(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         Some(super::SessionGroupPanel::tab_bar_create_button(
             cx.entity_id(),
             cx,
@@ -682,11 +807,32 @@ impl Render for DockerServicePanel {
             .size_full()
             .track_focus(&self.focus_handle)
             .bg(cx.theme().background)
-            .child(div().flex_shrink_0().px_4().pt_3().pb_2().child(self.render_header(cx)))
+            .child(
+                div()
+                    .flex_shrink_0()
+                    .px_4()
+                    .pt_3()
+                    .pb_2()
+                    .child(self.render_header(cx)),
+            )
             .when_some(self.error.clone(), |this, e| {
-                this.child(div().px_4().pb_1().text_xs().text_color(cx.theme().danger).child(e))
+                this.child(
+                    div()
+                        .px_4()
+                        .pb_1()
+                        .text_xs()
+                        .text_color(cx.theme().danger)
+                        .child(e),
+                )
             })
             .child(self.render_tabs(cx))
-            .child(div().id("docker-service-body").flex_1().min_h_0().overflow_hidden().child(content))
+            .child(
+                div()
+                    .id("docker-service-body")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .child(content),
+            )
     }
 }

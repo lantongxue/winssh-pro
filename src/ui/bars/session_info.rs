@@ -497,7 +497,6 @@ impl SessionInfoBar {
                 .into_any_element(),
         )
     }
-
 }
 
 impl RenderOnce for SessionInfoBar {

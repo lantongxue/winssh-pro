@@ -2,11 +2,11 @@ use super::*;
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use gpui_kit::Keystroke;
 use gpui_kit::component::{
     Root,
     dock::{DockLayout, DockSkin},
 };
-use gpui_kit::Keystroke;
 
 use crate::ui::panels::{ActiveCenterPanel, SessionEvent};
 
@@ -79,12 +79,7 @@ fn setup_group(
     });
     let mut vcx = gpui_kit::VisualTestContext::from_window(window.into(), cx);
     vcx.update(|window, cx| window.draw(cx).clear(cx));
-    (
-        out_dock.unwrap(),
-        out_group.unwrap(),
-        out_sessions,
-        vcx,
-    )
+    (out_dock.unwrap(), out_group.unwrap(), out_sessions, vcx)
 }
 
 #[gpui_kit::test]
@@ -129,9 +124,18 @@ fn broadcast_mirrors_input_to_online_unmuted_members_only(cx: &mut gpui_kit::Tes
     });
 
     vcx.update(|_, cx| {
-        let out_0 = sessions[0].read(cx).recent_output(10, cx).unwrap_or_default();
-        let out_1 = sessions[1].read(cx).recent_output(10, cx).unwrap_or_default();
-        let out_2 = sessions[2].read(cx).recent_output(10, cx).unwrap_or_default();
+        let out_0 = sessions[0]
+            .read(cx)
+            .recent_output(10, cx)
+            .unwrap_or_default();
+        let out_1 = sessions[1]
+            .read(cx)
+            .recent_output(10, cx)
+            .unwrap_or_default();
+        let out_2 = sessions[2]
+            .read(cx)
+            .recent_output(10, cx)
+            .unwrap_or_default();
 
         // 来源自身不重复回写；未静音成员收到并落入终端缓冲；静音成员被跳过。
         assert!(
@@ -178,7 +182,10 @@ fn broadcast_disabled_or_muted_source_keeps_input_local(cx: &mut gpui_kit::TestA
     });
 
     vcx.update(|_, cx| {
-        let out_1 = sessions[1].read(cx).recent_output(10, cx).unwrap_or_default();
+        let out_1 = sessions[1]
+            .read(cx)
+            .recent_output(10, cx)
+            .unwrap_or_default();
         assert!(
             !out_1.contains("ls") && !out_1.contains("vim"),
             "关闭广播或在静音窗格内输入时，其余成员不得收到输入（out_1={out_1:?}）"
@@ -259,9 +266,18 @@ fn pressing_enter_during_broadcast_never_reenters_source_terminal_pane(
     vcx.run_until_parked();
 
     vcx.update(|_, cx| {
-        let out_0 = sessions[0].read(cx).recent_output(10, cx).unwrap_or_default();
-        let out_1 = sessions[1].read(cx).recent_output(10, cx).unwrap_or_default();
-        assert!(out_0.contains("uptime"), "源窗格应收到输入（out_0={out_0:?}）");
+        let out_0 = sessions[0]
+            .read(cx)
+            .recent_output(10, cx)
+            .unwrap_or_default();
+        let out_1 = sessions[1]
+            .read(cx)
+            .recent_output(10, cx)
+            .unwrap_or_default();
+        assert!(
+            out_0.contains("uptime"),
+            "源窗格应收到输入（out_0={out_0:?}）"
+        );
         assert!(
             out_1.contains("uptime"),
             "广播目标窗格应同步收到键盘敲入的整行命令与回车（out_1={out_1:?}）"
@@ -532,7 +548,12 @@ fn shared_sftp_drawer_follows_focus_while_preserving_independent_member_state(
     });
     vcx.update(|window, cx| {
         window.draw(cx).clear(cx);
-        let sizes = group.read(cx).sftp_resizable_state.read(cx).sizes().to_vec();
+        let sizes = group
+            .read(cx)
+            .sftp_resizable_state
+            .read(cx)
+            .sizes()
+            .to_vec();
         assert!(
             sizes.len() >= 2 && sizes[1] >= px(360.),
             "SftpPanelEvent::SetHeight 应调整会话组共享抽屉高度，实测 sizes={sizes:?}"

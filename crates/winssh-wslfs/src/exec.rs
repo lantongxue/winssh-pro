@@ -11,9 +11,9 @@
 
 use std::time::Duration;
 
-use anyhow::{Result, bail};
 #[cfg(windows)]
 use anyhow::Context as _;
+use anyhow::{Result, bail};
 use rust_i18n::t;
 
 /// 一次命令最多收多少字节。与 SSH 采集同一档：正常一次采集不到 64 KiB，
@@ -65,9 +65,9 @@ async fn run(distro: &str, script: &str, timeout: Duration) -> Result<ExecOutput
         .stderr(std::process::Stdio::piped())
         .kill_on_drop(true)
         .creation_flags(CREATE_NO_WINDOW);
-    let mut child = command.spawn().with_context(|| {
-        t!("wslfs.err.spawn", distro => distro.to_owned()).to_string()
-    })?;
+    let mut child = command
+        .spawn()
+        .with_context(|| t!("wslfs.err.spawn", distro => distro.to_owned()).to_string())?;
 
     // 脚本写进 stdin 就关（EOF），sh 读到 EOF 才开始收尾。写失败不在这儿报：
     // sh 没起来（发行版残缺、/bin/sh 不在）时真正的原因在 stderr 与退出码里，
@@ -86,9 +86,8 @@ async fn run(distro: &str, script: &str, timeout: Duration) -> Result<ExecOutput
     let outcome = tokio::time::timeout(timeout, child.wait_with_output()).await;
     writer.abort();
     let output = match outcome {
-        Ok(result) => result.with_context(|| {
-            t!("wslfs.err.spawn", distro => distro.to_owned()).to_string()
-        })?,
+        Ok(result) => result
+            .with_context(|| t!("wslfs.err.spawn", distro => distro.to_owned()).to_string())?,
         // 超时这一刻 child 被丢掉，kill_on_drop 把 wsl.exe 收走。
         Err(_) => bail!(
             "{}",

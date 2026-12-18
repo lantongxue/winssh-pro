@@ -1152,11 +1152,11 @@ settings.terminal_smart_drop_desc:
   en: Automatically upload local files dropped into a remote terminal to its current directory and insert the remote path; when off, paste local paths directly.
   zh-CN: 将本地文件拖入远端终端时自动上传到当前目录并插入远端路径；关闭时仅插入本地路径。
 settings.terminal_command_blocks:
-  en: Command Block Mode
+  en: Enable Command Block Mode by Default
   zh-CN: 默认启用命令块模式
 settings.terminal_command_blocks_desc:
-  en: Group each command and its output into a collapsible card with exit code, duration, copy output, and rerun actions.
-  zh-CN: 将每条命令及其输出组织为独立卡片区块，支持折叠、复制输出、重新执行以及查看耗时和退出码。
+  en: Click the arrow next to a command in the terminal to collapse or expand its output. WinSSH Pro detects commands from terminal echo without injecting shell scripts.
+  zh-CN: 单击终端命令行左侧的箭头即可折叠或展开输出。命令根据终端回显识别，无需向 Shell 注入脚本。
 settings.tab_proxy:
   en: Network Proxy
   zh-CN: 网络代理
@@ -1544,39 +1544,12 @@ terminal_menu.close:
   zh-CN: 关闭会话
 
 # ── 命令块模式 ───────────────────────────────────────────────────────────
-command_blocks.notice_no_integration:
-  en: Shell integration (OSC 133) is required to split commands into blocks.
-  zh-CN: 需要启用 Shell 集成（OSC 133）才能按命令切分独立区块。
-command_blocks.enable_integration:
-  en: Enable for This Pane
-  zh-CN: 仅在此窗格启用
-command_blocks.confirm_body:
-  en: Run the line below once in this pane to enable command blocks in Bash 4.4+ or Zsh. Make sure the shell is at an empty prompt. This does not change future connections.
-  zh-CN: 将在当前窗格执行下方脚本，为 Bash 4.4+ 或 Zsh 启用命令块。请确认当前处于空白的 Shell 提示符。重连后不会自动执行。
-command_blocks.rerun_title:
-  en: "Run this command again on %{host}?"
-  zh-CN: "在 %{host} 重新执行这条命令？"
-command_blocks.rerun_hint:
-  en: Check the command and make sure the prompt is empty. This runs only in the current pane, in its current directory.
-  zh-CN: 请核对命令并确认提示符内没有其他输入。命令仅在当前窗格的当前目录执行。
-command_blocks.rerun_unavailable:
-  en: This command can no longer be run because the pane disconnected or another command is still running.
-  zh-CN: 当前窗格已断开或仍有命令在执行，无法重新执行这条命令。
-command_blocks.ready_hint:
-  en: Command Block Mode is active — run a command to create the first block.
-  zh-CN: 命令块模式已就绪，执行任意命令后将自动生成命令区块。
-command_blocks.count:
-  en: "%{count} blocks"
-  zh-CN: "共 %{count} 个命令块"
-command_blocks.failed_count:
-  en: "%{count} failed"
-  zh-CN: "%{count} 失败"
 command_blocks.collapse:
-  en: Collapse Block
-  zh-CN: 折叠区块
+  en: Collapse Output
+  zh-CN: 折叠输出
 command_blocks.expand:
-  en: Expand Block
-  zh-CN: 展开区块
+  en: Expand Output
+  zh-CN: 展开输出
 command_blocks.collapse_all:
   en: Collapse All
   zh-CN: 全部折叠
@@ -1592,33 +1565,33 @@ command_blocks.copy_command:
 command_blocks.copy_both:
   en: Copy Command & Output
   zh-CN: 复制命令和输出
-command_blocks.copied:
-  en: Copied
-  zh-CN: 已复制
-command_blocks.no_output:
-  en: No output to copy
-  zh-CN: 该命令无输出
-command_blocks.rerun:
-  en: Re-execute
-  zh-CN: 重新执行
-command_blocks.running:
-  en: Running
-  zh-CN: 执行中
-command_blocks.interrupt:
-  en: Interrupt (Ctrl+C)
-  zh-CN: 中断执行（Ctrl+C）
 command_blocks.lines_count:
   en: "%{count} lines"
   zh-CN: "%{count} 行"
-command_blocks.alt_screen_note:
-  en: Full-screen interactive command (alternate screen output omitted)
-  zh-CN: 全屏交互程序（备用屏输出已忽略）
-command_blocks.truncated_note:
-  en: "Output truncated (showing %{count} lines)"
-  zh-CN: "输出已截断（当前保留 %{count} 行）"
-command_blocks.jump_to_bottom:
-  en: Jump to Latest
-  zh-CN: 回到最新
+command_blocks.copied:
+  en: Copied
+  zh-CN: 已复制
+command_blocks.sticky_badge:
+  en: Block
+  zh-CN: 当前区块
+command_blocks.jump_to_top:
+  en: Jump to Top
+  zh-CN: 定位顶部
+command_blocks.fold_short:
+  en: Fold
+  zh-CN: 折叠
+command_blocks.expand_pill_tooltip:
+  en: Click to expand collapsed output
+  zh-CN: 单击展开已折叠的输出
+command_blocks.rail_tooltip:
+  en: Click guide rail to collapse output
+  zh-CN: 单击导轨折叠输出
+command_blocks.status_total:
+  en: "%{total} blocks"
+  zh-CN: "%{total} 个命令块"
+command_blocks.status_folded:
+  en: "%{total} blocks · %{collapsed} folded"
+  zh-CN: "%{total} 块 · %{collapsed} 已折叠"
 
 # ── 主机右键菜单 ─────────────────────────────────────────────────────────
 host_menu.open_terminal:

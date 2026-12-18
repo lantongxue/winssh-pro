@@ -13,8 +13,8 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use anyhow::Result;
-use futures::channel::mpsc::{UnboundedReceiver, unbounded};
 use futures::StreamExt;
+use futures::channel::mpsc::{UnboundedReceiver, unbounded};
 use russh::client::Handle;
 use tokio::sync::Mutex;
 

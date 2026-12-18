@@ -35,6 +35,7 @@ pub mod font;
 mod keys;
 pub mod links;
 pub mod local_shell;
+mod projection;
 pub mod right_click;
 pub mod scheme;
 mod search;
@@ -43,9 +44,7 @@ pub mod shell_integration;
 pub mod smart_drop;
 pub mod wsl;
 
-pub use blocks::{
-    ActiveBlock, CapturedLine, CommandBlock, LiveSlice, StyledSpan, format_duration,
-};
+pub use blocks::{CommandFold, RunningFold};
 pub use emulator::{
     Content, Cursor, Emulator, EmulatorEvent, GridCell, GridPoint, Scrollback, TerminalBounds,
     is_default_background,

@@ -1107,10 +1107,7 @@ fn publish_traffic(traffic: Value) {
     {
         let current = state();
         // 速率没变且都为零 —— 没走流量，不发布。
-        if current.traffic_up == up
-            && current.traffic_down == down
-            && up_raw == 0
-            && down_raw == 0
+        if current.traffic_up == up && current.traffic_down == down && up_raw == 0 && down_raw == 0
         {
             return;
         }

@@ -51,8 +51,8 @@ use gpui_kit::{
     FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, KeyUpEvent,
     Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
     ParentElement as _, PathPromptOptions, Pixels, Point, Render, RenderImage, ScrollDelta,
-    ScrollHandle, ScrollEvent, SharedString, Size, Styled as _, Subscription, WeakEntity,
-    Window, black, div, px,
+    ScrollEvent, ScrollHandle, SharedString, Size, Styled as _, Subscription, WeakEntity, Window,
+    black, div, px,
 };
 use ironrdp_displaycontrol::pdu::MonitorLayoutEntry;
 use ironrdp_input::{
@@ -1439,11 +1439,7 @@ impl Panel for RdpPanel {
             )
     }
 
-    fn title_suffix(
-        &mut self,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<impl IntoElement> {
+    fn title_suffix(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         Some(super::SessionGroupPanel::tab_bar_create_button(
             cx.entity_id(),
             cx,

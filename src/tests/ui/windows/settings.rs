@@ -334,7 +334,11 @@ fn notify_settings_window_pushes_notification_without_root_reentrancy(
         notify_settings_window(t!("settings.backup_auto_requires_password"), cx);
     });
     visual.update(|window, cx| {
-        assert_eq!(window.notifications(cx).len(), 1, "提示应挂到设置窗口通知层");
+        assert_eq!(
+            window.notifications(cx).len(),
+            1,
+            "提示应挂到设置窗口通知层"
+        );
         window.draw(cx).clear(cx);
     });
 }

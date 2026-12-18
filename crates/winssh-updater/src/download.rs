@@ -149,8 +149,8 @@ async fn fetch(
 
     let total = response.content_length();
     let mut stream = response;
-    let mut file =
-        std::fs::File::create(part_path).with_context(|| format!("创建临时文件失败：{}", part_path.display()))?;
+    let mut file = std::fs::File::create(part_path)
+        .with_context(|| format!("创建临时文件失败：{}", part_path.display()))?;
     // Content-Length 来自网络上的一句话，别拿它直接开一块内存：上限 64 MiB，
     // 超过就让 Vec 自己长。
     let mut bytes = Vec::with_capacity(total.unwrap_or(0).min(64 * 1024 * 1024) as usize);

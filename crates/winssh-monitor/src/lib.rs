@@ -29,10 +29,10 @@ pub mod sample;
 pub use collector::MonitorCollector;
 pub use detail::{
     ContainerRuntime, PathRead, ProcessContainerInfo, ProcessDetail, ProcessDetailCollector,
-    ProcessDetailProbe, ProcessDetailSample, ProcessDetailUpdate, ProcessIoInfo,
-    ProcessMemoryInfo, ProcessPort, ProcessServiceInfo, ProcessState, ProcessTrendPoint,
-    RelatedDirectory, RelatedDirectoryKind, detail_script, format_bytes, format_cpu_time,
-    format_duration_secs, format_memory_kb, parse_detail, shell_quote,
+    ProcessDetailProbe, ProcessDetailSample, ProcessDetailUpdate, ProcessIoInfo, ProcessMemoryInfo,
+    ProcessPort, ProcessServiceInfo, ProcessState, ProcessTrendPoint, RelatedDirectory,
+    RelatedDirectoryKind, detail_script, format_bytes, format_cpu_time, format_duration_secs,
+    format_memory_kb, parse_detail, shell_quote,
 };
 pub use probe::ProbeOptions;
 pub use sample::parse_probe;

@@ -9,11 +9,7 @@
 //! - **右侧滑出节点详情抽屉**：点击任意节点滑出，不炸 Dock 标签栏，含 IP 脱敏点显、一键 SSH/SFTP、
 //!   离线地理预设覆盖、CPU/每核/内存/双色网速/RTT 实时面积图、磁盘与开机累计收发。
 
-use std::{
-    collections::HashSet,
-    rc::Rc,
-    sync::Arc,
-};
+use std::{collections::HashSet, rc::Rc, sync::Arc};
 
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, StyledExt as _,
@@ -30,9 +26,9 @@ use gpui_kit::component::{
 };
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, ElementId, Entity, EventEmitter, FocusHandle,
-    Focusable, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point, Render,
-    SharedString, Size, StatefulInteractiveElement as _, Styled as _, WeakEntity, Window, div,
-    linear_color_stop, linear_gradient, prelude::FluentBuilder as _, px, relative, rgb, size,
+    Focusable, Hsla, InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Point,
+    Render, SharedString, Size, StatefulInteractiveElement as _, Styled as _, WeakEntity, Window,
+    div, linear_color_stop, linear_gradient, prelude::FluentBuilder as _, px, relative, rgb, size,
     transparent_black,
 };
 use rust_i18n::t;
@@ -273,7 +269,12 @@ impl GlobalProbePanel {
     }
 
     /// 供侧边栏同步搜索词或地域筛选。
-    pub fn sync_filter(&mut self, region: RegionFilter, search: SharedString, cx: &mut Context<Self>) {
+    pub fn sync_filter(
+        &mut self,
+        region: RegionFilter,
+        search: SharedString,
+        cx: &mut Context<Self>,
+    ) {
         self.region = region;
         self.search_filter = search;
         self.rebuild_table_rows();
@@ -303,10 +304,9 @@ impl GlobalProbePanel {
         cx.spawn_in(window, async move |_, cx| {
             let res = service.remove_monitored_host(&host_id).await;
             let _ = cx.update(|window, cx| match res {
-                Ok(true) => window.push_notification(
-                    t!("probe.toast_host_removed", name => host_name),
-                    cx,
-                ),
+                Ok(true) => {
+                    window.push_notification(t!("probe.toast_host_removed", name => host_name), cx)
+                }
                 Ok(false) => {}
                 Err(err) => window.push_notification(format!("{err:#}"), cx),
             });
@@ -339,7 +339,9 @@ impl GlobalProbePanel {
                 RegionFilter::Cn => n.geo.region == ProbeRegion::Cn,
                 RegionFilter::Eu => n.geo.region == ProbeRegion::Eu,
                 RegionFilter::Na => n.geo.region == ProbeRegion::Na,
-                RegionFilter::AlertOnly => matches!(n.status, NodeStatus::Warn | NodeStatus::Offline),
+                RegionFilter::AlertOnly => {
+                    matches!(n.status, NodeStatus::Warn | NodeStatus::Offline)
+                }
             })
             .filter(|n| {
                 if q.is_empty() {
@@ -370,8 +372,15 @@ impl GlobalProbePanel {
         list.sort_by(|a, b| match self.sort_by {
             NodeSort::Status => status_rank(a.status)
                 .cmp(&status_rank(b.status))
-                .then_with(|| a.rtt_ms.unwrap_or(u32::MAX).cmp(&b.rtt_ms.unwrap_or(u32::MAX))),
-            NodeSort::Rtt => a.rtt_ms.unwrap_or(u32::MAX).cmp(&b.rtt_ms.unwrap_or(u32::MAX)),
+                .then_with(|| {
+                    a.rtt_ms
+                        .unwrap_or(u32::MAX)
+                        .cmp(&b.rtt_ms.unwrap_or(u32::MAX))
+                }),
+            NodeSort::Rtt => a
+                .rtt_ms
+                .unwrap_or(u32::MAX)
+                .cmp(&b.rtt_ms.unwrap_or(u32::MAX)),
             NodeSort::Cpu => b
                 .cpu_percent
                 .partial_cmp(&a.cpu_percent)
@@ -482,16 +491,11 @@ impl GlobalProbePanel {
                                             .text_color(cx.theme().foreground)
                                             .child(SharedString::from(t!("probe.panel_title"))),
                                     )
-                                    .child(
-                                        div()
-                                            .size(px(7.))
-                                            .rounded_full()
-                                            .bg(if running {
-                                                palette::green()
-                                            } else {
-                                                palette::amber()
-                                            }),
-                                    ),
+                                    .child(div().size(px(7.)).rounded_full().bg(if running {
+                                        palette::green()
+                                    } else {
+                                        palette::amber()
+                                    })),
                             )
                             .child(
                                 h_flex()
@@ -660,8 +664,14 @@ impl GlobalProbePanel {
 
         let nodes = &self.snapshot.nodes;
         let total = nodes.len();
-        let online = nodes.iter().filter(|n| n.status == NodeStatus::Online).count();
-        let warn = nodes.iter().filter(|n| n.status == NodeStatus::Warn).count();
+        let online = nodes
+            .iter()
+            .filter(|n| n.status == NodeStatus::Online)
+            .count();
+        let warn = nodes
+            .iter()
+            .filter(|n| n.status == NodeStatus::Warn)
+            .count();
         let offline = nodes
             .iter()
             .filter(|n| n.status == NodeStatus::Offline)
@@ -820,7 +830,8 @@ impl GlobalProbePanel {
                     ))
                     .child(kpi_card(
                         t!("probe.kpi_throughput").into(),
-                        t!("probe.kpi_boot_total", size => format_boot_bytes(total_boot_bytes)).into(),
+                        t!("probe.kpi_boot_total", size => format_boot_bytes(total_boot_bytes))
+                            .into(),
                         palette::idle(cx),
                         SharedString::from(format!(
                             "↓ {} / ↑ {}",
@@ -950,7 +961,8 @@ impl GlobalProbePanel {
                     .items_center()
                     .justify_between()
                     .when(!self.map_collapsed, |this| {
-                        this.border_b_1().border_color(cx.theme().border.opacity(0.7))
+                        this.border_b_1()
+                            .border_color(cx.theme().border.opacity(0.7))
                     })
                     .child(
                         h_flex()
@@ -971,7 +983,11 @@ impl GlobalProbePanel {
                             .items_center()
                             .gap_3()
                             .child(legend_dot(palette::green(), t!("probe.map_legend_ok"), cx))
-                            .child(legend_dot(palette::amber(), t!("probe.map_legend_warn"), cx))
+                            .child(legend_dot(
+                                palette::amber(),
+                                t!("probe.map_legend_warn"),
+                                cx,
+                            ))
                             .child(legend_dot(
                                 rgb(0xd0605e).into(),
                                 t!("probe.map_legend_down"),
@@ -1135,41 +1151,44 @@ impl GlobalProbePanel {
             .justify_between()
             .gap_2()
             .flex_wrap()
-            .child(h_flex().items_center().gap_1p5().flex_wrap().children(
-                chips.into_iter().map(|(filter, label)| {
-                    let active = self.region == filter;
-                    let cnt = count_region(filter);
-                    div()
-                        .id(ElementId::Name(format!("probe-region-{filter:?}").into()))
-                        .px_2()
-                        .py(px(3.))
-                        .rounded(px(5.))
-                        .cursor_pointer()
-                        .text_size(px(11.5))
-                        .border_1()
-                        .when(active, |this| {
-                            this.bg(palette::blue().opacity(0.18))
-                                .border_color(palette::blue().opacity(0.6))
-                                .text_color(cx.theme().foreground)
-                                .font_medium()
-                        })
-                        .when(!active, |this| {
-                            this.bg(cx.theme().secondary.opacity(0.4))
-                                .border_color(cx.theme().border)
-                                .text_color(palette::idle(cx))
-                                .hover(|s| {
-                                    s.bg(palette::surface(cx))
-                                        .text_color(cx.theme().foreground)
-                                })
-                        })
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.region = filter;
-                            this.rebuild_table_rows();
-                            cx.notify();
-                        }))
-                        .child(SharedString::from(format!("{label} ({cnt})")))
-                }),
-            ))
+            .child(
+                h_flex()
+                    .items_center()
+                    .gap_1p5()
+                    .flex_wrap()
+                    .children(chips.into_iter().map(|(filter, label)| {
+                        let active = self.region == filter;
+                        let cnt = count_region(filter);
+                        div()
+                            .id(ElementId::Name(format!("probe-region-{filter:?}").into()))
+                            .px_2()
+                            .py(px(3.))
+                            .rounded(px(5.))
+                            .cursor_pointer()
+                            .text_size(px(11.5))
+                            .border_1()
+                            .when(active, |this| {
+                                this.bg(palette::blue().opacity(0.18))
+                                    .border_color(palette::blue().opacity(0.6))
+                                    .text_color(cx.theme().foreground)
+                                    .font_medium()
+                            })
+                            .when(!active, |this| {
+                                this.bg(cx.theme().secondary.opacity(0.4))
+                                    .border_color(cx.theme().border)
+                                    .text_color(palette::idle(cx))
+                                    .hover(|s| {
+                                        s.bg(palette::surface(cx)).text_color(cx.theme().foreground)
+                                    })
+                            })
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.region = filter;
+                                this.rebuild_table_rows();
+                                cx.notify();
+                            }))
+                            .child(SharedString::from(format!("{label} ({cnt})")))
+                    })),
+            )
             .child(
                 h_flex()
                     .items_center()
@@ -1219,11 +1238,7 @@ impl GlobalProbePanel {
             )
     }
 
-    fn render_cards_grid(
-        &self,
-        nodes: &[ProbeNodeSnapshot],
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
+    fn render_cards_grid(&self, nodes: &[ProbeNodeSnapshot], cx: &mut Context<Self>) -> AnyElement {
         if nodes.is_empty() {
             return div()
                 .w_full()
@@ -1302,8 +1317,7 @@ impl GlobalProbePanel {
                 .child(SharedString::from(t!("probe.empty_filtered")))
                 .into_any_element();
         }
-        let rows_height =
-            px((self.table_rows.len().min(12) as f32) * f32::from(TABLE_ROW_HEIGHT));
+        let rows_height = px((self.table_rows.len().min(12) as f32) * f32::from(TABLE_ROW_HEIGHT));
 
         div()
             .w_full()
@@ -1325,17 +1339,63 @@ impl GlobalProbePanel {
                     .border_color(cx.theme().border)
                     .text_size(px(11.))
                     .text_color(palette::idle(cx))
-                    .child(div().flex_1().min_w(px(140.)).child(SharedString::from(t!("probe.col_node"))))
-                    .child(div().w(px(64.)).child(SharedString::from(t!("probe.col_link"))))
-                    .child(div().w(px(84.)).child(SharedString::from(t!("probe.col_rtt"))))
-                    .child(div().w(px(64.)).child(SharedString::from(t!("probe.col_cpu"))))
-                    .child(div().w(px(64.)).child(SharedString::from(t!("probe.col_mem"))))
-                    .child(div().w(px(50.)).child(SharedString::from(t!("probe.col_disk"))))
-                    .child(div().w(px(52.)).child(SharedString::from(t!("probe.col_load"))))
-                    .child(div().w(px(124.)).child(SharedString::from(t!("probe.col_net"))))
-                    .child(div().w(px(68.)).child(SharedString::from(t!("probe.col_boot_total"))))
-                    .child(div().w(px(68.)).child(SharedString::from(t!("probe.col_uptime"))))
-                    .child(div().w(px(76.)).text_right().child(SharedString::from(t!("probe.col_action")))),
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(140.))
+                            .child(SharedString::from(t!("probe.col_node"))),
+                    )
+                    .child(
+                        div()
+                            .w(px(64.))
+                            .child(SharedString::from(t!("probe.col_link"))),
+                    )
+                    .child(
+                        div()
+                            .w(px(84.))
+                            .child(SharedString::from(t!("probe.col_rtt"))),
+                    )
+                    .child(
+                        div()
+                            .w(px(64.))
+                            .child(SharedString::from(t!("probe.col_cpu"))),
+                    )
+                    .child(
+                        div()
+                            .w(px(64.))
+                            .child(SharedString::from(t!("probe.col_mem"))),
+                    )
+                    .child(
+                        div()
+                            .w(px(50.))
+                            .child(SharedString::from(t!("probe.col_disk"))),
+                    )
+                    .child(
+                        div()
+                            .w(px(52.))
+                            .child(SharedString::from(t!("probe.col_load"))),
+                    )
+                    .child(
+                        div()
+                            .w(px(124.))
+                            .child(SharedString::from(t!("probe.col_net"))),
+                    )
+                    .child(
+                        div()
+                            .w(px(68.))
+                            .child(SharedString::from(t!("probe.col_boot_total"))),
+                    )
+                    .child(
+                        div()
+                            .w(px(68.))
+                            .child(SharedString::from(t!("probe.col_uptime"))),
+                    )
+                    .child(
+                        div()
+                            .w(px(76.))
+                            .text_right()
+                            .child(SharedString::from(t!("probe.col_action"))),
+                    ),
             )
             .child(
                 div()
@@ -1363,11 +1423,7 @@ impl GlobalProbePanel {
             .into_any_element()
     }
 
-    fn render_table_row(
-        &self,
-        n: &ProbeNodeSnapshot,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    fn render_table_row(&self, n: &ProbeNodeSnapshot, cx: &mut Context<Self>) -> impl IntoElement {
         let mono = cx.theme().mono_font_family.clone();
         let selected = self.drawer_host_id.as_ref() == Some(&n.host_id);
         let id_select = n.host_id.clone();
@@ -1395,7 +1451,9 @@ impl GlobalProbePanel {
         let boot_total = format_boot_bytes(n.boot_rx_bytes.saturating_add(n.boot_tx_bytes));
 
         h_flex()
-            .id(ElementId::Name(format!("probe-tbl-row-{}", n.host_id).into()))
+            .id(ElementId::Name(
+                format!("probe-tbl-row-{}", n.host_id).into(),
+            ))
             .w_full()
             .h(TABLE_ROW_HEIGHT)
             .px_3()
@@ -1574,10 +1632,17 @@ impl GlobalProbePanel {
                         .icon(AppIcon::Trash)
                         .tooltip(t!("probe.btn_remove_host"))
                         .accessibility_id(t!("probe.btn_remove_host"))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            cx.stop_propagation();
-                            this.remove_host(id_remove.clone(), name_remove.clone(), window, cx);
-                        })),
+                        .on_click(cx.listener(
+                            move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.remove_host(
+                                    id_remove.clone(),
+                                    name_remove.clone(),
+                                    window,
+                                    cx,
+                                );
+                            },
+                        )),
                     ),
             )
             .context_menu(ProbeNodeMenu::items_for(Some(menu_handler)))
@@ -1936,11 +2001,13 @@ impl GlobalProbePanel {
                                                     .font_family(mono.clone())
                                                     .text_xs()
                                                     .font_semibold()
-                                                    .text_color(if m.status == NodeStatus::Offline {
-                                                        rgb(0xd0605e).into()
-                                                    } else {
-                                                        palette::green()
-                                                    })
+                                                    .text_color(
+                                                        if m.status == NodeStatus::Offline {
+                                                            rgb(0xd0605e).into()
+                                                        } else {
+                                                            palette::green()
+                                                        },
+                                                    )
                                                     .child(SharedString::from(format!(
                                                         "{:.2}%",
                                                         m.uptime_percent
@@ -1953,14 +2020,17 @@ impl GlobalProbePanel {
                                                 .ghost()
                                                 .xsmall()
                                                 .icon(AppIcon::Trash)
-                                                .on_click(cx.listener(move |this, _, _, cx| {
-                                                    cx.stop_propagation();
-                                                    let svc = this.service.clone();
-                                                    let del_id = id_del.clone();
-                                                    crate::db::runtime().spawn(async move {
-                                                        let _ = svc.remove_net_probe(&del_id).await;
-                                                    });
-                                                })),
+                                                .on_click(cx.listener(
+                                                    move |this, _, _window, cx| {
+                                                        cx.stop_propagation();
+                                                        let svc = this.service.clone();
+                                                        let del_id = id_del.clone();
+                                                        crate::db::runtime().spawn(async move {
+                                                            let _ =
+                                                                svc.remove_net_probe(&del_id).await;
+                                                        });
+                                                    },
+                                                )),
                                             ),
                                     ),
                             )
@@ -1974,24 +2044,19 @@ impl GlobalProbePanel {
                                     .child(meta),
                             )
                             // 48 格状态条
-                            .child(
-                                h_flex()
-                                    .mt_2()
-                                    .w_full()
-                                    .h(px(16.))
-                                    .gap(px(2.))
-                                    .children((0..24).map(|idx| {
-                                        let offset = m.bars.len().saturating_sub(24);
-                                        let slot = m.bars.get(offset + idx);
-                                        let bar_col = match slot.map(|s| s.state) {
-                                            Some(UptimeSlotState::Ok) => palette::green().opacity(0.85),
-                                            Some(UptimeSlotState::Warn) => palette::amber(),
-                                            Some(UptimeSlotState::Down) => rgb(0xd0605e).into(),
-                                            None => cx.theme().border.opacity(0.45),
-                                        };
-                                        div().flex_1().h_full().rounded(px(2.)).bg(bar_col)
-                                    })),
-                            )
+                            .child(h_flex().mt_2().w_full().h(px(16.)).gap(px(2.)).children(
+                                (0..24).map(|idx| {
+                                    let offset = m.bars.len().saturating_sub(24);
+                                    let slot = m.bars.get(offset + idx);
+                                    let bar_col = match slot.map(|s| s.state) {
+                                        Some(UptimeSlotState::Ok) => palette::green().opacity(0.85),
+                                        Some(UptimeSlotState::Warn) => palette::amber(),
+                                        Some(UptimeSlotState::Down) => rgb(0xd0605e).into(),
+                                        None => cx.theme().border.opacity(0.45),
+                                    };
+                                    div().flex_1().h_full().rounded(px(2.)).bg(bar_col)
+                                }),
+                            ))
                     }))
                     .into_any_element()
             })
@@ -2088,70 +2153,72 @@ impl GlobalProbePanel {
             .border_1()
             .border_color(cx.theme().border)
             .child(
-                h_flex()
-                    .justify_between()
-                    .items_center()
-                    .child(
-                        div()
-                            .min_w_0()
-                            .child(
-                                div()
-                                    .text_xs()
-                                    .font_semibold()
-                                    .text_color(cx.theme().foreground)
-                                    .truncate()
-                                    .child(SharedString::from(format!(
-                                        "{} · {}",
-                                        m.target.name,
-                                        t!("probe.latency_compare_title")
-                                    ))),
-                            )
-                            .child(
-                                div()
-                                    .font_family(mono.clone())
-                                    .text_size(px(11.))
-                                    .text_color(palette::idle(cx))
-                                    .truncate()
-                                    .child(m.target.target.clone()),
-                            ),
-                    ),
-            )
-            // 可点击图例筛选观测点
-            .child(h_flex().flex_wrap().gap_1p5().children(
-                m.series.iter().enumerate().map(|(ix, s)| {
-                    let hidden = self.hidden_vantages.contains(&s.vantage_id);
-                    let col: Hsla = rgb(SERIES_COLORS[ix % SERIES_COLORS.len()]).into();
-                    let vid = s.vantage_id.clone();
-                    let last = s.points.last().copied().unwrap_or(0);
-                    h_flex()
-                        .id(ElementId::Name(format!("probe-leg-{}", s.vantage_id).into()))
-                        .px_2()
-                        .py(px(2.))
-                        .gap_1()
-                        .rounded_full()
-                        .bg(palette::recessed(cx))
-                        .border_1()
-                        .border_color(cx.theme().border)
-                        .items_center()
-                        .cursor_pointer()
-                        .text_size(px(11.))
-                        .when(hidden, |this| this.opacity(0.4))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if !this.hidden_vantages.remove(&vid) {
-                                this.hidden_vantages.insert(vid.clone());
-                            }
-                            cx.notify();
-                        }))
-                        .child(div().size(px(6.)).rounded_full().bg(col))
-                        .child(s.label.clone())
+                h_flex().justify_between().items_center().child(
+                    div()
+                        .min_w_0()
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_semibold()
+                                .text_color(cx.theme().foreground)
+                                .truncate()
+                                .child(SharedString::from(format!(
+                                    "{} · {}",
+                                    m.target.name,
+                                    t!("probe.latency_compare_title")
+                                ))),
+                        )
                         .child(
                             div()
                                 .font_family(mono.clone())
-                                .font_semibold()
-                                .child(SharedString::from(format!("{last}ms"))),
-                        )
-                }),
-            ))
+                                .text_size(px(11.))
+                                .text_color(palette::idle(cx))
+                                .truncate()
+                                .child(m.target.target.clone()),
+                        ),
+                ),
+            )
+            // 可点击图例筛选观测点
+            .child(
+                h_flex()
+                    .flex_wrap()
+                    .gap_1p5()
+                    .children(m.series.iter().enumerate().map(|(ix, s)| {
+                        let hidden = self.hidden_vantages.contains(&s.vantage_id);
+                        let col: Hsla = rgb(SERIES_COLORS[ix % SERIES_COLORS.len()]).into();
+                        let vid = s.vantage_id.clone();
+                        let last = s.points.last().copied().unwrap_or(0);
+                        h_flex()
+                            .id(ElementId::Name(
+                                format!("probe-leg-{}", s.vantage_id).into(),
+                            ))
+                            .px_2()
+                            .py(px(2.))
+                            .gap_1()
+                            .rounded_full()
+                            .bg(palette::recessed(cx))
+                            .border_1()
+                            .border_color(cx.theme().border)
+                            .items_center()
+                            .cursor_pointer()
+                            .text_size(px(11.))
+                            .when(hidden, |this| this.opacity(0.4))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if !this.hidden_vantages.remove(&vid) {
+                                    this.hidden_vantages.insert(vid.clone());
+                                }
+                                cx.notify();
+                            }))
+                            .child(div().size(px(6.)).rounded_full().bg(col))
+                            .child(s.label.clone())
+                            .child(
+                                div()
+                                    .font_family(mono.clone())
+                                    .font_semibold()
+                                    .child(SharedString::from(format!("{last}ms"))),
+                            )
+                    })),
+            )
             .child(
                 div()
                     .w_full()
@@ -2303,13 +2370,15 @@ impl GlobalProbePanel {
                                         ))
                                         .checked(rule.enabled)
                                         .small()
-                                        .on_click(cx.listener(move |this, _, _, _| {
-                                            let svc = this.service.clone();
-                                            let id = rule_id.clone();
-                                            crate::db::runtime().spawn(async move {
-                                                let _ = svc.toggle_alert_rule(&id).await;
-                                            });
-                                        })),
+                                        .on_click(
+                                            cx.listener(move |this, _, _window, _cx| {
+                                                let svc = this.service.clone();
+                                                let id = rule_id.clone();
+                                                crate::db::runtime().spawn(async move {
+                                                    let _ = svc.toggle_alert_rule(&id).await;
+                                                });
+                                            }),
+                                        ),
                                     )
                             })),
                     )
@@ -2784,232 +2853,216 @@ impl GlobalProbePanel {
                     )
                     // 抽屉可滚主体
                     .child(
-                        div()
-                            .flex_1()
-                            .min_h_0()
-                            .overflow_y_scrollbar()
-                            .p_4()
-                            .child(
-                                v_flex()
-                                    .w_full()
-                                    .gap_3()
-                                    // 可选地理机房快速覆盖条
-                                    .when(self.geo_picker_open, |body| {
-                                        let id_auto = id_geo.clone();
-                                        body.child(
-                                            v_flex()
-                                                .p_2p5()
-                                                .gap_1p5()
-                                                .rounded(px(7.))
-                                                .bg(cx.theme().secondary.opacity(0.45))
-                                                .border_1()
-                                                .border_color(cx.theme().border)
-                                                .child(
-                                                    h_flex()
-                                                        .justify_between()
-                                                        .items_center()
-                                                        .text_xs()
-                                                        .child(SharedString::from(t!(
-                                                            "probe.drawer_geo_label"
-                                                        )))
-                                                        .child(
-                                                            Button::new("probe-geo-reset")
-                                                                .ghost()
-                                                                .xsmall()
-                                                                .label(t!("probe.drawer_geo_auto"))
-                                                                .on_click(cx.listener(
-                                                                    move |this, _, window, cx| {
-                                                                        let svc =
-                                                                            this.service.clone();
-                                                                        let id = id_auto.clone();
-                                                                        this.geo_picker_open =
-                                                                            false;
-                                                                        cx.spawn_in(
-                                                                            window,
-                                                                            async move |_, _| {
-                                                                                let _ = svc
-                                                                                    .set_host_geo(
-                                                                                        &id, None,
-                                                                                    )
-                                                                                    .await;
-                                                                            },
-                                                                        )
-                                                                        .detach();
-                                                                        cx.notify();
-                                                                    },
-                                                                )),
-                                                        ),
-                                                )
-                                                .child(h_flex().flex_wrap().gap_1().children(
-                                                    preset_cities().into_iter().enumerate().map(
-                                                        |(ix, geo): (usize, ProbeGeo)| {
-                                                            let id_set = id_geo.clone();
-                                                            let label: SharedString = format!(
-                                                                "{} {}",
-                                                                geo.country_code, geo.city
-                                                            )
-                                                            .into();
-                                                            div()
-                                                                .id(ElementId::Name(
-                                                                    format!("geo-preset-{ix}")
-                                                                        .into(),
-                                                                ))
-                                                                .px_1p5()
-                                                                .py(px(2.))
-                                                                .rounded(px(4.))
-                                                                .bg(palette::recessed(cx))
-                                                                .border_1()
-                                                                .border_color(cx.theme().border)
-                                                                .text_size(px(11.))
-                                                                .cursor_pointer()
-                                                                .hover(|s| {
-                                                                    s.bg(palette::surface(cx))
-                                                                })
-                                                                .on_click(cx.listener(
-                                                                    move |this, _, window, cx| {
-                                                                        let svc =
-                                                                            this.service.clone();
-                                                                        let id = id_set.clone();
-                                                                        let chosen = geo.clone();
-                                                                        this.geo_picker_open =
-                                                                            false;
-                                                                        cx.spawn_in(
-                                                                            window,
-                                                                            async move |_, _| {
-                                                                                let _ = svc
-                                                                                    .set_host_geo(
-                                                                                        &id,
-                                                                                        Some(
-                                                                                            chosen,
-                                                                                        ),
-                                                                                    )
-                                                                                    .await;
-                                                                            },
-                                                                        )
-                                                                        .detach();
-                                                                        cx.notify();
-                                                                    },
-                                                                ))
-                                                                .child(label)
-                                                        },
+                        div().flex_1().min_h_0().overflow_y_scrollbar().p_4().child(
+                            v_flex()
+                                .w_full()
+                                .gap_3()
+                                // 可选地理机房快速覆盖条
+                                .when(self.geo_picker_open, |body| {
+                                    let id_auto = id_geo.clone();
+                                    body.child(
+                                        v_flex()
+                                            .p_2p5()
+                                            .gap_1p5()
+                                            .rounded(px(7.))
+                                            .bg(cx.theme().secondary.opacity(0.45))
+                                            .border_1()
+                                            .border_color(cx.theme().border)
+                                            .child(
+                                                h_flex()
+                                                    .justify_between()
+                                                    .items_center()
+                                                    .text_xs()
+                                                    .child(SharedString::from(t!(
+                                                        "probe.drawer_geo_label"
+                                                    )))
+                                                    .child(
+                                                        Button::new("probe-geo-reset")
+                                                            .ghost()
+                                                            .xsmall()
+                                                            .label(t!("probe.drawer_geo_auto"))
+                                                            .on_click(cx.listener(
+                                                                move |this, _, window, cx| {
+                                                                    let svc = this.service.clone();
+                                                                    let id = id_auto.clone();
+                                                                    this.geo_picker_open = false;
+                                                                    cx.spawn_in(
+                                                                        window,
+                                                                        async move |_, _| {
+                                                                            let _ = svc
+                                                                                .set_host_geo(
+                                                                                    &id, None,
+                                                                                )
+                                                                                .await;
+                                                                        },
+                                                                    )
+                                                                    .detach();
+                                                                    cx.notify();
+                                                                },
+                                                            )),
                                                     ),
+                                            )
+                                            .child(h_flex().flex_wrap().gap_1().children(
+                                                preset_cities().into_iter().enumerate().map(
+                                                    |(ix, geo): (usize, ProbeGeo)| {
+                                                        let id_set = id_geo.clone();
+                                                        let label: SharedString = format!(
+                                                            "{} {}",
+                                                            geo.country_code, geo.city
+                                                        )
+                                                        .into();
+                                                        div()
+                                                            .id(ElementId::Name(
+                                                                format!("geo-preset-{ix}").into(),
+                                                            ))
+                                                            .px_1p5()
+                                                            .py(px(2.))
+                                                            .rounded(px(4.))
+                                                            .bg(palette::recessed(cx))
+                                                            .border_1()
+                                                            .border_color(cx.theme().border)
+                                                            .text_size(px(11.))
+                                                            .cursor_pointer()
+                                                            .hover(|s| s.bg(palette::surface(cx)))
+                                                            .on_click(cx.listener(
+                                                                move |this, _, window, cx| {
+                                                                    let svc = this.service.clone();
+                                                                    let id = id_set.clone();
+                                                                    let chosen = geo.clone();
+                                                                    this.geo_picker_open = false;
+                                                                    cx.spawn_in(
+                                                                        window,
+                                                                        async move |_, _| {
+                                                                            let _ = svc
+                                                                                .set_host_geo(
+                                                                                    &id,
+                                                                                    Some(chosen),
+                                                                                )
+                                                                                .await;
+                                                                        },
+                                                                    )
+                                                                    .detach();
+                                                                    cx.notify();
+                                                                },
+                                                            ))
+                                                            .child(label)
+                                                    },
+                                                ),
+                                            )),
+                                    )
+                                })
+                                // 活跃告警 / 错误横幅
+                                .when_some(n.alert_reason.clone(), |body, reason| {
+                                    let col: Hsla = if n.status == NodeStatus::Offline {
+                                        rgb(0xd0605e).into()
+                                    } else {
+                                        palette::amber()
+                                    };
+                                    body.child(
+                                        div()
+                                            .px_2p5()
+                                            .py_2()
+                                            .rounded(px(6.))
+                                            .bg(col.opacity(0.12))
+                                            .border_1()
+                                            .border_color(col.opacity(0.4))
+                                            .text_xs()
+                                            .text_color(col)
+                                            .child(reason),
+                                    )
+                                })
+                                // 4 格硬件与系统摘要
+                                .child(
+                                    v_flex()
+                                        .gap_1p5()
+                                        .child(
+                                            h_flex()
+                                                .gap_1p5()
+                                                .child(small_kv(
+                                                    t!("probe.drawer_sys_kernel").into(),
+                                                    format!(
+                                                        "{} {}",
+                                                        if n.sysinfo.os.is_empty() {
+                                                            "—"
+                                                        } else {
+                                                            n.sysinfo.os.as_ref()
+                                                        },
+                                                        n.sysinfo
+                                                            .kernel
+                                                            .split('-')
+                                                            .next()
+                                                            .unwrap_or("")
+                                                    )
+                                                    .into(),
+                                                    None,
+                                                    mono.clone(),
+                                                    cx,
+                                                ))
+                                                .child(small_kv(
+                                                    t!("probe.drawer_cpu_spec").into(),
+                                                    if n.sysinfo.cpu_model.is_empty() {
+                                                        format!("{} vCPU", n.sysinfo.vcpu).into()
+                                                    } else {
+                                                        format!(
+                                                            "{}C · {}",
+                                                            n.sysinfo.vcpu, n.sysinfo.cpu_model
+                                                        )
+                                                        .into()
+                                                    },
+                                                    None,
+                                                    mono.clone(),
+                                                    cx,
                                                 )),
                                         )
-                                    })
-                                    // 活跃告警 / 错误横幅
-                                    .when_some(n.alert_reason.clone(), |body, reason| {
-                                        let col: Hsla = if n.status == NodeStatus::Offline {
-                                            rgb(0xd0605e).into()
-                                        } else {
-                                            palette::amber()
-                                        };
-                                        body.child(
-                                            div()
-                                                .px_2p5()
-                                                .py_2()
-                                                .rounded(px(6.))
-                                                .bg(col.opacity(0.12))
-                                                .border_1()
-                                                .border_color(col.opacity(0.4))
-                                                .text_xs()
-                                                .text_color(col)
-                                                .child(reason),
-                                        )
-                                    })
-                                    // 4 格硬件与系统摘要
-                                    .child(
-                                        v_flex()
-                                            .gap_1p5()
-                                            .child(
-                                                h_flex()
-                                                    .gap_1p5()
-                                                    .child(small_kv(
-                                                        t!("probe.drawer_sys_kernel").into(),
-                                                        format!(
-                                                            "{} {}",
-                                                            if n.sysinfo.os.is_empty() {
-                                                                "—"
-                                                            } else {
-                                                                n.sysinfo.os.as_ref()
-                                                            },
-                                                            n.sysinfo
-                                                                .kernel
-                                                                .split('-')
-                                                                .next()
-                                                                .unwrap_or("")
-                                                        )
-                                                        .into(),
-                                                        None,
-                                                        mono.clone(),
-                                                        cx,
-                                                    ))
-                                                    .child(small_kv(
-                                                        t!("probe.drawer_cpu_spec").into(),
-                                                        if n.sysinfo.cpu_model.is_empty() {
-                                                            format!("{} vCPU", n.sysinfo.vcpu)
-                                                                .into()
-                                                        } else {
-                                                            format!(
-                                                                "{}C · {}",
-                                                                n.sysinfo.vcpu,
-                                                                n.sysinfo.cpu_model
-                                                            )
-                                                            .into()
-                                                        },
-                                                        None,
-                                                        mono.clone(),
-                                                        cx,
-                                                    )),
-                                            )
-                                            .child(
-                                                h_flex()
-                                                    .gap_1p5()
-                                                    .child(small_kv(
-                                                        t!("probe.drawer_uptime_load").into(),
-                                                        format!(
-                                                            "{} · {:.2} {:.2}",
-                                                            n.uptime, n.load_avg[0], n.load_avg[1]
-                                                        )
-                                                        .into(),
-                                                        None,
-                                                        mono.clone(),
-                                                        cx,
-                                                    ))
-                                                    .child(small_kv(
-                                                        t!("probe.drawer_rtt_loss").into(),
-                                                        match n.rtt_ms {
-                                                            Some(ms) => format!(
-                                                                "{ms} ms · {:.1}%",
-                                                                n.loss_percent
-                                                            )
-                                                            .into(),
-                                                            None => t!("probe.status_offline")
-                                                                .into(),
-                                                        },
-                                                        Some(probe_rtt_color(n.rtt_ms, cx)),
-                                                        mono.clone(),
-                                                        cx,
-                                                    )),
-                                            ),
-                                    )
-                                    // CPU 面积图 + 每核小进度条
-                                    .child(drawer_chart_card(
-                                        t!("probe.drawer_cpu_trend").into(),
-                                        format!("{:.1}%", n.cpu_percent).into(),
-                                        palette::teal(),
-                                        single_area_chart(
-                                            "drawer-cpu-chart",
-                                            cpu_pts,
-                                            palette::teal(),
-                                            px(58.),
-                                            "%",
-                                        ),
-                                        (!n.cpu_per_core.is_empty()).then(|| {
+                                        .child(
                                             h_flex()
-                                                .mt_2()
-                                                .flex_wrap()
-                                                .gap_1()
-                                                .children(n.cpu_per_core.iter().take(16).enumerate().map(
+                                                .gap_1p5()
+                                                .child(small_kv(
+                                                    t!("probe.drawer_uptime_load").into(),
+                                                    format!(
+                                                        "{} · {:.2} {:.2}",
+                                                        n.uptime, n.load_avg[0], n.load_avg[1]
+                                                    )
+                                                    .into(),
+                                                    None,
+                                                    mono.clone(),
+                                                    cx,
+                                                ))
+                                                .child(small_kv(
+                                                    t!("probe.drawer_rtt_loss").into(),
+                                                    match n.rtt_ms {
+                                                        Some(ms) => format!(
+                                                            "{ms} ms · {:.1}%",
+                                                            n.loss_percent
+                                                        )
+                                                        .into(),
+                                                        None => t!("probe.status_offline").into(),
+                                                    },
+                                                    Some(probe_rtt_color(n.rtt_ms, cx)),
+                                                    mono.clone(),
+                                                    cx,
+                                                )),
+                                        ),
+                                )
+                                // CPU 面积图 + 每核小进度条
+                                .child(drawer_chart_card(
+                                    t!("probe.drawer_cpu_trend").into(),
+                                    format!("{:.1}%", n.cpu_percent).into(),
+                                    palette::teal(),
+                                    single_area_chart(
+                                        "drawer-cpu-chart",
+                                        cpu_pts,
+                                        palette::teal(),
+                                        px(58.),
+                                        "%",
+                                    ),
+                                    (!n.cpu_per_core.is_empty()).then(|| {
+                                        h_flex()
+                                            .mt_2()
+                                            .flex_wrap()
+                                            .gap_1()
+                                            .children(
+                                                n.cpu_per_core.iter().take(16).enumerate().map(
                                                     |(idx, &pct)| {
                                                         div()
                                                             .w(px(96.))
@@ -3048,178 +3101,169 @@ impl GlobalProbePanel {
                                                                     ),
                                                             )
                                                     },
-                                                ))
-                                                .into_any_element()
-                                        }),
-                                        mono.clone(),
-                                        cx,
-                                    ))
-                                    // 内存面积图
-                                    .child(drawer_chart_card(
-                                        t!("probe.drawer_mem_trend").into(),
-                                        format!(
-                                            "{:.1} / {:.1} GB ({:.1}%)",
-                                            n.mem_used_gb, n.mem_total_gb, n.mem_percent
-                                        )
-                                        .into(),
-                                        palette::sky(),
-                                        single_area_chart(
-                                            "drawer-mem-chart",
-                                            mem_pts,
-                                            palette::sky(),
-                                            px(48.),
-                                            "%",
-                                        ),
-                                        None,
-                                        mono.clone(),
-                                        cx,
-                                    ))
-                                    // 双色网络吞吐图
-                                    .child(drawer_chart_card(
-                                        t!("probe.drawer_net_trend").into(),
-                                        format!(
-                                            "↓ {} / ↑ {}",
-                                            format_rate(n.net_in_kbps),
-                                            format_rate(n.net_out_kbps)
-                                        )
-                                        .into(),
-                                        palette::teal(),
-                                        dual_area_chart(
-                                            "drawer-net-chart",
-                                            net_pts,
-                                            palette::teal(),
-                                            palette::sky(),
-                                            px(54.),
-                                        ),
-                                        None,
-                                        mono.clone(),
-                                        cx,
-                                    ))
-                                    // RTT 波动图
-                                    .child(drawer_chart_card(
-                                        t!("probe.drawer_rtt_trend").into(),
-                                        n.rtt_ms
-                                            .map(|ms| format!("{ms} ms"))
-                                            .unwrap_or_else(|| "—".into())
-                                            .into(),
-                                        palette::amber(),
-                                        single_area_chart(
-                                            "drawer-rtt-chart",
-                                            rtt_pts,
-                                            palette::amber(),
-                                            px(44.),
-                                            " ms",
-                                        ),
-                                        None,
-                                        mono.clone(),
-                                        cx,
-                                    ))
-                                    // 磁盘 + 开机累计收发
-                                    .child(
-                                        v_flex()
-                                            .w_full()
-                                            .p_2p5()
-                                            .gap_2p5()
-                                            .rounded(px(8.))
-                                            .bg(cx.theme().secondary.opacity(0.4))
-                                            .border_1()
-                                            .border_color(cx.theme().border)
-                                            .child(
-                                                v_flex()
-                                                    .gap_1()
-                                                    .child(
-                                                        h_flex()
-                                                            .justify_between()
-                                                            .text_xs()
-                                                            .child(SharedString::from(t!(
-                                                                "probe.drawer_disk_usage"
-                                                            )))
-                                                            .child(
-                                                                div()
-                                                                    .font_family(mono.clone())
-                                                                    .child(SharedString::from(
-                                                                        format!(
-                                                                            "{:.0} / {:.0} GB ({:.1}%)",
-                                                                            n.disk_used_gb,
-                                                                            n.disk_total_gb,
-                                                                            n.disk_percent
-                                                                        ),
-                                                                    )),
-                                                            ),
-                                                    )
-                                                    .child(
-                                                        div()
-                                                            .w_full()
-                                                            .h(px(5.))
-                                                            .rounded_full()
-                                                            .bg(palette::recessed(cx))
-                                                            .overflow_hidden()
-                                                            .child(
-                                                                div()
-                                                                    .h_full()
-                                                                    .w(relative(
-                                                                        (n.disk_percent / 100.0)
-                                                                            .clamp(0., 1.),
-                                                                    ))
-                                                                    .rounded_full()
-                                                                    .bg(if n.disk_percent >= 85.0 {
-                                                                        rgb(0xd0605e).into()
-                                                                    } else {
-                                                                        palette::coral()
-                                                                    }),
-                                                            ),
-                                                    ),
+                                                ),
                                             )
-                                            .child(
-                                                v_flex()
-                                                    .gap_1()
-                                                    .child(
-                                                        h_flex()
-                                                            .justify_between()
-                                                            .text_xs()
-                                                            .child(SharedString::from(t!(
-                                                                "probe.drawer_boot_traffic"
-                                                            )))
-                                                            .child(
-                                                                div()
-                                                                    .font_family(mono)
-                                                                    .child(SharedString::from(
-                                                                        format!(
-                                                                            "↓ {} / ↑ {}",
-                                                                            format_boot_bytes(
-                                                                                n.boot_rx_bytes
-                                                                            ),
-                                                                            format_boot_bytes(
-                                                                                n.boot_tx_bytes
-                                                                            )
-                                                                        ),
-                                                                    )),
-                                                            ),
-                                                    )
-                                                    .child(
-                                                        div()
-                                                            .w_full()
-                                                            .h(px(5.))
-                                                            .rounded_full()
-                                                            .bg(palette::recessed(cx))
-                                                            .overflow_hidden()
-                                                            .flex()
-                                                            .child(
-                                                                div()
-                                                                    .h_full()
-                                                                    .w(relative(rx_frac))
-                                                                    .bg(palette::teal()),
-                                                            )
-                                                            .child(
-                                                                div()
-                                                                    .h_full()
-                                                                    .w(relative(1.0 - rx_frac))
-                                                                    .bg(palette::sky()),
-                                                            ),
-                                                    ),
-                                            ),
+                                            .into_any_element()
+                                    }),
+                                    mono.clone(),
+                                    cx,
+                                ))
+                                // 内存面积图
+                                .child(drawer_chart_card(
+                                    t!("probe.drawer_mem_trend").into(),
+                                    format!(
+                                        "{:.1} / {:.1} GB ({:.1}%)",
+                                        n.mem_used_gb, n.mem_total_gb, n.mem_percent
+                                    )
+                                    .into(),
+                                    palette::sky(),
+                                    single_area_chart(
+                                        "drawer-mem-chart",
+                                        mem_pts,
+                                        palette::sky(),
+                                        px(48.),
+                                        "%",
                                     ),
-                            ),
+                                    None,
+                                    mono.clone(),
+                                    cx,
+                                ))
+                                // 双色网络吞吐图
+                                .child(drawer_chart_card(
+                                    t!("probe.drawer_net_trend").into(),
+                                    format!(
+                                        "↓ {} / ↑ {}",
+                                        format_rate(n.net_in_kbps),
+                                        format_rate(n.net_out_kbps)
+                                    )
+                                    .into(),
+                                    palette::teal(),
+                                    dual_area_chart(
+                                        "drawer-net-chart",
+                                        net_pts,
+                                        palette::teal(),
+                                        palette::sky(),
+                                        px(54.),
+                                    ),
+                                    None,
+                                    mono.clone(),
+                                    cx,
+                                ))
+                                // RTT 波动图
+                                .child(drawer_chart_card(
+                                    t!("probe.drawer_rtt_trend").into(),
+                                    n.rtt_ms
+                                        .map(|ms| format!("{ms} ms"))
+                                        .unwrap_or_else(|| "—".into())
+                                        .into(),
+                                    palette::amber(),
+                                    single_area_chart(
+                                        "drawer-rtt-chart",
+                                        rtt_pts,
+                                        palette::amber(),
+                                        px(44.),
+                                        " ms",
+                                    ),
+                                    None,
+                                    mono.clone(),
+                                    cx,
+                                ))
+                                // 磁盘 + 开机累计收发
+                                .child(
+                                    v_flex()
+                                        .w_full()
+                                        .p_2p5()
+                                        .gap_2p5()
+                                        .rounded(px(8.))
+                                        .bg(cx.theme().secondary.opacity(0.4))
+                                        .border_1()
+                                        .border_color(cx.theme().border)
+                                        .child(
+                                            v_flex()
+                                                .gap_1()
+                                                .child(
+                                                    h_flex()
+                                                        .justify_between()
+                                                        .text_xs()
+                                                        .child(SharedString::from(t!(
+                                                            "probe.drawer_disk_usage"
+                                                        )))
+                                                        .child(
+                                                            div().font_family(mono.clone()).child(
+                                                                SharedString::from(format!(
+                                                                    "{:.0} / {:.0} GB ({:.1}%)",
+                                                                    n.disk_used_gb,
+                                                                    n.disk_total_gb,
+                                                                    n.disk_percent
+                                                                )),
+                                                            ),
+                                                        ),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .w_full()
+                                                        .h(px(5.))
+                                                        .rounded_full()
+                                                        .bg(palette::recessed(cx))
+                                                        .overflow_hidden()
+                                                        .child(
+                                                            div()
+                                                                .h_full()
+                                                                .w(relative(
+                                                                    (n.disk_percent / 100.0)
+                                                                        .clamp(0., 1.),
+                                                                ))
+                                                                .rounded_full()
+                                                                .bg(if n.disk_percent >= 85.0 {
+                                                                    rgb(0xd0605e).into()
+                                                                } else {
+                                                                    palette::coral()
+                                                                }),
+                                                        ),
+                                                ),
+                                        )
+                                        .child(
+                                            v_flex()
+                                                .gap_1()
+                                                .child(
+                                                    h_flex()
+                                                        .justify_between()
+                                                        .text_xs()
+                                                        .child(SharedString::from(t!(
+                                                            "probe.drawer_boot_traffic"
+                                                        )))
+                                                        .child(div().font_family(mono).child(
+                                                            SharedString::from(format!(
+                                                                "↓ {} / ↑ {}",
+                                                                format_boot_bytes(n.boot_rx_bytes),
+                                                                format_boot_bytes(n.boot_tx_bytes)
+                                                            )),
+                                                        )),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .w_full()
+                                                        .h(px(5.))
+                                                        .rounded_full()
+                                                        .bg(palette::recessed(cx))
+                                                        .overflow_hidden()
+                                                        .flex()
+                                                        .child(
+                                                            div()
+                                                                .h_full()
+                                                                .w(relative(rx_frac))
+                                                                .bg(palette::teal()),
+                                                        )
+                                                        .child(
+                                                            div()
+                                                                .h_full()
+                                                                .w(relative(1.0 - rx_frac))
+                                                                .bg(palette::sky()),
+                                                        ),
+                                                ),
+                                        ),
+                                ),
+                        ),
                     ),
             )
     }
@@ -3287,11 +3331,7 @@ impl Panel for GlobalProbePanel {
             )
     }
 
-    fn title_suffix(
-        &mut self,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<impl IntoElement> {
+    fn title_suffix(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         Some(super::SessionGroupPanel::tab_bar_create_button(
             cx.entity_id(),
             cx,
@@ -3462,7 +3502,12 @@ fn small_kv(
         .bg(cx.theme().secondary.opacity(0.4))
         .border_1()
         .border_color(cx.theme().border)
-        .child(div().text_size(px(10.5)).text_color(palette::idle(cx)).child(k))
+        .child(
+            div()
+                .text_size(px(10.5))
+                .text_color(palette::idle(cx))
+                .child(k),
+        )
         .child(
             div()
                 .mt(px(1.))

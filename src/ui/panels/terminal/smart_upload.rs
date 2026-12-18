@@ -14,8 +14,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use gpui_kit::{Context, Entity, EntityId, SharedString, Window};
 use gpui_kit::component::WindowExt as _;
+use gpui_kit::{Context, Entity, EntityId, SharedString, Window};
 use rust_i18n::t;
 
 use crate::{
@@ -162,10 +162,7 @@ pub(super) fn cancel_all_uploads(slots: &mut HashMap<EntityId, PaneUploadSlot>) 
 }
 
 /// 取消并清理单个窗格的智能拖入（用于关闭分屏窗格）。
-pub(super) fn cancel_pane_upload(
-    slots: &mut HashMap<EntityId, PaneUploadSlot>,
-    pane_id: EntityId,
-) {
+pub(super) fn cancel_pane_upload(slots: &mut HashMap<EntityId, PaneUploadSlot>, pane_id: EntityId) {
     if let Some(slot) = slots.remove(&pane_id) {
         slot.cancel_now();
     }
@@ -219,35 +216,29 @@ fn start_batch(
     let pane_weak = pane.downgrade();
     cx.spawn_in(window, async move |this, cx| {
         // ── 1. 获取或按需建立文件服务（SFTP / WSL）──────────────────────────
-        let service = match resolve_file_service(
-            &this,
-            &sftp_panel,
-            ssh_handle,
-            epoch,
-            &cancel_flag,
-            cx,
-        )
-        .await
-        {
-            Ok(service) => service,
-            Err(ServiceResolveError::Cancelled) => {
-                finish_cancelled(&this, &pane_weak, pane_id, cx);
-                return;
-            }
-            Err(ServiceResolveError::Failed(reason)) => {
-                let _ = this.update_in(cx, |this, window, cx| {
-                    clear_and_notify_failure(
-                        this,
-                        &pane_weak,
-                        pane_id,
-                        t!("terminal.drop_upload_sftp_failed", error => reason).to_string(),
-                        window,
-                        cx,
-                    );
-                });
-                return;
-            }
-        };
+        let service =
+            match resolve_file_service(&this, &sftp_panel, ssh_handle, epoch, &cancel_flag, cx)
+                .await
+            {
+                Ok(service) => service,
+                Err(ServiceResolveError::Cancelled) => {
+                    finish_cancelled(&this, &pane_weak, pane_id, cx);
+                    return;
+                }
+                Err(ServiceResolveError::Failed(reason)) => {
+                    let _ = this.update_in(cx, |this, window, cx| {
+                        clear_and_notify_failure(
+                            this,
+                            &pane_weak,
+                            pane_id,
+                            t!("terminal.drop_upload_sftp_failed", error => reason).to_string(),
+                            window,
+                            cx,
+                        );
+                    });
+                    return;
+                }
+            };
 
         if cancel_flag.load(Ordering::SeqCst) {
             finish_cancelled(&this, &pane_weak, pane_id, cx);
@@ -544,9 +535,7 @@ async fn resolve_target_directory(
     if cancel_flag.load(Ordering::SeqCst) {
         return Ok(None);
     }
-    home_result
-        .map(Some)
-        .map_err(|error| format!("{error:#}"))
+    home_result.map(Some).map_err(|error| format!("{error:#}"))
 }
 
 fn finish_cancelled(

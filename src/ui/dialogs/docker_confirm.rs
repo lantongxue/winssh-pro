@@ -49,7 +49,11 @@ impl DockerConfirmDialog {
         });
         window.open_dialog(cx, move |modal, _, cx| {
             let confirm_dialog = dialog.clone();
-            let accent = if danger { cx.theme().danger } else { palette::blue() };
+            let accent = if danger {
+                cx.theme().danger
+            } else {
+                palette::blue()
+            };
             modal
                 .w(px(420.))
                 .title(

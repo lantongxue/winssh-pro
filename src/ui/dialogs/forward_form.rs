@@ -151,7 +151,8 @@ impl ForwardFormDialog {
     ) -> Self {
         let existing = editing.as_ref();
         let name = cx.new(|cx| {
-            let input = InputState::new(window, cx).placeholder(t!("port_forward.name_placeholder"));
+            let input =
+                InputState::new(window, cx).placeholder(t!("port_forward.name_placeholder"));
             match existing {
                 Some(rule) => input.default_value(rule.name.clone()),
                 None => input,
@@ -441,11 +442,7 @@ impl Render for ForwardFormDialog {
                                                 .w_full(),
                                         ),
                                     )
-                                    .child(
-                                        div()
-                                            .text_color(cx.theme().muted_foreground)
-                                            .child(":"),
-                                    )
+                                    .child(div().text_color(cx.theme().muted_foreground).child(":"))
                                     .child(
                                         div().w(px(84.)).child(
                                             Input::new(&self.target_port)

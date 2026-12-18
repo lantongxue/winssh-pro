@@ -163,7 +163,12 @@ pub async fn probe_local(
                 Ok(resp) => {
                     let code = resp.status().as_u16();
                     let ok = code < 500;
-                    base(ok, Some(elapsed_ms.max(1)), format!("HTTP {code}"), cert_days)
+                    base(
+                        ok,
+                        Some(elapsed_ms.max(1)),
+                        format!("HTTP {code}"),
+                        cert_days,
+                    )
                 }
                 Err(err) => base(false, None, err.to_string(), cert_days),
             }
@@ -202,8 +207,9 @@ pub async fn probe_local(
             match tokio::time::timeout(PROBE_TIMEOUT, cmd.output()).await {
                 Ok(Ok(out)) if out.status.success() => {
                     let stdout = String::from_utf8_lossy(&out.stdout);
-                    let rtt = parse_ping_rtt_ms(&stdout)
-                        .unwrap_or_else(|| started.elapsed().as_millis().min(u32::MAX as u128) as u32);
+                    let rtt = parse_ping_rtt_ms(&stdout).unwrap_or_else(|| {
+                        started.elapsed().as_millis().min(u32::MAX as u128) as u32
+                    });
                     base(true, Some(rtt.max(1)), "ICMP OK".into(), None)
                 }
                 Ok(Ok(_)) => base(false, None, "ICMP 无应答".into(), None),
@@ -403,10 +409,7 @@ fn sanitize_host_token(host: &str) -> Option<String> {
 }
 
 fn shell_single_quote(input: &str) -> String {
-    let cleaned: String = input
-        .chars()
-        .filter(|c| !c.is_control())
-        .collect();
+    let cleaned: String = input.chars().filter(|c| !c.is_control()).collect();
     format!("'{}'", cleaned.replace('\'', "'\\''"))
 }
 

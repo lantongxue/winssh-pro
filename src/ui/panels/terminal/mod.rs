@@ -89,7 +89,6 @@ use crate::{
         views::{
             CommandHistoryView, DockerView, DockerViewEvent, ForwardsHandler, ForwardsView,
             HistoryRunHandler, SessionTool, ShellIntegrationHandler,
-            open_shell_integration_confirm,
         },
     },
 };
@@ -1148,14 +1147,6 @@ impl TerminalPanel {
             }
             TerminalPaneEvent::OpenFile(link, cwd) => {
                 open_file::open_pane_file(self, pane, link.clone(), cwd.as_deref(), window, cx);
-            }
-            TerminalPaneEvent::RequestShellIntegration => {
-                let pane = pane.downgrade();
-                open_shell_integration_confirm(window, cx, false, move |_, cx| {
-                    if let Some(pane) = pane.upgrade() {
-                        pane.update(cx, |pane, cx| pane.inject_shell_integration_now(cx));
-                    }
-                });
             }
         }
     }
@@ -2863,6 +2854,18 @@ impl Render for TerminalPanel {
                         SessionStatusBar::new(self.telemetry)
                             .host_name(self.host.name.clone())
                             .connected(connected)
+                            .block_counts(
+                                self.active_pane()
+                                    .and_then(|pane| pane.read(cx).block_counts(cx)),
+                            )
+                            .on_toggle_all_blocks(cx.listener(|this, _, window, cx| {
+                                if let Some(pane) = this.active_pane().cloned() {
+                                    pane.update(cx, |pane, cx| {
+                                        pane.toggle_all_blocks(window, cx);
+                                    });
+                                    cx.notify();
+                                }
+                            }))
                             .grid(grid.num_columns(), grid.num_lines()),
                     );
                 // 监控 / 转发 / 历史都搬到右栏去了（见 [`Workspace`]），终端这一侧

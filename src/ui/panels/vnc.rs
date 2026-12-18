@@ -68,9 +68,9 @@ use gpui_kit::{
     App, AppContext as _, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable,
     InteractiveElement as _, IntoElement, KeyDownEvent, KeyUpEvent, Modifiers,
     ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    ParentElement as _, Pixels, Point, Render, RenderImage, ScrollDelta, ScrollHandle,
-    ScrollEvent, SharedString, Size, Styled as _, Subscription, WeakEntity, Window, black,
-    div, prelude::FluentBuilder as _, px,
+    ParentElement as _, Pixels, Point, Render, RenderImage, ScrollDelta, ScrollEvent, ScrollHandle,
+    SharedString, Size, Styled as _, Subscription, WeakEntity, Window, black, div,
+    prelude::FluentBuilder as _, px,
 };
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -977,11 +977,7 @@ impl Panel for VncPanel {
             )
     }
 
-    fn title_suffix(
-        &mut self,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<impl IntoElement> {
+    fn title_suffix(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         Some(super::SessionGroupPanel::tab_bar_create_button(
             cx.entity_id(),
             cx,

@@ -121,7 +121,10 @@ fn effort_pills_toggle_and_apply_presets(cx: &mut gpui_kit::TestAppContext) {
         });
     });
     form.read_with(cx, |form, _| {
-        assert_eq!(form.efforts, vec![ThinkingEffort::Low, ThinkingEffort::High]);
+        assert_eq!(
+            form.efforts,
+            vec![ThinkingEffort::Low, ThinkingEffort::High]
+        );
     });
 
     cx.update(|_, cx| {

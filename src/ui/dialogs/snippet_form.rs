@@ -648,10 +648,12 @@ impl SnippetFormDialog {
                             .child(SharedString::from(format!("{{{{{name}}}}}"))),
                     )
                     .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .child(Input::new(input).small().font_family(cx.theme().mono_font_family.clone()).w_full()),
+                        div().flex_1().min_w_0().child(
+                            Input::new(input)
+                                .small()
+                                .font_family(cx.theme().mono_font_family.clone())
+                                .w_full(),
+                        ),
                     )
                     .into_any_element()
             })

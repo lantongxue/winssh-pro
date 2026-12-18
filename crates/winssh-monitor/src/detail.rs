@@ -514,8 +514,8 @@ impl ProcessDetailCollector {
             100.
         };
         let start_after_boot_secs = latest_stat.start_ticks as f64 / hz;
-        let elapsed_secs = (sample.uptime_secs > 0.)
-            .then(|| (sample.uptime_secs - start_after_boot_secs).max(0.));
+        let elapsed_secs =
+            (sample.uptime_secs > 0.).then(|| (sample.uptime_secs - start_after_boot_secs).max(0.));
         let start_epoch_secs = sample
             .boot_epoch_secs
             .map(|btime| btime.saturating_add(start_after_boot_secs.round() as i64));
@@ -1302,7 +1302,10 @@ pub fn shell_quote(value: &str) -> String {
     if !value.is_empty()
         && value.bytes().all(|b| {
             b.is_ascii_alphanumeric()
-                || matches!(b, b'/' | b'.' | b'_' | b'-' | b'+' | b':' | b'=' | b',' | b'@')
+                || matches!(
+                    b,
+                    b'/' | b'.' | b'_' | b'-' | b'+' | b':' | b'=' | b',' | b'@'
+                )
         })
     {
         return value.to_owned();
@@ -1411,11 +1414,19 @@ fn detect_container_from_cgroup(path: &str) -> Option<ProcessContainerInfo> {
             && let Some(next) = segments.get(ix + 1)
             && is_hex_64(next)
         {
-            return Some(container_from_id(ContainerRuntime::Containerd, next, pod_uid));
+            return Some(container_from_id(
+                ContainerRuntime::Containerd,
+                next,
+                pod_uid,
+            ));
         }
         // Kubernetes 裸 64 位容器 ID 段：`/kubepods/.../pod<uid>/<64hex>`
         if is_kubepods && is_hex_64(seg) {
-            return Some(container_from_id(ContainerRuntime::Kubernetes, seg, pod_uid));
+            return Some(container_from_id(
+                ContainerRuntime::Kubernetes,
+                seg,
+                pod_uid,
+            ));
         }
         // LXC / LXD：`lxc.payload.<name>` 或 `/lxc/<name>`
         if let Some(name) = seg.strip_prefix("lxc.payload.")

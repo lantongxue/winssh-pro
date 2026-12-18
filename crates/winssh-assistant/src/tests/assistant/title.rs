@@ -24,8 +24,7 @@ fn sanitize_title_strips_quotes_markdown_prefixes_and_punctuation() {
 #[test]
 fn sanitize_title_drops_leaked_think_blocks_and_empty_text() {
     assert_eq!(
-        sanitize_title("<think>用户在问磁盘空间，总结一下</think>\n清理根分区磁盘空间")
-            .as_deref(),
+        sanitize_title("<think>用户在问磁盘空间，总结一下</think>\n清理根分区磁盘空间").as_deref(),
         Some("清理根分区磁盘空间")
     );
     assert_eq!(sanitize_title("<think>只有思考没有正文</think>"), None);

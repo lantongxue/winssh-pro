@@ -71,8 +71,7 @@ pub struct SessionGroupCreateRequest {
     pub broadcast: bool,
 }
 
-pub type SessionGroupCreateHandler =
-    Rc<dyn Fn(SessionGroupCreateRequest, &mut Window, &mut App)>;
+pub type SessionGroupCreateHandler = Rc<dyn Fn(SessionGroupCreateRequest, &mut Window, &mut App)>;
 pub type SessionGroupRenameHandler = Rc<dyn Fn(SharedString, &mut Window, &mut App)>;
 
 /// 新建 SSH 会话组弹窗内容视图。
@@ -121,8 +120,7 @@ impl SessionGroupDialog {
 
         let dialog = cx.new(|cx| Self {
             name_input: cx.new(|cx| {
-                InputState::new(window, cx)
-                    .placeholder(t!("session_group.dialog_name_placeholder"))
+                InputState::new(window, cx).placeholder(t!("session_group.dialog_name_placeholder"))
             }),
             candidates,
             selected,
@@ -226,8 +224,8 @@ impl SessionGroupDialog {
         cx: &mut App,
     ) {
         let input = cx.new(|cx| {
-            let state = InputState::new(window, cx)
-                .placeholder(t!("session_group.rename_placeholder"));
+            let state =
+                InputState::new(window, cx).placeholder(t!("session_group.rename_placeholder"));
             if current.is_empty() {
                 state
             } else {
@@ -290,7 +288,10 @@ impl SessionGroupDialog {
         cx.notify();
     }
 
-    fn build_request(&self, cx: &App) -> Option<(SessionGroupCreateRequest, SessionGroupCreateHandler)> {
+    fn build_request(
+        &self,
+        cx: &App,
+    ) -> Option<(SessionGroupCreateRequest, SessionGroupCreateHandler)> {
         if self.selected.is_empty() {
             return None;
         }

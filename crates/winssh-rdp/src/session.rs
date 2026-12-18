@@ -102,9 +102,7 @@ use ironrdp_pdu::rdp::headers::{ShareControlHeader, ShareControlPdu, ShareDataPd
 use ironrdp_pdu::surface_commands::FrameAction;
 use ironrdp_pdu::{Action, PduResult, mcs, x224::X224};
 use ironrdp_rdpdr::{NoopRdpdrBackend, Rdpdr};
-use ironrdp_rdpsnd::client::{
-    DVC_CHANNEL_NAME, LOSSY_DVC_CHANNEL_NAME, Rdpsnd, RdpsndDvcState,
-};
+use ironrdp_rdpsnd::client::{DVC_CHANNEL_NAME, LOSSY_DVC_CHANNEL_NAME, Rdpsnd, RdpsndDvcState};
 use ironrdp_session::image::DecodedImage;
 use ironrdp_session::{
     ActiveStage, ActiveStageBuilder, ActiveStageOutput, GracefulDisconnectReason,
@@ -484,23 +482,23 @@ impl GfxHandler {
 }
 
 impl GraphicsPipelineHandler for GfxHandler {
-fn on_capabilities_confirmed(&mut self, caps: &CapabilitySet) {
-log::warn!("RDP: GFX 能力协商完成：{caps:?}");
-}
+    fn on_capabilities_confirmed(&mut self, caps: &CapabilitySet) {
+        log::warn!("RDP: GFX 能力协商完成：{caps:?}");
+    }
 
-fn on_bitmap_updated(&mut self, update: &BitmapUpdate) {
-if !self
-.logged_first_decode
-.swap(true, std::sync::atomic::Ordering::Relaxed)
-{
-log::warn!(
-"RDP: GFX 首帧解码到达（codec={:?}, {}×{}）——硬解路径已激活",
-update.codec_id,
-update.width,
-update.height
-);
-}
-}
+    fn on_bitmap_updated(&mut self, update: &BitmapUpdate) {
+        if !self
+            .logged_first_decode
+            .swap(true, std::sync::atomic::Ordering::Relaxed)
+        {
+            log::warn!(
+                "RDP: GFX 首帧解码到达（codec={:?}, {}×{}）——硬解路径已激活",
+                update.codec_id,
+                update.width,
+                update.height
+            );
+        }
+    }
 }
 
 /// 平台的 H.264 解码器：macOS 用 VideoToolbox，Windows 用 Media Foundation，
@@ -1318,8 +1316,16 @@ fn process_graphics_frame(
         prof.bytes += packet.1.len() as u64;
     }
     let result = process_graphics_frame_inner(
-        active_stage, image, fastpath, pointers, presentation, tiles, packet, events_tx,
-        share_ids, prof,
+        active_stage,
+        image,
+        fastpath,
+        pointers,
+        presentation,
+        tiles,
+        packet,
+        events_tx,
+        share_ids,
+        prof,
     );
     if let Some(start) = start {
         prof.graphics_ns += start.elapsed().as_nanos() as u64;
@@ -1370,9 +1376,15 @@ fn process_graphics_frame_inner(
             // 就退回定时截帧。Bitmap/SlowPath 更新不受 Surface 帧模式限制。
             presentation.open = true;
         }
-        for output in
-            process_complete_update(active_stage, image, code, data, share_ids.0, share_ids.1, prof)?
-        {
+        for output in process_complete_update(
+            active_stage,
+            image,
+            code,
+            data,
+            share_ids.0,
+            share_ids.1,
+            prof,
+        )? {
             match output {
                 ActiveStageOutput::GraphicsUpdate(rect) => {
                     // IronRDP 对纯帧标记也返回空损伤，不能因此复制整屏。

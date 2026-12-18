@@ -110,7 +110,10 @@ fn try_lock(path: &Path) -> Result<Option<File>> {
         // 不是"被别人占着"而是锁这件事本身做不了（文件系统不支持之类）：
         // 放行，让用户先用上，而不是卡在启动上谁也开不了。
         Err(std::fs::TryLockError::Error(error)) => {
-            log::warn!("锁文件上不了锁，这次启动不做互斥（{}）：{error}", path.display());
+            log::warn!(
+                "锁文件上不了锁，这次启动不做互斥（{}）：{error}",
+                path.display()
+            );
             Ok(Some(file))
         }
     }
@@ -118,7 +121,8 @@ fn try_lock(path: &Path) -> Result<Option<File>> {
 
 /// 主实例开唤醒口：在回环上要一个临时端口，写进端口文件，起线程等人敲门。
 fn listen(port_path: &Path) -> Result<UnboundedReceiver<()>> {
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).context("在 127.0.0.1 上开监听失败")?;
+    let listener =
+        TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).context("在 127.0.0.1 上开监听失败")?;
     let port = listener.local_addr()?.port();
     std::fs::write(port_path, format!("{port}\n"))
         .with_context(|| format!("写端口文件失败：{}", port_path.display()))?;

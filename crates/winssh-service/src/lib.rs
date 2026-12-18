@@ -13,16 +13,16 @@ pub use winssh_domain::{
     ui_logo, ui_theme, update,
 };
 // `crate::vnc` / `crate::rdp` 在服务层只用作连接设置的编解码（都在领域的 settings 里）。
-pub use winssh_domain::settings::{rdp, vnc};
+use winssh_assistant as assistant;
 pub use winssh_backup as backup;
 pub use winssh_clash as clash;
 pub use winssh_db as db;
 pub use winssh_desktop as desktop;
 pub use winssh_docker as docker;
+pub use winssh_domain::settings::{rdp, vnc};
 pub use winssh_easytier as easytier;
 pub use winssh_ftp as ftp;
 pub use winssh_localfs as localfs;
-pub use winssh_wslfs as wslfs;
 pub use winssh_monitor as monitor;
 pub use winssh_netstats as netstats;
 pub use winssh_probe as probe;
@@ -34,10 +34,10 @@ pub use winssh_sftp as sftp;
 pub use winssh_ssh as ssh;
 pub use winssh_telnet as telnet;
 pub use winssh_terminal as terminal;
-pub use winssh_webdav as webdav;
-pub use winssh_zmodem as zmodem;
 pub use winssh_updater as updater;
-use winssh_assistant as assistant;
+pub use winssh_webdav as webdav;
+pub use winssh_wslfs as wslfs;
+pub use winssh_zmodem as zmodem;
 
 // 面向用户的文案走多语言查表，`t!` 展开成本 crate 的 `_rust_i18n_t!`；
 // `../../locales` 相对本 crate 的 CARGO_MANIFEST_DIR 指回仓库根。
@@ -66,8 +66,8 @@ pub mod serial_service;
 pub mod setting_service;
 pub mod sftp_service;
 pub mod snippet_service;
-pub mod sudo_auth;
 pub mod ssh_service;
+pub mod sudo_auth;
 pub mod telnet_service;
 pub mod trusted_host_service;
 pub mod update_service;
@@ -96,8 +96,8 @@ pub use sftp_service::{
     TransferJob,
 };
 pub use snippet_service::SnippetService;
-pub use sudo_auth::{SudoAsk, SudoPrompt, sftp_launch};
 pub use ssh_service::SshService;
+pub use sudo_auth::{SudoAsk, SudoPrompt, sftp_launch};
 pub use telnet_service::TelnetService;
 pub use trusted_host_service::TrustedHostService;
 pub use update_service::UpdateService;

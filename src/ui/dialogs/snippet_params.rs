@@ -221,7 +221,11 @@ impl Render for SnippetParamsDialog {
                             .text_color(palette::teal())
                             .child(SharedString::from(format!("{{{{{name}}}}}"))),
                     )
-                    .child(Input::new(input).font_family(cx.theme().mono_font_family.clone()).w_full())
+                    .child(
+                        Input::new(input)
+                            .font_family(cx.theme().mono_font_family.clone())
+                            .w_full(),
+                    )
                     .into_any_element()
             })
             .collect();

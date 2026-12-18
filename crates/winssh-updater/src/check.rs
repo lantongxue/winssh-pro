@@ -140,10 +140,7 @@ pub async fn check(current: &str) -> Result<Option<AvailableUpdate>> {
     if !status.is_success() {
         bail!("更新检查接口返回 HTTP {status}");
     }
-    let body = response
-        .bytes()
-        .await
-        .context("读取更新检查接口响应失败")?;
+    let body = response.bytes().await.context("读取更新检查接口响应失败")?;
     let parsed: Response =
         serde_json::from_slice(&body).context("更新检查接口返回了无法解析的 JSON")?;
     if !parsed.update_available {
@@ -153,10 +150,7 @@ pub async fn check(current: &str) -> Result<Option<AvailableUpdate>> {
         bail!("更新检查接口说有新版本，却没给版本号");
     }
 
-    let latest = parsed
-        .latest
-        .trim_start_matches('v')
-        .to_owned();
+    let latest = parsed.latest.trim_start_matches('v').to_owned();
     // 服务端已经比较过，这里再比一次只是防御：接口缓存过期时可能把旧版本
     // 当成"最新"返回。
     let latest_version = super::semver::Version::parse(&latest)

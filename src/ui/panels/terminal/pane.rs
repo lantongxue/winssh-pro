@@ -23,30 +23,27 @@ use std::{
     path::PathBuf,
     rc::Rc,
     sync::{Arc, Mutex},
-    time::Duration,
 };
 
 use alacritty_terminal::{index::Direction, selection::SelectionType};
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, IconName, Selectable as _, Sizable as _,
-    StyledExt as _, VirtualListScrollHandle,
+    StyledExt as _,
     button::{Button, ButtonVariants as _},
-    dialog::DialogButtonProps,
     h_flex,
     input::{Input, InputEvent, InputState},
     menu::ContextMenuExt as _,
     progress::Progress,
     scroll::Scrollbar,
-    v_flex, v_virtual_list,
-    WindowExt as _,
+    v_flex,
 };
 use gpui_kit::{
     App, AppContext as _, Bounds, ClipboardItem, Context, Entity, EventEmitter, ExternalPaths,
     FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, Keystroke,
     ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
-    ParentElement as _, Pixels, Point, Render, ScrollDelta, ScrollEvent, ScrollStrategy,
-    SharedString, Size, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
-    actions, canvas, div, prelude::FluentBuilder as _, px,
+    ParentElement as _, Pixels, Point, Render, ScrollDelta, ScrollEvent, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, actions, canvas, div,
+    prelude::FluentBuilder as _, px,
 };
 
 use crate::{
@@ -56,22 +53,15 @@ use crate::{
     sftp::human_size,
     ssh::SshSession,
     terminal::{
-        CommandBlock, Emulator, EmulatorEvent, FileLink, GridPoint, LinkMatch, LinkTarget,
-        SearchQuery, TerminalBounds, cursor, cwd, font, links,
+        Emulator, EmulatorEvent, FileLink, GridPoint, LinkMatch, LinkTarget, SearchQuery,
+        TerminalBounds, cursor, cwd, font, links,
         right_click::{self, RightClickMode},
         rows_under_the_bar, shell_integration, smart_drop,
     },
     trusted_host::{HostKeyInfo, TrustPolicy},
     ui::{
-        cards::{
-            BlockPalette, BlockRow, CommandBlockAction, CommandBlockActionHandler,
-            CommandBlockCard, CommandBlockLinkHandler, flatten_blocks,
-        },
         dialogs::{HostTrustDialog, TrustDecision, TrustDecisionHandler},
-        elements::{
-            GridSlice, HoverLink, TerminalGridElement, cell_at, cell_at_sliced, point_at,
-            point_at_sliced,
-        },
+        elements::{GridBlockAction, HoverLink, TerminalGridElement, cell_at, point_at},
         menus::{TerminalAction, TerminalActionHandler, TerminalMenu, terminal_menu_allowed},
         panels::{DraggedLocalEntries, DraggedRemoteEntries},
         theme::{AppIcon, ansi, palette},
@@ -116,8 +106,6 @@ const SCROLL_LINES: f32 = 3.;
 /// 行高是字号的几倍。1.4 是终端里读长输出比较舒服的一档：再紧下划线会贴住
 /// 下一行，再松一屏就装不下几行了。
 const LINE_HEIGHT: f32 = 1.4;
-/// 复制按钮从勾号恢复为复制图标前保持反馈的时长。
-const COPY_FEEDBACK_DURATION: Duration = Duration::from_millis(1_200);
 
 /// 双击算"选一个词"、三击算"选一行"的击数门槛。
 const DOUBLE_CLICK: usize = 2;
@@ -285,52 +273,6 @@ pub enum TerminalPaneEvent {
     /// 用户按住 Ctrl/Cmd 点击了终端里的文件路径（可附带行号/列号），
     /// 需要宿主用内置编辑器打开并定位到目标行。
     OpenFile(FileLink, Option<SharedString>),
-    /// 请求在当前窗格临时安装 OSC 133 集成（不会保存到主机配置）。
-    RequestShellIntegration,
-}
-
-struct BlockViewState {
-    collapsed: HashSet<u64>,
-    scroll: VirtualListScrollHandle,
-    copied: Option<u64>,
-    copied_epoch: u64,
-    /// 最近一次扁平化用的不可变命令块快照。虚拟列表每帧只克隆这几个 `Rc`，
-    /// 不在滚轮、选区或光标闪烁时重新克隆整段历史。
-    blocks: Rc<Vec<CommandBlock>>,
-    blocks_version: Option<u64>,
-    /// 由 [`flatten_blocks`] 算出的虚拟列表行与每行高度。只有区块代次、折叠集合
-    /// 或行高变了才重建；滚动与复制按钮每帧只克隆 `Rc`，不重新展平整段历史。
-    rows: Rc<Vec<BlockRow>>,
-    row_sizes: Rc<Vec<Size<Pixels>>>,
-    flattened_version: Option<u64>,
-    flattened_line_height: Option<Pixels>,
-    /// 列表已完成上一帧排版后要滚到最新块。
-    pending_follow_latest: bool,
-}
-
-impl Default for BlockViewState {
-    fn default() -> Self {
-        Self {
-            collapsed: HashSet::new(),
-            scroll: VirtualListScrollHandle::new(),
-            copied: None,
-            copied_epoch: 0,
-            blocks: Rc::new(Vec::new()),
-            blocks_version: None,
-            rows: Rc::new(Vec::new()),
-            row_sizes: Rc::new(Vec::new()),
-            flattened_version: None,
-            flattened_line_height: None,
-            pending_follow_latest: true,
-        }
-    }
-}
-
-/// 虚拟列表当前是不是贴在底部。GPUI 的 `offset` 向下滚是负数，而 `max_offset`
-/// 是正的滚动距离；两者相加落到 0 附近就是贴底，按 2px 容差判断。用户主动
-/// 往上翻看旧输出时，新块完成不能把视口硬拽回底部。
-fn block_history_at_bottom(scroll: &VirtualListScrollHandle) -> bool {
-    scroll.offset().y + scroll.max_offset().y <= px(2.)
 }
 
 pub struct TerminalPane {
@@ -381,6 +323,8 @@ pub struct TerminalPane {
     /// 这是安全的：那个元素在 `window.defer` 里才建菜单，那时候整轮鼠标派发
     /// 已经走完了。
     context_menu_allowed: bool,
+    /// 在右键按下时定位命令块。菜单打开后输出仍可能滚动，不能再用原行号查找。
+    context_menu_block: Option<(u64, bool)>,
     /// 光标这一帧画不画。闪烁开着时由计时器 530ms 翻一次，每次按键重置为
     /// `true`（用户看到的行为是"打字时光标常亮，停下来才闪"）。
     cursor_visible: bool,
@@ -399,14 +343,19 @@ pub struct TerminalPane {
     /// 当前是否处于 Ctrl/Cmd 按下态（用于判断修饰键翻面时重算 `hover_link`）。
     link_armed: bool,
     /// 已经向开启了鼠标模式的远端程序报过按下、尚未报松开的那个键。
-    /// 指针随后拖进命令块历史时仍要把它收尾，避免远端一直以为键按着。
+    /// 即使指针移出网格或中途按住 Shift，也要向对端补报对应的松开事件。
     reported_mouse_buttons: HashSet<MouseButton>,
     /// 本窗格是否启用文件路径点击打开（SSH / WSL / 本机 Shell 开启；Telnet / 串口 /
     /// 容器内嵌终端关闭，避免路径高亮却无法通过宿主文件通道打开）。
     file_links_enabled: bool,
-    /// 每个窗格独立切换。普通终端不建虚拟列表，也不捕获命令输出。
-    block_view: Option<BlockViewState>,
-    grid_slice: Option<GridSlice>,
+    /// 每个窗格独立切换，重连后沿用当前窗格的命令折叠设置。
+    block_mode: bool,
+    /// 当前指针悬停的命令块 id（每帧最多 1 枚，不触发多余重绘）。
+    hovered_block: Option<u64>,
+    /// 刚刚触发复制的命令块 id，用于短暂展示绿色打勾反馈。
+    copied_block: Option<u64>,
+    /// 递增代次：连续复制不同块时避免旧计时器把新块的反馈清掉。
+    copied_block_epoch: u64,
     /// 会话组挂载的输入拦截器（仅在加入会话组且需要防误触拦截时有值）。
     input_guard: Option<InputInterceptor>,
     /// 嵌入会话组圆角卡片时用于对齐卡片内底圆角（GPUI `overflow_hidden` 仅做矩形裁剪）。
@@ -445,6 +394,7 @@ impl TerminalPane {
                 _search_sub: None,
                 last_query: SearchQuery::default(),
                 context_menu_allowed: true,
+                context_menu_block: None,
                 cursor_visible: true,
                 preedit: SharedString::default(),
                 ime_anchor: None,
@@ -454,8 +404,10 @@ impl TerminalPane {
                 link_armed: false,
                 reported_mouse_buttons: HashSet::new(),
                 file_links_enabled,
-                block_view: crate::terminal::block_mode::global().then(BlockViewState::default),
-                grid_slice: None,
+                block_mode: crate::terminal::block_mode::global(),
+                hovered_block: None,
+                copied_block: None,
+                copied_block_epoch: 0,
                 input_guard: None,
                 rounded_bottom: None,
                 focus_handle,
@@ -1105,16 +1057,13 @@ impl TerminalPane {
     }
 
     fn attach_emulator(&self, emulator: &Entity<Emulator>, cx: &mut Context<Self>) {
-        // 新窗格一上来就开着命令块视图时，内核的捕获开关必须同步打开。
-        // 只在 `toggle_block_mode` 里改会让“默认开启命令块模式”只画出空壳，
-        // 命令执行完也拿不到任何区块。
-        if self.block_view.is_some() {
-            emulator.update(cx, |emulator, cx| emulator.set_block_mode(true, cx));
-        }
+        emulator.update(cx, |emulator, cx| {
+            emulator.set_block_mode(self.block_mode, cx)
+        });
         cx.observe(emulator, |_, _, cx| cx.notify()).detach();
         cx.subscribe(
             emulator,
-            |this, emulator, event: &EmulatorEvent, cx| match event {
+            |_, emulator, event: &EmulatorEvent, cx| match event {
                 EmulatorEvent::TitleChanged | EmulatorEvent::CwdChanged | EmulatorEvent::Exited => {
                     // 标题或 OSC 7 目录变了，信息栏与拖放浮层跟着走；退出了则是连接点
                     // 该灭。两件事都在标签页那层画，所以要报上去。
@@ -1129,17 +1078,6 @@ impl TerminalPane {
                     }
                 }
                 EmulatorEvent::Bell => {}
-                EmulatorEvent::BlocksChanged => {
-                    if let Some(view) = this.block_view.as_mut() {
-                        view.flattened_version = None;
-                        // 事件到达时旧列表还停在上一帧的边界：此刻贴底说明用户正在看
-                        // 最新内容，等新块排版完再跟到底；往上翻历史时不抢视口。
-                        if block_history_at_bottom(&view.scroll) {
-                            view.pending_follow_latest = true;
-                        }
-                    }
-                    cx.notify();
-                }
                 EmulatorEvent::ZmodemOffer => {
                     // 开确认框要窗口，交给面板那层。
                     cx.emit(TerminalPaneEvent::ZmodemOffer);
@@ -1442,36 +1380,113 @@ impl TerminalPane {
         self.file_links_enabled = enabled;
     }
 
-    /// 当前窗格是否进入命令块视图。
+    /// 当前窗格是否允许折叠命令输出。
     pub fn block_mode(&self) -> bool {
-        self.block_view.is_some()
+        self.block_mode
     }
 
-    /// 开关命令块视图与内核捕获。捕获开关单独下沉到 Emulator，关闭时保留已完成区块。
     pub fn toggle_block_mode(&mut self, cx: &mut Context<Self>) {
-        let enabled = self.block_view.is_none();
-        if enabled {
-            self.block_view = Some(BlockViewState::default());
-        } else {
-            self.block_view = None;
-            self.clear_hover_link(cx);
-        }
-        if let Some(emulator) = self.emulator.clone() {
-            emulator.update(cx, |emulator, cx| emulator.set_block_mode(enabled, cx));
+        self.block_mode = !self.block_mode;
+        self.hovered_block = None;
+        self.copied_block = None;
+        self.clear_hover_link(cx);
+        if let Some(emulator) = &self.emulator {
+            emulator.update(cx, |emulator, cx| {
+                emulator.set_block_mode(self.block_mode, cx)
+            });
         }
         cx.notify();
     }
 
-    /// 临时安装 Shell 集成，不改主机配置。
-    pub fn inject_shell_integration_now(&mut self, cx: &mut Context<Self>) {
-        if self.connected(cx) {
-            self.install_shell_integration(cx);
+    /// 当前已完成命令块的 `(总数, 已折叠数)`；关闭命令块模式或暂无块时为 `None`。
+    pub fn block_counts(&self, cx: &App) -> Option<(usize, usize)> {
+        if !self.block_mode {
+            return None;
         }
+        let (total, collapsed) = self.emulator.as_ref()?.read(cx).block_counts();
+        (total > 0).then_some((total, collapsed))
     }
 
-    fn interrupt_command(&mut self, cx: &mut Context<Self>) {
-        if let Some(emulator) = self.emulator.clone() {
-            emulator.update(cx, |emulator, cx| emulator.input(vec![3u8], cx));
+    /// 一键折叠或展开全部命令块（只要还有展开的块就全部折叠，否则全部展开）。
+    pub fn toggle_all_blocks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(emulator) = self.emulator.clone() else {
+            return;
+        };
+        let (total, collapsed) = emulator.read(cx).block_counts();
+        if total == 0 {
+            return;
+        }
+        let target_collapsed = collapsed < total;
+        self.clear_hover_link(cx);
+        emulator.update(cx, |em, cx| em.fold_all(target_collapsed, cx));
+        cx.focus_self(window);
+    }
+
+    fn copy_block_with_feedback(
+        &mut self,
+        id: u64,
+        include_command: bool,
+        include_output: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(emulator) = self.emulator.as_ref() else {
+            return;
+        };
+        if let Some(text) = emulator
+            .read(cx)
+            .copy_block(id, include_command, include_output)
+        {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+            self.copied_block = Some(id);
+            self.copied_block_epoch = self.copied_block_epoch.wrapping_add(1);
+            let epoch = self.copied_block_epoch;
+            cx.notify();
+            cx.spawn(async move |this, cx| {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(1100))
+                    .await;
+                let _ = this.update(cx, |pane, cx| {
+                    if pane.copied_block_epoch == epoch {
+                        pane.copied_block = None;
+                        cx.notify();
+                    }
+                });
+            })
+            .detach();
+        }
+        cx.focus_self(window);
+    }
+
+    fn on_grid_block_action(
+        &mut self,
+        action: GridBlockAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(emulator) = self.emulator.clone() else {
+            return;
+        };
+        match action {
+            GridBlockAction::ToggleFold(id) => {
+                self.clear_hover_link(cx);
+                emulator.update(cx, |em, cx| em.toggle_fold(id, cx));
+                cx.focus_self(window);
+            }
+            GridBlockAction::CopyOutput(id) => {
+                self.copy_block_with_feedback(id, false, true, window, cx);
+            }
+            GridBlockAction::CopyCommand(id) => {
+                self.copy_block_with_feedback(id, true, false, window, cx);
+            }
+            GridBlockAction::CopyBoth(id) => {
+                self.copy_block_with_feedback(id, true, true, window, cx);
+            }
+            GridBlockAction::ScrollToBlock(id) => {
+                self.clear_hover_link(cx);
+                emulator.update(cx, |em, cx| em.scroll_to_block(id, cx));
+                cx.focus_self(window);
+            }
         }
     }
 
@@ -1827,14 +1842,6 @@ impl TerminalPane {
         let Some(emulator) = self.emulator.clone() else {
             return;
         };
-        // 命令块模式下，滚动指针在历史列表里时由虚拟列表自己滚；底层实时终端
-        // 只占最下方一块切片，不该跟着翻回卷区。这里仍重绘一次，好让“回到最新”
-        // 按钮跟列表是否离开底部同步。
-        if self.pointer_in_block_history(event.position, cx) {
-            self.clear_hover_link(cx);
-            cx.notify();
-            return;
-        }
 
         let lines = match event.delta {
             // 像素滚动（触控板）按行高折算，触控板才滚得跟内容一样顺。
@@ -1883,9 +1890,6 @@ impl TerminalPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.pointer_in_block_history(event.position, cx) {
-            return;
-        }
         // 点一下终端就把焦点收回来，否则焦点还在侧边栏或按钮上，Tab 会跑去切焦点而不是进终端。
         // 分屏之后这一下还兼作"切换活动窗格"：点哪一半，上下两条 chrome 就说哪一半的事。
         cx.focus_self(window);
@@ -1899,6 +1903,14 @@ impl TerminalPane {
             self.context_menu_allowed =
                 terminal_menu_allowed(self.mouse_mode(cx), event.modifiers.shift)
                     && right_click::global() == RightClickMode::Menu;
+            self.context_menu_block = if self.context_menu_allowed && self.block_mode {
+                let (point, _) = self.point_at(event.position, cx);
+                self.emulator
+                    .as_ref()
+                    .and_then(|em| em.read(cx).fold_at(point.line))
+            } else {
+                None
+            };
         }
 
         let Some(emulator) = self.emulator.clone() else {
@@ -1940,7 +1952,10 @@ impl TerminalPane {
             if let Some(m) = matched {
                 match m.target {
                     LinkTarget::Url(url) => cx.open_url(&url),
-                    LinkTarget::File(file) => cx.emit(TerminalPaneEvent::OpenFile(file, None)),
+                    LinkTarget::File(file) => {
+                        let cwd = emulator.read(cx).block_cwd_at(point.line);
+                        cx.emit(TerminalPaneEvent::OpenFile(file, cwd));
+                    }
                 }
                 cx.stop_propagation();
                 return;
@@ -1978,12 +1993,6 @@ impl TerminalPane {
         let Some(emulator) = self.emulator.clone() else {
             return;
         };
-        if self.pointer_in_block_history(event.position, cx)
-            && self.reported_mouse_buttons.is_empty()
-        {
-            self.clear_hover_link(cx);
-            return;
-        }
 
         // 报给对端的那一路不看 `selecting`：没按键的悬停也要报（`MOUSE_MOTION`，
         // btop 的行高亮靠它），过滤留给模拟器 —— 只有对端确实要，它才发。
@@ -1997,10 +2006,9 @@ impl TerminalPane {
             });
         }
 
-        // URL / 文件路径悬停检测：只在按住 Ctrl/Cmd 且未拖选、未上报鼠标时才解析并高亮。
-        // 不按修饰键时只记下当前格子（零快照拷贝、零解析），等按下修饰键那一刻由
-        // `on_modifiers_changed` 立即点亮下划线。
+        // URL / 文件路径悬停检测与命令块悬停高亮：只在未拖选、未上报鼠标时更新。
         let armed = event.modifiers.secondary(cx);
+        let mut needs_notify = false;
         if !self.selecting && !self.reports_mouse(event.modifiers.shift, cx) {
             let (point, _) = self.point_at(event.position, cx);
             let cell_changed = self.last_hover_cell != Some(point);
@@ -2013,17 +2021,34 @@ impl TerminalPane {
                         links::link_at(emulator.read(cx).content(), point, self.file_links_enabled);
                     if new_link != self.hover_link || armed_changed {
                         self.hover_link = new_link;
-                        cx.notify();
+                        needs_notify = true;
                     }
                 }
             } else if self.hover_link.take().is_some() {
-                cx.notify();
+                needs_notify = true;
+            }
+            let in_grid_y = event.position.y >= self.grid.bounds.origin.y
+                && event.position.y < self.grid.bounds.bottom();
+            let new_hovered_block = if self.block_mode && in_grid_y {
+                emulator.read(cx).fold_at(point.line).map(|(id, _)| id)
+            } else {
+                None
+            };
+            if self.hovered_block != new_hovered_block {
+                self.hovered_block = new_hovered_block;
+                needs_notify = true;
             }
         } else {
             self.link_armed = armed;
             if self.hover_link.take().is_some() {
-                cx.notify();
+                needs_notify = true;
             }
+            if self.hovered_block.take().is_some() {
+                needs_notify = true;
+            }
+        }
+        if needs_notify {
+            cx.notify();
         }
 
         // 拖选不在这里跟：这一路只收得到指针还悬在网格上的移动，指针一出网格
@@ -2066,10 +2091,12 @@ impl TerminalPane {
         }
     }
 
-    /// 指针离开终端网格时清掉悬停记录与链接下划线，免得下划线留在边上。
+    /// 指针离开终端网格时清掉悬停记录、链接下划线与命令块悬停态。
     fn clear_hover_link(&mut self, cx: &mut Context<Self>) {
         self.last_hover_cell = None;
-        if self.hover_link.take().is_some() {
+        let cleared_link = self.hover_link.take().is_some();
+        let cleared_block = self.hovered_block.take().is_some();
+        if cleared_link || cleared_block {
             cx.notify();
         }
     }
@@ -2102,25 +2129,8 @@ impl TerminalPane {
         emulator.update(cx, |emulator, cx| {
             emulator.extend_selection(point, side, cx);
         });
-        let overshoot = drag_overshoot(
-            position.y,
-            self.interactive_grid_bounds(cx),
-            self.grid.line_height,
-        );
+        let overshoot = drag_overshoot(position.y, self.grid.bounds, self.grid.line_height);
         self.select_autoscroll(overshoot, column, side, cx);
-    }
-
-    /// 当前可交互网格的矩形。普通模式下它就是完整 PTY；命令块模式的底部只画
-    /// `GridSlice::rows` 行，拖选的上下沿必须按这块可见切片算，不能拿底层仍保留
-    /// 完整 `pty_rows` 高度的 `self.grid.bounds`，否则拖过切片下沿也不会自动滚动。
-    fn interactive_grid_bounds(&self, cx: &App) -> Bounds<Pixels> {
-        let mut bounds = self.grid.bounds;
-        if self.command_block_layout_visible(cx)
-            && let Some(slice) = self.grid_slice
-        {
-            bounds.size.height = self.grid.line_height * slice.rows.max(1) as f32;
-        }
-        bounds
     }
 
     /// 拖选自动滚动的账房：指针在外面就记账、起一程计程器，回到网格里
@@ -2196,14 +2206,9 @@ impl TerminalPane {
 
     /// 松手：选中的那一段留在屏幕上，但不再跟着鼠标走。
     fn on_mouse_up(&mut self, event: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
-        let reported = self.reported_mouse_buttons.remove(&event.button);
-        if !reported
-            && !self.selecting
-            && self.pointer_in_block_history(event.position, cx)
+        if self.reported_mouse_buttons.remove(&event.button)
+            && let Some(emulator) = &self.emulator
         {
-            return;
-        }
-        if reported && let Some(emulator) = self.emulator.clone() {
             let (column, line) = self.cell_at(event.position, cx);
             let mods = event.modifiers;
             emulator.update(cx, |emulator, _| {
@@ -2211,23 +2216,6 @@ impl TerminalPane {
             });
         }
         self.finish_selection();
-    }
-
-    /// 命令块模式下，实时终端切片叠在窗格底部；它上方的历史列表属于独立的
-    /// 虚拟列表，不应该把鼠标事件继续送给 PTY。`self.grid.bounds` 的原点正是
-    /// 底部 TerminalGridElement 的上沿，所以比它更大的 y 才是实时网格。
-    fn pointer_in_block_history(&self, position: Point<Pixels>, cx: &App) -> bool {
-        self.command_block_layout_visible(cx) && position.y < self.grid.bounds.top()
-    }
-
-    /// 命令块历史当前是否真的占据窗格上方。备用屏程序（`vim`、`htop`、`less`）
-    /// 需要完整窗格高度；此时只是保留命令块开关和已收集历史，界面暂时退回普通终端布局。
-    fn command_block_layout_visible(&self, cx: &App) -> bool {
-        self.block_view.is_some()
-            && self
-                .emulator
-                .as_ref()
-                .is_none_or(|emulator| !emulator.read(cx).is_alt_screen())
     }
 
     /// 指针位置落在网格的哪个格子上、以及那格的哪半边（缓冲坐标，供选区用）。
@@ -2239,13 +2227,7 @@ impl TerminalPane {
         let Some(emulator) = &self.emulator else {
             return (GridPoint::default(), Direction::Left);
         };
-        let content = emulator.read(cx).content();
-        match self.grid_slice {
-            Some(slice) => {
-                point_at_sliced(position, &self.grid, content, slice.first_line, slice.rows)
-            }
-            None => point_at(position, &self.grid, content),
-        }
+        point_at(position, &self.grid, emulator.read(cx).content())
     }
 
     /// 指针位置落在屏幕的第几行第几列（屏幕坐标，供鼠标上报用）。
@@ -2253,13 +2235,7 @@ impl TerminalPane {
         let Some(emulator) = &self.emulator else {
             return (0, 0);
         };
-        let content = emulator.read(cx).content();
-        match self.grid_slice {
-            Some(slice) => {
-                cell_at_sliced(position, &self.grid, content, slice.first_line, slice.rows)
-            }
-            None => cell_at(position, &self.grid, content),
-        }
+        cell_at(position, &self.grid, emulator.read(cx).content())
     }
 
     /// 复制当前选区；没有选区时保持剪贴板不变。
@@ -2873,6 +2849,11 @@ impl TerminalPane {
         let Some(emulator) = self.emulator.clone() else {
             return;
         };
+        let copy_block = |id, command, output, cx: &mut Context<Self>| {
+            if let Some(text) = emulator.read(cx).copy_block(id, command, output) {
+                cx.write_to_clipboard(ClipboardItem::new_string(text));
+            }
+        };
         match action {
             TerminalAction::Copy => self.copy_selection(cx),
             TerminalAction::Paste => self.paste_clipboard(cx),
@@ -2886,6 +2867,20 @@ impl TerminalPane {
                 self.toggle_block_mode(cx);
                 cx.focus_self(window);
             }
+            TerminalAction::ToggleFold { id, .. } => {
+                self.clear_hover_link(cx);
+                emulator.update(cx, |emulator, cx| emulator.toggle_fold(id, cx));
+                cx.focus_self(window);
+            }
+            TerminalAction::CollapseAll | TerminalAction::ExpandAll => {
+                self.clear_hover_link(cx);
+                let collapsed = action == TerminalAction::CollapseAll;
+                emulator.update(cx, |emulator, cx| emulator.fold_all(collapsed, cx));
+                cx.focus_self(window);
+            }
+            TerminalAction::CopyCommand(id) => copy_block(id, true, false, cx),
+            TerminalAction::CopyOutput(id) => copy_block(id, false, true, cx),
+            TerminalAction::CopyBoth(id) => copy_block(id, true, true, cx),
             TerminalAction::Close => cx.emit(TerminalPaneEvent::CloseRequested),
         }
     }
@@ -2906,27 +2901,39 @@ impl TerminalPane {
     ) -> gpui_kit::component::menu::PopupMenu
     + 'static {
         let pane = cx.entity().downgrade();
-        let handler: TerminalActionHandler = {
-            let pane = pane.clone();
-            Rc::new(move |action, window, cx| {
-                let action = *action;
-                let _ = pane.update(cx, |this, cx| this.on_menu_action(action, window, cx));
-            })
-        };
-
         move |menu, _window, cx| {
-            let Some(pane) = pane.upgrade() else {
+            let Some(target) = pane.upgrade() else {
                 return menu;
             };
-            let this = pane.read(cx);
+            let this = target.read(cx);
             if !this.context_menu_allowed {
                 return menu;
             }
-            let has_selection = this
-                .emulator
-                .as_ref()
-                .is_some_and(|emulator| emulator.read(cx).has_selection());
-            TerminalMenu::build(menu, has_selection, &handler)
+            let Some(emulator) = &this.emulator else {
+                return menu;
+            };
+            let source = emulator.entity_id();
+            let pane = pane.clone();
+            let handler: TerminalActionHandler = Rc::new(move |action, window, cx| {
+                let _ = pane.update(cx, |this, cx| {
+                    // 重连换过内核后，旧菜单里的块编号可能已经指向另一条命令。
+                    if this
+                        .emulator
+                        .as_ref()
+                        .is_some_and(|em| em.entity_id() == source)
+                    {
+                        this.on_menu_action(*action, window, cx);
+                    }
+                });
+            });
+            let emulator = emulator.read(cx);
+            TerminalMenu::build(
+                menu,
+                emulator.has_selection(),
+                emulator.folds_enabled(),
+                this.context_menu_block,
+                &handler,
+            )
         }
     }
 }
@@ -2995,481 +3002,6 @@ fn zmodem_outcome_message(outcome: &crate::zmodem::Outcome) -> String {
     }
 }
 
-impl TerminalPane {
-    /// 命令块历史为空时的引导页。命令块依赖 OSC 133，首次使用不会凭空出现区块，
-    /// 因此这里明确区分“尚未安装集成”和“已安装、还没执行命令”两种状态。
-    fn render_empty_block_history(
-        &self,
-        has_semantic_marks: bool,
-        connected: bool,
-        cx: &mut Context<Self>,
-    ) -> gpui_kit::AnyElement {
-        let pane = cx.entity().downgrade();
-        let message = if has_semantic_marks {
-            SharedString::from(t!("command_blocks.ready_hint"))
-        } else {
-            SharedString::from(t!("command_blocks.notice_no_integration"))
-        };
-        v_flex()
-            .flex_1()
-            .min_h_0()
-            .items_center()
-            .justify_center()
-            .gap_2()
-            .p_6()
-            .child(
-                Icon::new(AppIcon::Terminal)
-                    .with_size(px(24.))
-                    .text_color(palette::sky()),
-            )
-            .child(
-                div()
-                    .max_w(px(440.))
-                    .text_center()
-                    .text_sm()
-                    .text_color(palette::idle(cx))
-                    .child(message),
-            )
-            .when(!has_semantic_marks, |this| {
-                this.child(
-                    Button::new("command-block-enable-integration")
-                        .primary()
-                        .small()
-                        .label(t!("command_blocks.enable_integration"))
-                        .disabled(!connected)
-                        .on_click(move |_, _, cx| {
-                            let _ = pane.update(cx, |_, cx| {
-                                cx.emit(TerminalPaneEvent::RequestShellIntegration);
-                            });
-                        }),
-                )
-            })
-            .into_any_element()
-    }
-
-    /// 只在区块代次或行高变化时重建扁平行表。滚动、复制与普通重绘都只复用 `Rc`。
-    fn sync_block_rows(
-        &mut self,
-        emulator: &Entity<Emulator>,
-        line_height: Pixels,
-        cx: &App,
-    ) {
-        let version = emulator.read(cx).block_version();
-        let Some(view) = self.block_view.as_mut() else {
-            return;
-        };
-        if view.flattened_version == Some(version)
-            && view.flattened_line_height == Some(line_height)
-        {
-            return;
-        }
-
-        let refresh_blocks = view.blocks_version != Some(version);
-        let (blocks, rows, row_sizes) = {
-            let blocks = emulator.read(cx).blocks();
-            let (rows, row_sizes) = flatten_blocks(blocks, &view.collapsed, line_height);
-            (
-                refresh_blocks.then(|| Rc::new(blocks.to_vec())),
-                Rc::new(rows),
-                Rc::new(row_sizes),
-            )
-        };
-        if let Some(blocks) = blocks {
-            let live_ids: HashSet<u64> = blocks.iter().map(|block| block.id).collect();
-            view.collapsed.retain(|id| live_ids.contains(id));
-            view.blocks = blocks;
-            view.blocks_version = Some(version);
-        }
-        view.rows = rows;
-        view.row_sizes = row_sizes;
-        view.flattened_version = Some(version);
-        view.flattened_line_height = Some(line_height);
-    }
-
-    fn scroll_blocks_to_latest(&mut self, cx: &mut Context<Self>) {
-        if let Some(view) = self.block_view.as_mut()
-            && !view.rows.is_empty()
-        {
-            view.pending_follow_latest = true;
-            cx.notify();
-        }
-    }
-
-    fn render_block_history(
-        &mut self,
-        emulator: Entity<Emulator>,
-        cx: &mut Context<Self>,
-    ) -> gpui_kit::AnyElement {
-        let line_height = self.grid.line_height.max(px(1.));
-        self.sync_block_rows(&emulator, line_height, cx);
-
-        let (blocks, rows, row_sizes, scroll, copied, show_jump, connected, can_rerun) = {
-            let Some(view) = self.block_view.as_mut() else {
-                return div().into_any_element();
-            };
-            if view.pending_follow_latest {
-                if let Some(last) = view.rows.len().checked_sub(1) {
-                    view.scroll.scroll_to_item(last, ScrollStrategy::Top);
-                }
-                view.pending_follow_latest = false;
-            }
-            let connected = emulator.read(cx).live();
-            let can_rerun = connected && emulator.read(cx).at_clean_prompt();
-            (
-                view.blocks.clone(),
-                view.rows.clone(),
-                view.row_sizes.clone(),
-                view.scroll.clone(),
-                view.copied,
-                !view.rows.is_empty() && !block_history_at_bottom(&view.scroll),
-                connected,
-                can_rerun,
-            )
-        };
-
-        if blocks.is_empty() {
-            return self.render_empty_block_history(
-                emulator.read(cx).has_semantic_marks(),
-                connected,
-                cx,
-            );
-        }
-
-        let pane = cx.entity().downgrade();
-        let on_action: CommandBlockActionHandler = Rc::new(move |action, window, cx| {
-            let _ = pane.update(cx, |pane, cx| pane.handle_block_action(action, window, cx));
-        });
-        let on_link: CommandBlockLinkHandler = Rc::new({
-            let pane = cx.entity().downgrade();
-            move |target, cwd, _window, cx| {
-                let _ = pane.update(cx, |pane, cx| pane.open_block_link(target, cwd, cx));
-            }
-        });
-        let ansi = crate::ui::theme::ansi::AnsiPalette::for_host(&self.host.terminal_scheme, cx);
-        let bp = BlockPalette::from_ansi(&ansi);
-        let mono = crate::terminal::font::global().family_or(cx.theme().mono_font_family.clone());
-        let font_size = px(crate::terminal::font::global().size);
-        let detect_files = self.file_links_enabled;
-        let rows_for_render = rows.clone();
-        let blocks_for_render = blocks.clone();
-        let history_list = v_virtual_list(
-            cx.entity(),
-            "terminal-command-blocks",
-            row_sizes,
-            move |_, visible, _, cx| {
-                visible
-                    .map(|ix| match rows_for_render[ix] {
-                        BlockRow::Header {
-                            block_idx,
-                            collapsed,
-                            has_body,
-                        } => CommandBlockCard::render_header(
-                            &blocks_for_render[block_idx],
-                            collapsed,
-                            has_body,
-                            copied == Some(blocks_for_render[block_idx].id),
-                            can_rerun,
-                            &bp,
-                            mono.clone(),
-                            on_action.clone(),
-                            cx,
-                        ),
-                        BlockRow::OutputLine {
-                            block_idx,
-                            line_idx,
-                        } => CommandBlockCard::render_output_line(
-                            &blocks_for_render[block_idx],
-                            line_idx,
-                            &ansi,
-                            &bp,
-                            mono.clone(),
-                            font_size,
-                            line_height,
-                            &[],
-                            detect_files,
-                            can_rerun,
-                            &on_link,
-                            on_action.clone(),
-                            cx,
-                        ),
-                        BlockRow::Note { block_idx } => {
-                            CommandBlockCard::render_note(&blocks_for_render[block_idx], &bp, cx)
-                        }
-                        BlockRow::Footer {
-                            block_idx,
-                            has_body,
-                        } => CommandBlockCard::render_footer(
-                            &blocks_for_render[block_idx],
-                            has_body,
-                            &bp,
-                            cx,
-                        ),
-                    })
-                    .collect()
-            },
-        )
-        .size_full()
-        .track_scroll(&scroll)
-        .into_any_element();
-        let jump_pane = cx.entity().downgrade();
-        div()
-            .relative()
-            .flex_1()
-            .min_h_0()
-            .child(history_list)
-            .when(show_jump, |this| {
-                this.child(
-                    div()
-                        .absolute()
-                        .right(px(16.))
-                        .bottom(px(12.))
-                        .child(
-                            Button::new("command-block-jump-latest")
-                                .secondary()
-                                .small()
-                                .icon(IconName::ArrowDown)
-                                .label(t!("command_blocks.jump_to_bottom"))
-                                .on_click(move |_, _, cx| {
-                                    let _ = jump_pane.update(cx, |pane, cx| {
-                                        pane.scroll_blocks_to_latest(cx);
-                                    });
-                                }),
-                        ),
-                )
-            })
-        .into_any_element()
-    }
-
-    fn render_active_block(
-        &self,
-        emulator: Entity<Emulator>,
-        cx: &mut Context<Self>,
-    ) -> Option<gpui_kit::AnyElement> {
-        let active = emulator.read(cx).active_block()?;
-        let ansi = crate::ui::theme::ansi::AnsiPalette::for_host(&self.host.terminal_scheme, cx);
-        let bp = BlockPalette::from_ansi(&ansi);
-        let mono = crate::terminal::font::global().family_or(cx.theme().mono_font_family.clone());
-        let pane = cx.entity().downgrade();
-        Some(CommandBlockCard::render_active_header(
-            &active,
-            &bp,
-            mono,
-            move |_, _, cx| {
-                let _ = pane.update(cx, |pane, cx| pane.interrupt_command(cx));
-            },
-            cx,
-        ))
-    }
-
-    fn handle_block_action(
-        &mut self,
-        action: CommandBlockAction,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.block_view.is_none() {
-            return;
-        }
-        match action {
-            CommandBlockAction::ToggleCollapse(id) => {
-                if let Some(view) = self.block_view.as_mut() {
-                    if !view.collapsed.insert(id) {
-                        view.collapsed.remove(&id);
-                    }
-                    view.flattened_version = None;
-                }
-            }
-            CommandBlockAction::CollapseAll => {
-                let ids: Vec<u64> = self.emulator.as_ref().map_or_else(Vec::new, |emulator| {
-                    emulator.read(cx).blocks().iter().map(|block| block.id).collect()
-                });
-                if let Some(view) = self.block_view.as_mut() {
-                    view.collapsed.extend(ids);
-                    view.flattened_version = None;
-                }
-            }
-            CommandBlockAction::ExpandAll => {
-                if let Some(view) = self.block_view.as_mut() {
-                    view.collapsed.clear();
-                    view.flattened_version = None;
-                }
-            }
-            CommandBlockAction::CopyOutput(id) => {
-                let copied = self
-                    .emulator
-                    .as_ref()
-                    .and_then(|em| em.read(cx).blocks().iter().find(|b| b.id == id))
-                    .is_some_and(|block| {
-                        if !block.has_output() {
-                            return false;
-                        }
-                        cx.write_to_clipboard(ClipboardItem::new_string(
-                            block.plain_output.to_string(),
-                        ));
-                        true
-                    });
-                if copied {
-                    self.mark_block_copied(id, cx);
-                }
-            }
-            CommandBlockAction::CopyCommand(id) => {
-                let copied = self
-                    .emulator
-                    .as_ref()
-                    .and_then(|em| em.read(cx).blocks().iter().find(|b| b.id == id))
-                    .is_some_and(|block| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(
-                            block.command.to_string(),
-                        ));
-                        true
-                    });
-                if copied {
-                    self.mark_block_copied(id, cx);
-                }
-            }
-            CommandBlockAction::CopyBoth(id) => {
-                let copied = self
-                    .emulator
-                    .as_ref()
-                    .and_then(|em| em.read(cx).blocks().iter().find(|b| b.id == id))
-                    .is_some_and(|block| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(
-                            block.copy_text_with_command(),
-                        ));
-                        true
-                    });
-                if copied {
-                    self.mark_block_copied(id, cx);
-                }
-            }
-            CommandBlockAction::Rerun(id) => {
-                self.confirm_block_rerun(id, window, cx);
-                return;
-            }
-        }
-        cx.notify();
-    }
-
-    /// 复制反馈只亮一小会儿；每次复制递增代次，陈旧计时器不会误清掉后一次反馈。
-    fn mark_block_copied(&mut self, id: u64, cx: &mut Context<Self>) {
-        let Some(view) = self.block_view.as_mut() else {
-            return;
-        };
-        view.copied_epoch = view.copied_epoch.wrapping_add(1);
-        let epoch = view.copied_epoch;
-        view.copied = Some(id);
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(COPY_FEEDBACK_DURATION).await;
-            let _ = this.update(cx, |pane, cx| {
-                let Some(view) = pane.block_view.as_mut() else {
-                    return;
-                };
-                if view.copied_epoch == epoch {
-                    view.copied = None;
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
-    }
-
-    /// 重跑会真的往原窗格敲命令，所以先展示完整命令并确认；确认那一刻再检查一次
-    /// 窗格仍然在线、没有别的命令在跑、这条区块仍留在历史里。
-    fn confirm_block_rerun(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((command, host_name)) = self.emulator.as_ref().and_then(|emulator| {
-            let emulator = emulator.read(cx);
-            if !emulator.live() || !emulator.at_clean_prompt() {
-                return None;
-            }
-            emulator
-                .blocks()
-                .iter()
-                .find(|block| block.id == id)
-                .map(|block| (block.command.to_string(), self.host.name.clone()))
-        }) else {
-            return;
-        };
-
-        let pane = cx.entity().downgrade();
-        let title = SharedString::from(t!(
-            "command_blocks.rerun_title",
-            host => host_name
-        ));
-        let description = SharedString::from(t!("command_blocks.rerun_hint"));
-        window.open_alert_dialog(cx, move |alert, _, _| {
-            let pane = pane.clone();
-            let command = command.clone();
-            alert
-                .icon(
-                    Icon::new(AppIcon::Terminal)
-                        .with_size(px(18.))
-                        .text_color(palette::sky()),
-                )
-                .title(title.clone())
-                .description(description.clone())
-                .confirm()
-                .button_props(
-                    DialogButtonProps::default()
-                        .ok_text(t!("command_blocks.rerun"))
-                        .cancel_text(t!("shell_integration.confirm_cancel"))
-                        .show_cancel(true),
-                )
-                .on_ok(move |_, window, cx| {
-                    let ran = pane
-                        .update(cx, |pane, cx| pane.try_rerun_block(id, &command, cx))
-                        .unwrap_or(false);
-                    if !ran {
-                        window.push_notification(
-                            t!("command_blocks.rerun_unavailable").to_string(),
-                            cx,
-                        );
-                    }
-                    true
-                })
-        });
-    }
-
-    fn try_rerun_block(
-        &mut self,
-        id: u64,
-        expected_command: &str,
-        cx: &mut Context<Self>,
-    ) -> bool {
-        if self.block_view.is_none() {
-            return false;
-        }
-        let ready = self
-            .emulator
-            .as_ref()
-            .is_some_and(|emulator| {
-                let emulator = emulator.read(cx);
-                emulator.live()
-                    && emulator.at_clean_prompt()
-                    && emulator
-                        .blocks()
-                        .iter()
-                        .any(|block| block.id == id && block.command.as_ref() == expected_command)
-            });
-        if !ready {
-            return false;
-        }
-        self.send_line(expected_command, cx);
-        true
-    }
-
-    fn open_block_link(
-        &mut self,
-        target: LinkTarget,
-        cwd: Option<SharedString>,
-        cx: &mut Context<Self>,
-    ) {
-        match target {
-            LinkTarget::Url(url) => cx.open_url(&url),
-            LinkTarget::File(file) => cx.emit(TerminalPaneEvent::OpenFile(file, cwd)),
-        }
-    }
-}
-
 impl Render for TerminalPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(emulator) = self.emulator.clone() else {
@@ -3525,29 +3057,28 @@ impl Render for TerminalPane {
         let font_family = terminal_font.family_or(cx.theme().mono_font_family.clone());
         let font_size = px(terminal_font.size);
 
-        let block_mode = self.command_block_layout_visible(cx);
-        if block_mode {
-            let slice = emulator.read(cx).live_slice(6);
-            self.grid_slice = Some(GridSlice {
-                first_line: slice.first_line,
-                rows: slice.rows,
-                pty_rows: emulator.read(cx).bounds().num_lines(),
-            });
-        } else {
-            self.grid_slice = None;
-        }
-        let grid = TerminalGridElement::new(emulator.clone(), focused, self.cursor_visible)
+        let suppress_sticky =
+            emulator.read(cx).zmodem_progress().is_some() || self.smart_upload.is_some();
+        let pane_for_blocks = cx.entity().downgrade();
+        let grid = TerminalGridElement::new(emulator, focused, self.cursor_visible)
             .host_scheme(self.host.terminal_scheme.clone())
             .preedit(self.preedit.clone())
-            .slice(self.grid_slice)
-            .hover_link(
-                self.hover_link
-                    .as_ref()
-                    .map(|match_| HoverLink {
-                        match_: match_.clone(),
-                        armed: self.link_armed,
-                    }),
+            .hover_link(self.hover_link.as_ref().map(|match_| HoverLink {
+                match_: match_.clone(),
+                armed: self.link_armed,
+            }))
+            .hovered_block(
+                (self.block_mode && !self.selecting)
+                    .then_some(self.hovered_block)
+                    .flatten(),
             )
+            .copied_block(self.copied_block)
+            .suppress_sticky(suppress_sticky)
+            .on_block_action(move |action, window, cx| {
+                let _ = pane_for_blocks.update(cx, |pane, cx| {
+                    pane.on_grid_block_action(action, window, cx);
+                });
+            })
             .on_input({
                 let pane = cx.entity();
                 let focus_handle = self.focus_handle.clone();
@@ -3559,24 +3090,6 @@ impl Render for TerminalPane {
                     window.handle_input(&focus_handle, TerminalInputHandler::new(pane, caret), cx);
                 }
             });
-        let body: gpui_kit::AnyElement = if block_mode {
-            let history = self.render_block_history(emulator.clone(), cx);
-            let grid_rows = self.grid_slice.map_or(1, |slice| slice.rows);
-            let live = div()
-                .flex_none()
-                .h(self.grid.line_height * grid_rows as f32)
-                .child(grid)
-                .into_any_element();
-            v_flex()
-                .size_full()
-                .min_h_0()
-                .child(history)
-                .children(self.render_active_block(emulator.clone(), cx))
-                .child(live)
-                .into_any_element()
-        } else {
-            grid.into_any_element()
-        };
 
         div()
             .id("terminal-grid")
@@ -3632,7 +3145,7 @@ impl Render for TerminalPane {
             .on_drop(cx.listener(Self::on_drop_remote_entries))
             .on_drop(cx.listener(Self::on_drop_external_paths))
             .on_drop(cx.listener(Self::on_drop_local_entries))
-            .child(body)
+            .child(grid)
             // 拖选一开就挂上那片登记窗口级指针回调的 canvas（见
             // [`Self::select_drag_listener`]）。按下那一帧的下一个重绘里它才
             // 在场 —— 中间差的那几毫秒里指针还没来得及挪出半格，看不出来。
@@ -3640,9 +3153,7 @@ impl Render for TerminalPane {
                 pane.child(self.select_drag_listener(cx))
             })
             // 滚动条紧跟网格画，压在格子上、垫在搜索栏这些浮层下面。
-            // 命令块模式下历史区有自己的虚拟列表，底部只留实时提示符切片；
-            // 底层终端回卷条若仍按整块窗格定位会从最上方压住历史，故不画。
-            .children((!block_mode).then(|| self.render_scrollbar()))
+            .child(self.render_scrollbar())
             // 搜索栏、ZMODEM 与智能拖入进度条浮在网格上（`absolute`），所以放在网格
             // 之后当兄弟画，而不是把网格顶下去 —— 顶下去会让终端重排，
             // 开关一次抖一屏。一个贴右上、一个贴左上，不打架。
