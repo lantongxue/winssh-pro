@@ -113,6 +113,40 @@ pub fn is_hidden(name: &str) -> bool {
     !name.contains('/') && name.starts_with('.') && name != "." && name != ".."
 }
 
+/// 给远端 POSIX 路径做 shell 转义：只含常规安全路径字符时原样返回，
+/// 含空格、引号、括号、`$`、中文等字符时用单引号包裹（单引号自身拆成 `'\''`）。
+pub fn shell_quote(path: &str) -> String {
+    if !path.is_empty()
+        && path
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'.' | b'_' | b'-' | b'+'))
+    {
+        return path.to_owned();
+    }
+    format!("'{}'", path.replace('\'', r"'\''"))
+}
+
+/// 将一组远端路径逐条做 POSIX shell 转义后以单个空格拼成参数串。
+/// 空输入或全部为空串时返回 `None`。
+pub fn shell_join<I, S>(paths: I) -> Option<String>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    let mut out = String::new();
+    for path in paths {
+        let path = path.as_ref();
+        if path.is_empty() {
+            continue;
+        }
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        out.push_str(&shell_quote(path));
+    }
+    (!out.is_empty()).then_some(out)
+}
+
 #[cfg(test)]
 #[path = "tests/sftp/path.rs"]
 mod tests;

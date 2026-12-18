@@ -215,6 +215,48 @@
         });
     }
 
+    /// 智能拖入文件默认开启，关闭与重新开启均能落库并同步进程级缓存。
+    #[test]
+    fn the_terminal_smart_drop_round_trips_into_its_own_row() {
+        let _guard = smart_drop::exclusive_for_test();
+        db::runtime().block_on(async {
+            let service = SettingService::in_memory().await.unwrap();
+            assert!(
+                service.load_terminal_smart_drop().await.unwrap(),
+                "没写过就是默认开启（true）"
+            );
+
+            service.save_terminal_smart_drop(false).await.unwrap();
+            assert!(!service.load_terminal_smart_drop().await.unwrap());
+            assert!(!smart_drop::global(), "缓存也一起换了");
+
+            service.save_terminal_smart_drop(true).await.unwrap();
+            assert!(service.load_terminal_smart_drop().await.unwrap());
+            assert!(smart_drop::global(), "缓存也一起换了");
+        });
+    }
+
+    /// 命令块模式默认关闭，开启与重新关闭均能落库并同步进程级缓存。
+    #[test]
+    fn the_terminal_command_blocks_round_trips_into_its_own_row() {
+        let _guard = block_mode::exclusive_for_test();
+        db::runtime().block_on(async {
+            let service = SettingService::in_memory().await.unwrap();
+            assert!(
+                !service.load_terminal_command_blocks().await.unwrap(),
+                "没写过就是默认关闭（false）"
+            );
+
+            service.save_terminal_command_blocks(true).await.unwrap();
+            assert!(service.load_terminal_command_blocks().await.unwrap());
+            assert!(block_mode::global(), "缓存也一起换了");
+
+            service.save_terminal_command_blocks(false).await.unwrap();
+            assert!(!service.load_terminal_command_blocks().await.unwrap());
+            assert!(!block_mode::global(), "缓存也一起换了");
+        });
+    }
+
     /// 数据备份与同步配置走的是独立的一行，读写与出厂档都要成立，缓存同步更新。
     #[test]
     fn the_backup_config_round_trips_into_its_own_row() {

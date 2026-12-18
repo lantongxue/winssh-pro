@@ -62,6 +62,22 @@ impl WslFileService {
         self.fs.resolve(raw).await
     }
 
+    /// 解析并校验一个 WSL 发行版内的候选目录是否真实存在且为目录。
+    pub async fn resolve_existing_dir(&self, raw: &str) -> Option<String> {
+        let trimmed = raw.trim();
+        if !crate::terminal::cwd::is_plausible_dir_path(trimmed) {
+            return None;
+        }
+        let resolved = self.resolve(trimmed).await;
+        if resolved.is_empty() || !resolved.starts_with('/') {
+            return None;
+        }
+        match self.is_dir(&resolved).await {
+            Ok(Some(true)) => Some(resolved),
+            _ => None,
+        }
+    }
+
     pub async fn list(&self, dir: &str) -> Result<Vec<FileEntry>> {
         self.fs.list(dir).await
     }
@@ -98,6 +114,12 @@ impl WslFileService {
     /// 读文件字节交给编辑页。上限与 SFTP 那一档同一个数 —— 把 200 MB 的日志
     /// 读进一个输入框是对谁都没好处的事。
     pub async fn read_bytes(&self, target: &str) -> Result<Vec<u8>> {
+        if matches!(self.fs.is_dir(target).await, Ok(Some(true))) {
+            bail!(
+                "{}",
+                t!("sftp_err.cannot_edit_directory", path => path::normalize(target))
+            );
+        }
         let size = self.fs.file_len(target).await?;
         if size > MAX_TEXT_BYTES {
             bail!("{}", t!("sftp_err.too_large_to_edit", bytes => size));

@@ -20,7 +20,10 @@ use anyhow::{Context as _, Result, bail};
 use russh::client::Handle;
 
 use crate::{
-    monitor::{MonitorCollector, MonitorTelemetry, ProbeOptions, parse_probe, probe},
+    monitor::{
+        MonitorCollector, MonitorTelemetry, ProbeOptions, ProcessDetailProbe, ProcessTrendPoint,
+        detail_script, parse_detail, parse_probe, probe,
+    },
     ssh::{SshHandler, exec::ExecOutput, exec_script},
 };
 use rust_i18n::t;
@@ -103,6 +106,45 @@ impl MonitorService {
             .lock()
             .map_err(|_| anyhow::anyhow!("{}", t!("monitor_service.collector_poisoned")))?;
         Ok(collector.ingest(sample, latency_ms))
+    }
+
+    /// 当前监控后端是否支持联动中心区的 Docker 容器详情（SSH 会话挂着 `DockerView`，WSL 没有）。
+    pub fn supports_docker(&self) -> bool {
+        matches!(self.backend, Backend::Ssh(_))
+    }
+
+    /// 取出整机轮询期间为某个 PID 攒下的历史资源趋势，给进程详情抽屉做初始曲线。
+    pub fn process_history(&self, pid: u32) -> Vec<ProcessTrendPoint> {
+        self.collector
+            .lock()
+            .map(|collector| collector.process_history(pid))
+            .unwrap_or_default()
+    }
+
+    /// 采集单个进程的详细信息（启动参数、工作目录、资源读数、所属容器及服务等）。
+    ///
+    /// - `with_metadata`：首次打开与手动刷新时为真，周期趋势刷新时为假（跳过 `docker inspect` / `systemctl`）。
+    /// - `with_window`：尚无初始 CPU%（如通过父进程跳转）时为真，在远端采集短窗口差值。
+    pub async fn inspect_process(
+        &self,
+        pid: u32,
+        with_metadata: bool,
+        with_window: bool,
+    ) -> Result<ProcessDetailProbe> {
+        let script = detail_script(pid, with_metadata, with_window);
+        let output = self
+            .exec(&script, PROBE_TIMEOUT)
+            .await
+            .with_context(|| t!("monitor_service.exec_failed").to_string())?;
+
+        parse_detail(&output.stdout).with_context(|| match output.stderr.trim().is_empty() {
+            true => t!("monitor_service.parse_failed").to_string(),
+            false => t!(
+                "monitor_service.remote_error",
+                reason => output.failure_reason(),
+            )
+            .to_string(),
+        })
     }
 
     /// 结束一个远端进程。

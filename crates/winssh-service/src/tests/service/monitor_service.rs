@@ -90,6 +90,60 @@
         });
     }
 
+    #[test]
+    fn inspect_process_runs_detail_script_and_parses_result() {
+        const DETAIL: &str = concat!(
+            "##hz\n100 4\n",
+            "##window\n100.0 100.0\n",
+            "##uptime\n100.0 200.0\n",
+            "##memtotal\n2097152\n",
+            "##stat\n42 (stress) R 1 42 42 0 -1 0 0 0 0 0 50 10 0 0 20 0 1 0 500 2097152 256\n@@\n\n",
+            "##status\nName:\tstress\nVmRSS:\t1024 kB\n",
+            "##cwd\nok:/tmp/work\n",
+            "##meta\n1\n",
+            "##exe\nok:/usr/bin/stress\n",
+            "##root\nok:/\n",
+            "##cmdline\n/usr/bin/stress\x1f--cpu\x1f1\x1f\n",
+            "##user\nroot root\n",
+            "##cgroup\n0::/system.slice/stress.service\n",
+            "##end\n",
+        );
+        crate::db::runtime().block_on(async {
+            let (handle, seen) = crate::ssh::exec::fake::connect(DETAIL, "", true).await;
+            let service = MonitorService::new(handle);
+
+            let probe = service
+                .inspect_process(42, true, false)
+                .await
+                .expect("单进程采集应成功");
+            assert!(seen.script().contains("pid=42"));
+            assert!(seen.script().contains("##cmdline"));
+            let ProcessDetailProbe::Alive(sample) = probe else {
+                panic!("应解析为存活进程");
+            };
+            assert_eq!(sample.stat.pid, 42);
+            assert_eq!(sample.cwd.as_str(), Some("/tmp/work"));
+            assert_eq!(
+                sample.service.as_ref().map(|s| s.unit.as_str()),
+                Some("stress.service")
+            );
+        });
+    }
+
+    #[test]
+    fn poll_seeds_process_history_for_detail_drawer() {
+        crate::db::runtime().block_on(async {
+            let (handle, _) = crate::ssh::exec::fake::connect(PROBE, "", true).await;
+            let service = MonitorService::new(handle);
+            service.poll(ProbeOptions::full()).await.expect("采集应成功");
+
+            let history = service.process_history(42);
+            assert_eq!(history.len(), 1);
+            assert_eq!(history[0].cpu_percent, 9.5);
+            assert_eq!(history[0].rss_kb, 1024);
+        });
+    }
+
     /// WSL 那一档的整条采集路：拼脚本 → 经 `wsl.exe` 进发行版的 /bin/sh →
     /// 解析 → 累加成遥测。与 SSH 共用同一份脚本与解析，这里验的是"通道换成
     /// wsl.exe 之后整条路仍然通"。环境敏感（本机得真装着 WSL），按项目规矩

@@ -565,6 +565,16 @@ impl DockerView {
         }
     }
 
+    /// 供外部（如进程详情里的所属容器卡片）直接打开指定容器的详情标签页。
+    pub(crate) fn open_container_detail(
+        &mut self,
+        name: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_detail(name, ContainerDetailTab::Overview, window, cx);
+    }
+
     fn open_detail(
         &mut self,
         name: SharedString,

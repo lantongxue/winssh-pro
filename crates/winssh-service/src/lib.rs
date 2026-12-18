@@ -81,7 +81,7 @@ pub use clash_subscription_service::ClashSubscriptionService;
 pub use command_history_service::CommandHistoryService;
 pub use credential_service::CredentialService;
 pub use docker_service::DockerService;
-pub use file_service::FileService;
+pub use file_service::{EditorFileService, FileService};
 pub use forward_service::ForwardService;
 pub use ftp_service::FtpService;
 pub use host_service::HostService;

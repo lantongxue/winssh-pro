@@ -38,8 +38,8 @@ use alacritty_terminal::{index::Direction, term::search::Match, vte::ansi::Curso
 
 use crate::{
     terminal::{
-        Content, Emulator, GridCell, GridPoint, SearchState, TerminalBounds,
-        is_default_background, UrlMatch,
+        Content, Emulator, GridCell, GridPoint, LinkMatch, SearchState, TerminalBounds,
+        is_default_background,
     },
     ui::{elements::boxdraw, theme::ansi::{AnsiPalette, over}},
 };
@@ -163,16 +163,21 @@ impl MatchMap {
     const CURRENT: u8 = 2;
 
     /// 按快照的可见区域摊平。
-    fn new(search: Option<&SearchState>, content: &Content) -> Self {
+    fn new(
+        search: Option<&SearchState>,
+        content: &Content,
+        base_line: i32,
+        visible_rows: usize,
+    ) -> Self {
         let Some(search) = search else {
             return Self::default();
         };
         Self::build(
             search.matches(),
             search.current_index(),
-            content.screen_lines,
+            visible_rows,
             content.columns,
-            content.display_offset as i32,
+            -base_line,
         )
     }
 
@@ -281,15 +286,27 @@ struct Cursor {
     shape: CursorShape,
 }
 
-/// 悬停的 URL 链接：要高亮哪些格子，以及修饰键是否按下（按下才画下划线、
-/// 才设手型光标）。
+/// 悬停的可点击链接（URL 或文件路径）：要高亮哪些格子，以及修饰键是否按下
+/// （按下才画下划线、才设手型光标）。
 ///
 /// `start`/`end` 是缓冲坐标，和 `Content` 里的格子同一个坐标系。
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HoverLink {
-    pub match_: UrlMatch,
+    pub match_: LinkMatch,
     /// Ctrl/Cmd 是否按下。按下才 armed：链接画实下划线、指针变手型。
     pub armed: bool,
+}
+
+/// 切片视口参数：命令块模式下底部实时区只画底层网格的一段行，同时让底层
+/// `Emulator` 与对端 PTY 维持完整窗格高度（`pty_rows`），避免远端程序以为窗口变矮。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GridSlice {
+    /// 切片第一行对应的缓冲行号（映射到元素内第 0 行）。
+    pub first_line: i32,
+    /// 本元素最多绘制几行。
+    pub rows: usize,
+    /// 底层 PTY 应保持的完整行数。
+    pub pty_rows: usize,
 }
 
 pub struct TerminalGridElement {
@@ -309,6 +326,8 @@ pub struct TerminalGridElement {
     on_input: Option<InputRegistration>,
     /// 鼠标悬停的 URL 链接。`None` 表示没悬停在链接上。每帧从窗格传进来。
     hover_link: Option<HoverLink>,
+    /// 可选切片视口：仅命令块模式的底部实时输入/输出区使用。
+    slice: Option<GridSlice>,
 }
 
 /// 见 [`TerminalGridElement::on_input`]。
@@ -324,7 +343,14 @@ impl TerminalGridElement {
             preedit: SharedString::default(),
             on_input: None,
             hover_link: None,
+            slice: None,
         }
+    }
+
+    /// 启用或关闭切片视口渲染（见 [`GridSlice`]）。
+    pub fn slice(mut self, slice: Option<GridSlice>) -> Self {
+        self.slice = slice;
+        self
     }
 
     /// 这格终端归属的主机挑的配色方案 id（空串 = 跟全局）。
@@ -375,6 +401,8 @@ impl TerminalGridElement {
         scale: f32,
         matches: &MatchMap,
         block_cursor: Option<GridPoint>,
+        base_line: i32,
+        visible_rows: usize,
     ) -> (Vec<Region>, Vec<Native>, Vec<Run>) {
         let mut regions: Vec<Region> = Vec::new();
         let mut natives: Vec<Native> = Vec::new();
@@ -386,15 +414,19 @@ impl TerminalGridElement {
         let mut trailing_zero_width = false;
 
         for cell in &content.cells {
-            // 快照里的行号是缓冲坐标：可见区域贴着底部时它就是屏幕上的行号，
-            // 往回滚 N 行之后整段变成 -N 起头。画之前要换算成屏幕行号，
-            // 换算不做的话滚上去的内容会被画到网格上沿之外，看着就是一片空白。
+            // 快照里的行号是缓冲坐标：普通模式下 `base_line = -display_offset`，
+            // 切片模式下 `base_line = slice.first_line`。落在可见行区间之外的格子跳过。
             // 选中判定仍然用缓冲坐标 —— 那是 alacritty 记选区的坐标系。
+            let visual_line = cell.point.line - base_line;
+            if visual_line < 0 || visual_line as usize >= visible_rows {
+                trailing_zero_width = false;
+                continue;
+            }
             let selected = content
                 .selection
                 .is_some_and(|selection| selection.contains(cell.point));
             let at = GridPoint {
-                line: cell.point.line + content.display_offset as i32,
+                line: visual_line,
                 column: cell.point.column,
             };
             let (mut foreground, mut background) =
@@ -558,16 +590,19 @@ impl Element for TerminalGridElement {
         let available_width = (bounds.size.width - PADDING_X * 2.).max(cell_width);
         let available_height = (bounds.size.height - PADDING_TOP - PADDING_BOTTOM).max(line_height);
         let cols = (available_width / cell_width).floor().max(1.) as usize;
-        let rows = (available_height / line_height).floor().max(1.) as usize;
+        let measured_rows = (available_height / line_height).floor().max(1.) as usize;
+        let pty_rows = self
+            .slice
+            .map_or(measured_rows, |slice| slice.pty_rows.max(1));
         let grid_origin = point(bounds.origin.x + PADDING_X, bounds.origin.y + PADDING_TOP);
-        let grid_bounds = TerminalBounds::new(
+        let pty_bounds = TerminalBounds::new(
             line_height,
             cell_width,
             Bounds {
                 origin: grid_origin,
                 // 网格真正占的那一块，不是可用区域：余量不算进去，
-                // `num_columns()` / `num_lines()` 才和这里的 `cols` / `rows` 完全一致。
-                size: size(cell_width * cols as f32, line_height * rows as f32),
+                // `num_columns()` / `num_lines()` 才和这里的 `cols` / `pty_rows` 完全一致。
+                size: size(cell_width * cols as f32, line_height * pty_rows as f32),
             },
         );
 
@@ -578,7 +613,7 @@ impl Element for TerminalGridElement {
         // 挪到这儿，一帧只取一次。`resize` 也刻意不发 `cx.notify()`，不然它和
         // prepaint 会互相触发，成了一个停不下来的循环。
         self.emulator.update(cx, |emulator, _| {
-            emulator.resize(grid_bounds);
+            emulator.resize(pty_bounds);
             emulator.snapshot();
         });
 
@@ -595,12 +630,24 @@ impl Element for TerminalGridElement {
         // 排版只往前扫一遍，扫完就不再需要它了。
         let emulator = self.emulator.read(cx);
         let content = emulator.content();
+        let (base_line, visible_rows) = match self.slice {
+            Some(slice) => (slice.first_line, slice.rows.max(1)),
+            None => (-(content.display_offset as i32), content.screen_lines),
+        };
+        let grid_bounds = TerminalBounds::new(
+            line_height,
+            cell_width,
+            Bounds {
+                origin: grid_origin,
+                size: size(cell_width * cols as f32, line_height * visible_rows as f32),
+            },
+        );
         // 搜索命中摊平成按屏幕坐标查的一张表。没开搜索时它是空的，不分配。
-        let matches = MatchMap::new(emulator.search(), content);
+        let matches = MatchMap::new(emulator.search(), content, base_line, visible_rows);
         let cursor = if self.focused && !self.cursor_visible {
             None
         } else {
-            cursor(content, &grid_bounds, &palette, self.focused)
+            cursor(content, &grid_bounds, &palette, self.focused, base_line, visible_rows)
         };
         let block_cursor = if cursor
             .as_ref()
@@ -620,8 +667,10 @@ impl Element for TerminalGridElement {
             scale,
             &matches,
             block_cursor,
+            base_line,
+            visible_rows,
         );
-        let caret = caret_cell(content, &grid_bounds);
+        let caret = caret_cell(content, &grid_bounds, base_line, visible_rows);
         // 组字串不按格子对齐（不传 `force_width`）：拼音是半角、汉字是全角，
         // 按单格宽硬排的话汉字会叠在一起。它只是临时浮在光标上的一层，
         // 不需要和下面的格子对得上。
@@ -685,7 +734,7 @@ impl Element for TerminalGridElement {
         // 把悬停 URL 的缓冲坐标换算成像素矩形。跨行的链接按行切成多段，
         // 每段一行——画下划线是一行一行画的。
         let hover_link = self.hover_link.as_ref().map(|hl| {
-            let runs = link_runs(&hl.match_, &grid_bounds, content);
+            let runs = link_runs(&hl.match_, &grid_bounds, content, base_line, visible_rows);
             (runs, hl.armed)
         });
         GridLayout {
@@ -1011,9 +1060,11 @@ fn cursor(
     bounds: &TerminalBounds,
     palette: &AnsiPalette,
     focused: bool,
+    base_line: i32,
+    visible_rows: usize,
 ) -> Option<Cursor> {
     let cursor = content.cursor?;
-    let cell = caret_cell(content, bounds)?;
+    let cell = caret_cell(content, bounds, base_line, visible_rows)?;
     let origin = cell.origin;
 
     let shape = match focused {
@@ -1054,20 +1105,26 @@ fn baseline_shift(line_height: Pixels, main: (Pixels, Pixels), run: (Pixels, Pix
 /// 快照里的光标行号是相对可见区域的，滚动之后要跟着挪；挪出屏幕就是 `None`。
 /// 光标压在宽字符（CJK、emoji）上时是两格宽 —— alacritty 已经把落在后半格
 /// 占位符上的光标挪回了前半格，这里只需要把它撑到整个字。
-fn caret_cell(content: &Content, bounds: &TerminalBounds) -> Option<Bounds<Pixels>> {
+fn caret_cell(
+    content: &Content,
+    bounds: &TerminalBounds,
+    base_line: i32,
+    visible_rows: usize,
+) -> Option<Bounds<Pixels>> {
     let cursor = content.cursor?;
-    let line = cursor.point.line + content.display_offset as i32;
-    if line < 0 || line >= content.screen_lines as i32 {
+    let line = cursor.point.line - base_line;
+    if line < 0 || line >= visible_rows as i32 {
         return None;
     }
     let at = GridPoint {
         line,
         column: cursor.point.column,
     };
-    // 快照的格子按屏幕行逐行排满，屏幕坐标直接换成下标。
-    let wide = content
-        .cells
-        .get(line as usize * content.columns + at.column)
+    // 快照的格子按完整屏幕行逐行排满，查宽字符时要按 `content` 自己的屏幕行下标取。
+    let content_row = cursor.point.line + content.display_offset as i32;
+    let wide = usize::try_from(content_row)
+        .ok()
+        .and_then(|row| content.cells.get(row * content.columns + at.column))
         .is_some_and(GridCell::is_wide_char);
     let cells = if wide { 2. } else { 1. };
     Some(Bounds::new(
@@ -1117,40 +1174,89 @@ pub fn point_at(
     bounds: &TerminalBounds,
     content: &Content,
 ) -> (GridPoint, Direction) {
+    point_at_sliced(
+        position,
+        bounds,
+        content,
+        -(content.display_offset as i32),
+        content.screen_lines,
+    )
+}
+
+/// 切片视口下的坐标换算：视口第 `0..visible_rows` 行分别对应缓冲里的
+/// `first_line..(first_line + visible_rows)` 行，保证命令块模式底部实时区里的
+/// 划词选区和 Ctrl/Cmd 点击链接定位准确。
+pub fn point_at_sliced(
+    position: Point<Pixels>,
+    bounds: &TerminalBounds,
+    content: &Content,
+    first_line: i32,
+    visible_rows: usize,
+) -> (GridPoint, Direction) {
     let origin = bounds.bounds.origin;
     // 不夹半格判定用的那个分数：指针在网格外面（左半边是负数、右半边超过 1）
     // 时，夹回边界的那一列该取哪半边，正好由原分数的符号与大小说出来。
-    let column = (position.x - origin.x) / bounds.cell_width;
-    let side = if column - column.floor() <= 0.5 {
+    let column_f = (position.x - origin.x) / bounds.cell_width;
+    let side = if column_f - column_f.floor() <= 0.5 {
         Direction::Left
     } else {
         Direction::Right
     };
-    let (column, line) = cell_at(position, bounds, content);
+    let column = (column_f.floor().max(0.) as usize).min(content.columns.saturating_sub(1));
+    let row_f = (position.y - origin.y) / bounds.line_height;
+    let row = (row_f.floor().max(0.) as usize).min(visible_rows.saturating_sub(1));
     (
         GridPoint {
-            // 夹的是"屏幕上第几行"，减完才是缓冲里的行号。
-            line: line as i32 - content.display_offset as i32,
+            line: first_line + row as i32,
             column,
         },
         side,
     )
 }
 
-/// 把一条 URL 链接的缓冲坐标起止换算成像素矩形，跨行的按行切成多段。
+/// 切片视口下把点击位置折算成底层完整 PTY 屏幕上的 `(列, 行)`，供主屏鼠标上报使用。
+pub fn cell_at_sliced(
+    position: Point<Pixels>,
+    bounds: &TerminalBounds,
+    content: &Content,
+    first_line: i32,
+    visible_rows: usize,
+) -> (usize, usize) {
+    let origin = bounds.bounds.origin;
+    let column = ((position.x - origin.x) / bounds.cell_width)
+        .floor()
+        .max(0.) as usize;
+    let row = ((position.y - origin.y) / bounds.line_height)
+        .floor()
+        .max(0.) as usize;
+    let clamped_row = row.min(visible_rows.saturating_sub(1));
+    let screen_row = (first_line + content.display_offset as i32 + clamped_row as i32)
+        .clamp(0, content.screen_lines.saturating_sub(1) as i32) as usize;
+    (column.min(content.columns.saturating_sub(1)), screen_row)
+}
+
+/// 把一条链接（URL 或文件路径）的缓冲坐标起止换算成像素矩形，跨行的按行切成多段。
 ///
-/// `start`/`end` 是缓冲坐标。缓冲行号加上 `display_offset` 才是屏幕行号，
+/// `start`/`end` 是缓冲坐标。减去 `base_line` 才是当前视口里的视觉行号，
 /// 和 `layout_cells` 里的换算是同一步。
-fn link_runs(m: &UrlMatch, bounds: &TerminalBounds, content: &Content) -> Vec<Bounds<Pixels>> {
-    let offset = content.display_offset as i32;
-    let start_line = m.start.line + offset;
-    let end_line = m.end.line + offset;
-    if start_line < 0 || end_line < 0 {
+fn link_runs(
+    m: &LinkMatch,
+    bounds: &TerminalBounds,
+    content: &Content,
+    base_line: i32,
+    visible_rows: usize,
+) -> Vec<Bounds<Pixels>> {
+    let start_line = m.start.line - base_line;
+    let end_line = m.end.line - base_line;
+    if end_line < 0 || start_line >= visible_rows as i32 {
         return Vec::new();
     }
 
     // 同一行：一段。
     if start_line == end_line {
+        if start_line < 0 || start_line as usize >= visible_rows {
+            return Vec::new();
+        }
         let origin = cell_origin(
             GridPoint {
                 line: start_line,
@@ -1169,7 +1275,7 @@ fn link_runs(m: &UrlMatch, bounds: &TerminalBounds, content: &Content) -> Vec<Bo
     // 最后一行从行首到 end.column。
     let mut runs = Vec::new();
     for line in start_line..=end_line {
-        if line < 0 || line as usize >= content.screen_lines {
+        if line < 0 || line as usize >= visible_rows {
             continue;
         }
         let (col_start, col_end) = match line {

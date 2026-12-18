@@ -116,13 +116,29 @@ pub struct ServerIdentity {
     pub address: SharedString,
 }
 
-/// 远端文本编辑标签页。
+/// 编辑器里要定位的目标位置（1 起数，行号必有、列号可选）。
+///
+/// 终端路径点击（如 `/etc/nginx/nginx.conf:128`）与行跳转框共用这套口径。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FileLocation {
+    pub line: usize,
+    pub column: Option<usize>,
+}
+
+/// 远端或本地文本编辑标签页。
 pub struct SftpEditorPanel {
-    /// 远端文件通道。`None` 只在测试的空壳（`new_detached`）里出现 ——
-    /// 那种面板不读也不写，只用来验助手认不认得出标签页绑着的主机。
-    service: Option<crate::service::FileService>,
+    /// 文件读写通道（SFTP / FTP / S3 / WebDAV / WSL 或本机文件系统）。`None` 只在测试
+    /// 空壳（`new_detached`）里出现 —— 那种面板不读也不写，只用来验助手认不认得出主机。
+    service: Option<crate::service::EditorFileService>,
     path: SharedString,
     name: SharedString,
+    /// 文件归属标识（SSH/SFTP 等主机 id、WSL 发行版键或 `"local"`），连同 `path`
+    /// 决定"这份文件是不是已经在中心区开着了"，避免同一份文件开出重复标签页。
+    owner_key: Option<SharedString>,
+    /// 打开或切回来时待定位的目标行/列（1 起数）；文件读好并建出编辑器后消费一次。
+    pending_location: Option<FileLocation>,
+    /// 目标位置要等编辑器首次排版完成后才能滚动到可见区域。
+    pending_reveal: Option<(FileLocation, bool)>,
     /// 工具栏左端画的那台服务器（名字 + 地址）。`None` 只在测试空壳
     /// （`new_detached`）里出现 —— 真实打开路径上一定有一台主机。
     server: Option<ServerIdentity>,
@@ -222,13 +238,68 @@ pub(super) fn open_after_host(
     });
 }
 
+/// 在中心区查找已经打开的同一份文件（同一 `owner_key` + 同一 `path`）。
+///
+/// 终端里连续点击同一份文件的不同报错行号（如 `/etc/nginx/nginx.conf:128` 后再点 `:205`）
+/// 时复用已有标签页并跳转过去，避免开出两份相同文件互相覆盖保存。
+pub(super) fn find_open_editor(
+    dock_area: &WeakEntity<DockArea>,
+    owner_key: &str,
+    path: &str,
+    cx: &App,
+) -> Option<Entity<SftpEditorPanel>> {
+    let area = dock_area.upgrade()?;
+    let area = area.read(cx);
+    let tree = area.layout(DockPlacement::Center)?;
+    for panel_id in tree.panels() {
+        let Some(panel) = area.panel(panel_id) else {
+            continue;
+        };
+        if let Ok(editor) = panel.view().downcast::<SftpEditorPanel>()
+            && editor.read(cx).matches_file(owner_key, path)
+        {
+            return Some(editor);
+        }
+    }
+    None
+}
+
+/// 把已打开的编辑页切到前台，并在指定了位置时跳到对应行/列。
+pub(super) fn focus_existing_editor(
+    editor: &Entity<SftpEditorPanel>,
+    location: Option<FileLocation>,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let panel_id = PanelId::from(editor.entity_id());
+    let group = editor.read(cx).group.clone();
+    if let Some(group) = group.and_then(|g| g.upgrade()) {
+        group.update(cx, |group, cx| {
+            if let Some(ix) = group
+                .panels()
+                .iter()
+                .position(|held| held.panel_id(cx) == panel_id)
+            {
+                group.select_tab(ix, window, cx);
+            }
+        });
+    }
+    editor.update(cx, |editor, cx| match location {
+        Some(loc) => editor.jump_to(loc, window, cx),
+        None => {
+            let handle = editor.focus_handle(cx);
+            window.focus(&handle, cx);
+        }
+    });
+}
+
 impl SftpEditorPanel {
     /// 建一个编辑标签页并立刻开始读那份文件。
     ///
-    /// 由 [`crate::ui::panels::SftpPanel`] 在 `cx.new(..)` 里调，建好之后作为一个 Dock 面板
-    /// 发给宿主标签页去挂进中心区。
+    /// 由 [`crate::ui::panels::SftpPanel`] 或 [`crate::ui::panels::TerminalPanel`]
+    /// 在 `cx.new(..)` 里调，建好之后作为一个 Dock 面板挂进中心区。
     pub fn new(
-        service: crate::service::FileService,
+        service: impl Into<crate::service::EditorFileService>,
         path: impl Into<SharedString>,
         name: impl Into<SharedString>,
         server: Option<ServerIdentity>,
@@ -241,9 +312,12 @@ impl SftpEditorPanel {
         let language = language_for(&name);
 
         let mut this = Self {
-            service: Some(service),
+            service: Some(service.into()),
             path,
             name,
+            owner_key: None,
+            pending_location: None,
+            pending_reveal: None,
             server,
             language,
             editor: None,
@@ -268,6 +342,48 @@ impl SftpEditorPanel {
         this
     }
 
+    /// 绑定文件归属键，供中心区查找/复用同一份文件的已有标签页。
+    pub fn set_owner_key(&mut self, key: impl Into<SharedString>) {
+        self.owner_key = Some(key.into());
+    }
+
+    /// 记下首次读完文件后要自动跳转到的行/列位置（1 起数）。
+    pub fn set_initial_location(&mut self, location: Option<FileLocation>) {
+        self.pending_location = location;
+    }
+
+    /// 这扇编辑页打开的是不是指定主机/机器上的同一路径。
+    pub fn matches_file(&self, owner_key: &str, path: &str) -> bool {
+        self.owner_key.as_deref() == Some(owner_key) && self.path.as_ref() == path
+    }
+
+    /// 把光标与视口定位到指定行/列（1 起数，越界自动夹到有效范围）。
+    ///
+    /// 文件已读好时立刻跳并接过焦点；还在加载中就记进 [`Self::pending_location`] 等
+    /// 读完自动跳；上次读失败则记下目标位置并重试读取。
+    pub fn jump_to(&mut self, location: FileLocation, window: &mut Window, cx: &mut Context<Self>) {
+        match &self.read {
+            Read::Ready => {
+                if let Some(editor) = self.editor.clone() {
+                    if editor.read(cx).visible_row_range().is_some() {
+                        reveal_location(&editor, location, true, window, cx);
+                    } else {
+                        place_caret_without_scroll(&editor, location, cx);
+                        self.pending_reveal = Some((location, true));
+                        cx.notify();
+                    }
+                }
+            }
+            Read::Pending => {
+                self.pending_location = Some(location);
+            }
+            Read::Failed(_) => {
+                self.pending_location = Some(location);
+                self.start_read(window, cx);
+            }
+        }
+    }
+
     /// 只在测试里用：不读也不写的一具空壳，只带着"这份文件属于哪台机器"。
     ///
     /// 智能助手要验"切到文件编辑标签页时还认不认得出那台主机"，而真的编辑器
@@ -278,6 +394,9 @@ impl SftpEditorPanel {
             service: None,
             path: "/tmp/detached.conf".into(),
             name: "detached.conf".into(),
+            owner_key: None,
+            pending_location: None,
+            pending_reveal: None,
             server: None,
             language: None,
             editor: None,
@@ -303,6 +422,25 @@ impl SftpEditorPanel {
     /// `None` 是"这一页没有服务器标识"。
     pub fn session_target(&self) -> Option<SessionTarget> {
         self.session.clone()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn cursor_position_for_test(&self) -> Option<()> {
+        self.editor.as_ref().map(|_| ())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn cursor_position_for_test_with(&self, cx: &App) -> Option<Position> {
+        self.editor
+            .as_ref()
+            .map(|editor| editor.read(cx).cursor_position())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn visible_row_range_for_test(&self, cx: &App) -> Option<std::ops::Range<usize>> {
+        self.editor
+            .as_ref()
+            .and_then(|editor| editor.read(cx).visible_row_range())
     }
 
     /// 从远端把这份文件的原始字节读回来。首次打开与"换编码时手上还没有字节"
@@ -377,6 +515,9 @@ impl SftpEditorPanel {
             // 换编码是"把同一份字节重新读一遍"，不是用户敲的改动。
             editor.update(cx, |editor, cx| editor.set_value(text, window, cx));
             self.dirty = false;
+            if let Some(location) = self.pending_location.take() {
+                self.apply_initial_location(&editor, location, window, cx);
+            }
         } else {
             let language = self.language.clone();
             let editor = cx.new(|cx| {
@@ -397,9 +538,11 @@ impl SftpEditorPanel {
                 }
             });
 
-            // 读好后把焦点移进编辑器 —— 但只在本面板此刻仍持有焦点时。用户可能在加载期间点去了
-            // 别的标签页，硬把焦点拽回来是打断他。
-            if self.focus_handle.contains_focused(window, cx) {
+            if let Some(location) = self.pending_location.take() {
+                self.apply_initial_location(&editor, location, window, cx);
+            } else if self.focus_handle.contains_focused(window, cx) {
+                // 读好后把焦点移进编辑器 —— 但只在本面板此刻仍持有焦点时。用户可能在加载期间点去了
+                // 别的标签页，硬把焦点拽回来是打断他。
                 window.focus(&editor.read(cx).focus_handle(cx), cx);
             }
 
@@ -410,6 +553,26 @@ impl SftpEditorPanel {
         self.save_error = None;
         self.read = Read::Ready;
         cx.notify();
+    }
+
+    /// 首次读完文件后把光标落到目标行/列。若用户加载期间切去了别的标签页，
+    /// 只挪光标不硬抢焦点（下次切回此页时光标与视口仍在目标行上）。
+    fn apply_initial_location(
+        &mut self,
+        editor: &Entity<EditorState>,
+        location: FileLocation,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let keep_focus = self.focus_handle.contains_focused(window, cx);
+        if editor.read(cx).visible_row_range().is_some() {
+            reveal_location(editor, location, keep_focus, window, cx);
+        } else {
+            // 首次加载时编辑器还没排版，`set_cursor_position` 内部的滚动会因为没有
+            // 行高而空转；先把光标放到目标处，等首帧排版完成再由 Render 调度滚动。
+            place_caret_without_scroll(editor, location, cx);
+            self.pending_reveal = Some((location, keep_focus));
+        }
     }
 
     /// 工具栏上换了一档编码：拿手上的字节按新档重解，不再跑一趟远端。
@@ -920,7 +1083,24 @@ impl Panel for SftpEditorPanel {
 }
 
 impl Render for SftpEditorPanel {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let (Some(editor), Some((location, keep_focus))) =
+            (self.editor.clone(), self.pending_reveal.take())
+        {
+            // 首帧的布局在 render 返回之后才发生。`on_next_frame` 恰好在整帧绘制完后
+            // 执行，此时编辑器已经知道行高和视口范围，可以直接把目标行滚进视野。
+            let this = cx.weak_entity();
+            window.on_next_frame(move |window, cx| {
+                if editor.read(cx).visible_row_range().is_some() {
+                    reveal_location(&editor, location, keep_focus, window, cx);
+                } else if let Some(this) = this.upgrade() {
+                    this.update(cx, |this, _| {
+                        this.pending_reveal = Some((location, keep_focus));
+                    });
+                }
+            });
+        }
+
         // 读不出来的原因优先说；读好了之后再说的是上一次保存为什么没成。
         let note = match &self.read {
             Read::Failed(reason) => Some(reason.clone()),
@@ -1154,6 +1334,47 @@ impl Render for SftpEditorPanel {
     }
 }
 
+/// 把 1 起数的 [`FileLocation`] 夹进 `[0, line_count - 1]`，转成编辑器要的 0 起数 [`Position`]。
+fn clamp_location(location: FileLocation, line_count: usize) -> Position {
+    let row = location.line.max(1).min(line_count.max(1)) - 1;
+    let column = location.column.unwrap_or(1).saturating_sub(1);
+    Position::new(row as u32, column as u32)
+}
+
+/// 在编辑器已经排版、知道行高后把目标位置真正滚进视口。
+fn reveal_location(
+    editor: &Entity<EditorState>,
+    location: FileLocation,
+    keep_focus: bool,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    let line_count = editor.read(cx).text().lines_len();
+    let position = clamp_location(location, line_count);
+    editor.update(cx, |state, cx| {
+        if keep_focus {
+            state.set_cursor_position(position, window, cx);
+        } else {
+            let offset = state.text().position_to_offset(&position);
+            state.set_selected_range(offset..offset, cx);
+        }
+    });
+}
+
+/// 首帧排版前只落下光标，不调用依赖行高的滚动逻辑。
+fn place_caret_without_scroll(
+    editor: &Entity<EditorState>,
+    location: FileLocation,
+    cx: &mut App,
+) {
+    let line_count = editor.read(cx).text().lines_len();
+    let position = clamp_location(location, line_count);
+    editor.update(cx, |state, cx| {
+        let offset = state.text().position_to_offset(&position);
+        state.set_selected_range(offset..offset, cx);
+    });
+}
+
 /// 把行跳转框里的字解析成 0 起数的 [`Position`]。
 ///
 /// 认这几种写法（行、列都按人读的 1 起数；`position_to_offset` 自己会把列夹进
@@ -1171,11 +1392,10 @@ fn parse_goto(query: &str, line_count: usize) -> Option<Position> {
     };
     let line = line.trim().parse::<usize>().ok()?;
     let column = match column.trim() {
-        "" => 0,
-        column => column.parse::<usize>().ok()?,
+        "" => None,
+        column => Some(column.parse::<usize>().ok()?),
     };
-    let row = line.max(1).min(line_count.max(1)) - 1;
-    Some(Position::new(row as u32, column.saturating_sub(1) as u32))
+    Some(clamp_location(FileLocation { line, column }, line_count))
 }
 
 /// 从文件名猜它是什么语言，返回一个 `gpui-kit` 编辑器认得的语法名（喂给 `.language(..)`）。

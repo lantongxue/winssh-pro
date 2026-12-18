@@ -146,6 +146,50 @@ impl LocalFileService {
         .await
     }
 
+    /// 读一个本地文件的原始字节交给内置编辑器。目录与超过 `max_bytes` 的大文件
+    /// 都在读进内存前直接拦住。
+    pub async fn read_bytes(path: PathBuf, max_bytes: u64) -> Result<Vec<u8>> {
+        winssh_db::run(async move {
+            tokio::task::spawn_blocking(move || {
+                let metadata = std::fs::metadata(&path).with_context(|| {
+                    t!("local_file.read_failed", path => path.display()).to_string()
+                })?;
+                if metadata.is_dir() {
+                    anyhow::bail!(
+                        "{}",
+                        t!("sftp_err.cannot_edit_directory", path => path.display())
+                    );
+                }
+                if metadata.len() > max_bytes {
+                    anyhow::bail!("{}", t!("sftp_err.too_large_to_edit", bytes => metadata.len()));
+                }
+                std::fs::read(&path).with_context(|| {
+                    t!("local_file.read_failed", path => path.display()).to_string()
+                })
+            })
+            .await
+            .with_context(|| t!("local_file.read_interrupted").to_string())?
+        })
+        .await
+    }
+
+    /// 整篇覆盖写回已经按目标编码编好的字节（内置编辑器保存本地文件走这条）。
+    ///
+    /// 与 [`Self::write_text`] 不同：这里不改权限位（那是写私钥专用的 `0600`），
+    /// 保留原有文件权限。
+    pub async fn write_bytes(path: PathBuf, bytes: Vec<u8>) -> Result<()> {
+        winssh_db::run(async move {
+            tokio::task::spawn_blocking(move || {
+                std::fs::write(&path, &bytes).with_context(|| {
+                    t!("local_file.write_failed", path => path.display()).to_string()
+                })
+            })
+            .await
+            .with_context(|| t!("local_file.write_interrupted").to_string())?
+        })
+        .await
+    }
+
     /// 把一段文本写成一个本地文件，保险箱里"另存私钥为 .pem"走的就是这条。
     ///
     /// 类 Unix 系统上顺手把权限收成 `0600`：OpenSSH 见到一份组内或其他人读得到

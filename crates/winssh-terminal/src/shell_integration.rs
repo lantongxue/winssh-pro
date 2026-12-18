@@ -69,20 +69,23 @@ pub const SCRIPT: &str = concat!(
     r#"if [ -n "$WINSSH_OSC133" ]; then :; "#,
     // ── bash ────────────────────────────────────────────────────────────
     r#"elif [ -n "$BASH_VERSION" ]; then "#,
-    // 出提示符之前：先结算上一条的退出码（D），再开新的提示符（A）。
-    // `local r=$?` 必须是第一句 —— 后面任何一条命令都会把 `$?` 冲掉。
-    r#"__winssh_prompt() { local r=$?; printf '\033]133;D;%s\007\033]133;A\007' "$r"; "#,
-    // B 进 PS1，掉了就再接上；结尾把 `$?` 原样交还给用户自己的钩子。
-    r#"case "$PS1" in *'133;B'*) ;; *) PS1="$PS1"'\[\033]133;B\007\]';; esac; return $r; }; "#,
+    // D 抢在用户钩子之前：先保存上一条命令的退出码，再把它原样交给后续钩子。
+    r#"__winssh_end() { __WINSSH_OSC133_STATUS=$?; printf '\033]133;D;%s\007' "$__WINSSH_OSC133_STATUS"; return "$__WINSSH_OSC133_STATUS"; }; "#,
+    // 用户钩子（p10k / starship 等）可能重建 PS1。因此 A 与 B 的补写放到它们之后再跑，
+    // 且最后仍返回最初那条命令的退出码，免得 PS1 里的 `$?` 被钩子冲成 0。
+    r#"__winssh_begin() { printf '\033]133;A\007'; case "$PS1" in *'133;B'*) ;; *) PS1="$PS1"'\[\033]133;B\007\]';; esac; return "$__WINSSH_OSC133_STATUS"; }; "#,
     r#"PS0='\033]133;C\007'"$PS0"; "#,
-    r#"PROMPT_COMMAND="__winssh_prompt${PROMPT_COMMAND:+;$PROMPT_COMMAND}"; "#,
+    // Bash 5.1 起 PROMPT_COMMAND 可以是数组；直接赋字符串会把用户的钩子整组覆盖掉。
+    // 字符串形式用换行拼接，兼容用户已经以分号结尾的脚本，避免拼出 `;;` 语法错误。
+    r#"if [[ $(declare -p PROMPT_COMMAND 2>/dev/null) == declare\ -a* ]]; then PROMPT_COMMAND=(__winssh_end "${PROMPT_COMMAND[@]}" __winssh_begin); else PROMPT_COMMAND=$'__winssh_end\n'"${PROMPT_COMMAND-}"$'\n__winssh_begin'; fi; "#,
     r#"WINSSH_OSC133=1; "#,
     // ── zsh ─────────────────────────────────────────────────────────────
     r#"elif [ -n "$ZSH_VERSION" ]; then "#,
-    r#"__winssh_end() { printf '\033]133;D;%s\007' $?; }; "#,
+    // 和 bash 一样把最初命令的状态存下来：用户 precmd 钩子自己也可能改 `$?`。
+    r#"__winssh_end() { __WINSSH_OSC133_STATUS=$?; printf '\033]133;D;%s\007' "$__WINSSH_OSC133_STATUS"; return "$__WINSSH_OSC133_STATUS"; }; "#,
     r#"__winssh_prompt() { printf '\033]133;A\007'; "#,
     // `%{...%}` 告诉 zsh 这一段不占宽度，不然提示符的列数会算错。
-    r#"[[ $PS1 = *'133;B'* ]] || PS1="$PS1"$'%{\033]133;B\007%}'; }; "#,
+    r#"[[ $PS1 = *'133;B'* ]] || PS1="$PS1"$'%{\033]133;B\007%}'; return "${__WINSSH_OSC133_STATUS:-0}"; }; "#,
     r#"__winssh_exec() { printf '\033]133;C\007'; }; "#,
     r#"autoload -Uz add-zsh-hook; "#,
     r#"add-zsh-hook precmd __winssh_prompt; add-zsh-hook preexec __winssh_exec; "#,

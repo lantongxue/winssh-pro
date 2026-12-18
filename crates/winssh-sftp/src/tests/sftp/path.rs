@@ -61,3 +61,24 @@
         assert!(!is_hidden(".gitignore/x")); // 只看名字本身，带斜杠说明不是名字
         assert!(!is_hidden("readme"));
     }
+
+    #[test]
+    fn shell_quote_leaves_plain_paths_alone_and_wraps_specials() {
+        assert_eq!(shell_quote("/tmp/plain.txt"), "/tmp/plain.txt");
+        assert_eq!(shell_quote("/var/log/a-b_c+1.log"), "/var/log/a-b_c+1.log");
+        assert_eq!(shell_quote("/tmp/with space.log"), "'/tmp/with space.log'");
+        assert_eq!(shell_quote("/tmp/a(1)$b.log"), "'/tmp/a(1)$b.log'");
+        assert_eq!(shell_quote("/tmp/it's here"), r"'/tmp/it'\''s here'");
+        assert_eq!(shell_quote("/data/中文.txt"), "'/data/中文.txt'");
+        assert_eq!(shell_quote(""), "''");
+    }
+
+    #[test]
+    fn shell_join_quotes_and_joins_non_empty_paths() {
+        assert_eq!(
+            shell_join(["/tmp/a.txt", "", "/tmp/my file.txt", "/tmp/it's.sh"]).as_deref(),
+            Some(r"/tmp/a.txt '/tmp/my file.txt' '/tmp/it'\''s.sh'")
+        );
+        assert_eq!(shell_join(Vec::<String>::new()), None);
+        assert_eq!(shell_join([""]), None);
+    }

@@ -41,8 +41,8 @@ pub use rdp::RdpPanel;
 pub use s3_host::DockedS3Panel;
 pub use session_group::{ExitPaneZoom, SessionGroupPanel, ToggleBroadcast};
 pub use sftp::{
-    DraggedRemoteEntries, ExtendSelectionDown, ExtendSelectionUp, OpenSelection, SelectAllEntries,
-    SftpPanel, SftpPanelEvent,
+    DraggedLocalEntries, DraggedRemoteEntries, ExtendSelectionDown, ExtendSelectionUp,
+    OpenSelection, SelectAllEntries, SftpPanel, SftpPanelEvent,
 };
 pub use sftp_host::DockedSftpPanel;
 // `SavedHandler` 只在 `panels` 内部用（`sftp.rs` 直接从 `super::sftp_editor` 取）；
@@ -54,9 +54,9 @@ pub use sftp_editor::SftpEditorPanel;
 pub use sftp_editor::{CloseGoToLine, GoToLine, SaveFile};
 pub use terminal::{
     ActiveCenterPanel, BackTab, Clear, CloseSearch, CopySelection, Find, InputInterceptor,
-    OpenTerminalSession, PaneInput, PaneOrigin, PasteClipboard, SessionEvent, SplitLayout, Tab,
-    TerminalGroupEvent, TerminalPane, TerminalPanel, ToggleForwards, ToggleHistory, ToggleMonitor,
-    ToggleSftp,
+    OpenTerminalSession, PaneInput, PaneOrigin, PasteClipboard, SessionEvent, SmartUploadProgress,
+    SplitLayout, Tab, TerminalGroupEvent, TerminalPane, TerminalPaneEvent, TerminalPanel,
+    ToggleForwards, ToggleHistory, ToggleMonitor, ToggleSftp,
 };
 pub use vnc::VncPanel;
 pub use webdav_host::DockedWebdavPanel;

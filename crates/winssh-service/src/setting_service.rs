@@ -27,10 +27,10 @@ use crate::{
     proxy::{self, GlobalProxy},
     repository::SettingRepository,
     terminal::{
-        cursor,
+        block_mode, cursor,
         font::{self, TerminalFont},
         right_click::{self, RightClickMode},
-        scheme,
+        scheme, smart_drop,
     },
     ui_font::{self, UiFont},
     ui_logo::{self, LogoStyle},
@@ -58,6 +58,10 @@ const ASSISTANT_CONFIG_KEY: &str = "assistant.config";
 const CURSOR_BLINK_KEY: &str = "terminal.cursor_blink";
 /// 终端右键行为在 `settings` 表里的键。存的是 "menu" 或 "paste"。
 const TERMINAL_RIGHT_CLICK_KEY: &str = "terminal.right_click";
+/// 终端智能拖入文件在 `settings` 表里的键。存的是 "true" 或 "false"。
+const TERMINAL_SMART_DROP_KEY: &str = "terminal.smart_drop";
+/// 终端默认命令块模式在 `settings` 表里的键。存的是 "true" 或 "false"。
+const TERMINAL_COMMAND_BLOCKS_KEY: &str = "terminal.command_blocks";
 /// 关窗缩托盘在 `settings` 表里的键。存的是 "true" 或 "false"。
 const CLOSE_TO_TRAY_KEY: &str = "tray.close_to_tray";
 /// 数据备份同步配置在 `settings` 表里的键。存的是一份 JSON。
@@ -126,6 +130,8 @@ impl SettingService {
                 this.load_ui_font().await,
                 this.load_ui_theme().await,
                 this.load_ui_logo().await,
+                this.load_terminal_smart_drop().await,
+                this.load_terminal_command_blocks().await,
             )
         });
         match loaded.0 {
@@ -183,6 +189,14 @@ impl SettingService {
         match loaded.13 {
             Ok(style) => ui_logo::set_global(style),
             Err(error) => log::warn!("应用图标读不出来，这次运行使用经典图标：{error:#}"),
+        }
+        match loaded.14 {
+            Ok(enabled) => smart_drop::set_global(enabled),
+            Err(error) => log::warn!("终端智能拖入文件设置读不出来，这次运行按默认开启处理：{error:#}"),
+        }
+        match loaded.15 {
+            Ok(enabled) => block_mode::set_global(enabled),
+            Err(error) => log::warn!("终端命令块模式设置读不出来，这次运行按默认关闭处理：{error:#}"),
         }
     }
 
@@ -420,6 +434,54 @@ impl SettingService {
         db::run(async move {
             this.repo
                 .set(&this.db, TERMINAL_RIGHT_CLICK_KEY, &encoded)
+                .await
+                .map_err(Into::into)
+        })
+        .await
+    }
+
+    /// 库里那份终端智能拖入文件设置。没写过就是出厂档（开启）。
+    pub async fn load_terminal_smart_drop(&self) -> Result<bool> {
+        let this = self.clone();
+        db::run(async move {
+            let raw = this.repo.get(&this.db, TERMINAL_SMART_DROP_KEY).await?;
+            Ok(smart_drop::decode(&raw.unwrap_or_default()))
+        })
+        .await
+    }
+
+    /// 写回终端智能拖入文件设置，并同时换掉进程里那份缓存。
+    pub async fn save_terminal_smart_drop(&self, enabled: bool) -> Result<()> {
+        smart_drop::set_global(enabled);
+        let this = self.clone();
+        let encoded = smart_drop::encode(enabled);
+        db::run(async move {
+            this.repo
+                .set(&this.db, TERMINAL_SMART_DROP_KEY, &encoded)
+                .await
+                .map_err(Into::into)
+        })
+        .await
+    }
+
+    /// 库里那份终端命令块模式设置。没写过就是出厂档（关闭）。
+    pub async fn load_terminal_command_blocks(&self) -> Result<bool> {
+        let this = self.clone();
+        db::run(async move {
+            let raw = this.repo.get(&this.db, TERMINAL_COMMAND_BLOCKS_KEY).await?;
+            Ok(block_mode::decode(&raw.unwrap_or_default()))
+        })
+        .await
+    }
+
+    /// 写回终端命令块模式设置，并同时换掉进程里那份缓存。
+    pub async fn save_terminal_command_blocks(&self, enabled: bool) -> Result<()> {
+        block_mode::set_global(enabled);
+        let this = self.clone();
+        let encoded = block_mode::encode(enabled);
+        db::run(async move {
+            this.repo
+                .set(&this.db, TERMINAL_COMMAND_BLOCKS_KEY, &encoded)
                 .await
                 .map_err(Into::into)
         })

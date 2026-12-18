@@ -68,6 +68,9 @@ pub(crate) const SFTP_PROBE: &str = "session-info-sftp";
 /// 复制会话按钮的测试探针名。理由同 [`RECONNECT_PROBE`]。
 pub(crate) const DUPLICATE_PROBE: &str = "session-info-duplicate";
 
+/// 命令块模式切换按钮的测试探针名。理由同 [`RECONNECT_PROBE`]。
+pub(crate) const BLOCK_MODE_PROBE: &str = "session-info-block-mode";
+
 type Handler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
 /// 点开「会话组」下拉时现建菜单内容，避免在渲染时缓存过期的分组列表。
@@ -98,6 +101,8 @@ pub struct SessionInfoBar {
     on_split: Option<Rc<SplitHandler>>,
     split: SplitLayout,
     sftp_active: bool,
+    block_mode: bool,
+    on_block_mode: Option<Handler>,
     group_menu: Option<GroupMenuBuilder>,
 }
 
@@ -124,6 +129,8 @@ impl SessionInfoBar {
             on_split: None,
             split: SplitLayout::default(),
             sftp_active: false,
+            block_mode: false,
+            on_block_mode: None,
             group_menu: None,
         }
     }
@@ -190,6 +197,21 @@ impl SessionInfoBar {
     /// SFTP 按钮是不是按下状态（这一栏展开着）。
     pub fn sftp_active(mut self, active: bool) -> Self {
         self.sftp_active = active;
+        self
+    }
+
+    /// 命令块模式是否开启。
+    pub fn block_mode(mut self, active: bool) -> Self {
+        self.block_mode = active;
+        self
+    }
+
+    /// 切换命令块模式。没接回调就不画。
+    pub fn on_block_mode(
+        mut self,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_block_mode = Some(Box::new(handler));
         self
     }
 
@@ -326,6 +348,45 @@ impl SessionInfoBar {
             .into_any_element()
     }
 
+    /// 命令块模式那一颗。开启时以天蓝色浅底与描边点亮，与分屏 / SFTP 按钮同一套反馈。
+    fn render_block_mode(&mut self, cx: &App) -> Option<AnyElement> {
+        let handler = self.on_block_mode.take()?;
+        let tone = palette::sky();
+        let mut btn = Button::new("session-info-block-mode")
+            .xsmall()
+            .icon(
+                Icon::new(IconName::SquareTerminal)
+                    .with_size(ICON_SIZE)
+                    .text_color(if self.block_mode {
+                        tone
+                    } else {
+                        palette::idle(cx)
+                    }),
+            )
+            .label(t!("session_info.blocks"))
+            .tooltip(if self.block_mode {
+                t!("session_info.blocks_hide")
+            } else {
+                t!("session_info.blocks_show")
+            })
+            .debug_selector(|| BLOCK_MODE_PROBE.to_owned())
+            .on_click(handler);
+        btn = if self.block_mode {
+            btn.custom(
+                ButtonCustomVariant::new(cx)
+                    .color(tone.opacity(0.15))
+                    .foreground(tone)
+                    .hover(tone.opacity(0.22))
+                    .active(tone.opacity(0.28)),
+            )
+            .border_1()
+            .border_color(tone.opacity(0.4))
+        } else {
+            btn.ghost()
+        };
+        Some(btn.into_any_element())
+    }
+
     /// SFTP 那一颗。没接 [`Self::on_sftp`] 时不画 —— 本机 shell 没有远端目录，
     /// 画一颗点了没反应的按钮不如没有。
     fn render_sftp(&mut self, cx: &App) -> Option<AnyElement> {
@@ -444,6 +505,7 @@ impl RenderOnce for SessionInfoBar {
         // 先把右半边那几组画出来：下面那条链会一段段把 `self` 拆开搬进元素里，
         // 到右半边的时候就借不到 `&self` 了。
         let group_menu = self.render_group_menu(cx);
+        let block_mode = self.render_block_mode(cx);
         let split_group = self.render_split_group(cx);
         let sftp = self.render_sftp(cx);
         let duplicate = self.render_duplicate(cx);
@@ -520,6 +582,7 @@ impl RenderOnce for SessionInfoBar {
                     .items_center()
                     .gap_1()
                     .children(group_menu)
+                    .children(block_mode)
                     .child(split_group)
                     .children(sftp)
                     .children(duplicate)

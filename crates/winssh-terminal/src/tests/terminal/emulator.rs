@@ -8,6 +8,9 @@
         parser: Processor,
         marks: MarkScanner,
         state: CommandState,
+        blocks: BlockTracker,
+        cwd: Option<String>,
+        title: Option<String>,
         recorded: Vec<CommandRun>,
     }
 
@@ -20,6 +23,9 @@
                 parser: Processor::new(),
                 marks: MarkScanner::default(),
                 state: CommandState::Idle,
+                blocks: BlockTracker { enabled: true, ..BlockTracker::default() },
+                cwd: None,
+                title: None,
                 recorded: Vec::new(),
             }
         }
@@ -32,8 +38,14 @@
                 &mut self.parser,
                 &mut self.marks,
                 &mut self.state,
+                &mut self.blocks,
+                self.cwd.as_deref(),
+                self.title.as_deref(),
                 &mut self.recorded,
             );
+            if let Some(cwd) = self.marks.take_cwd() {
+                self.cwd = Some(cwd);
+            }
             self
         }
 
@@ -787,4 +799,333 @@
             assert!(!emulator.live());
         });
         assert_eq!(reports.get(), 1, "到头只该报一声");
+    }
+
+    // ─── 命令块捕获（OSC 133 语义分块） ─────────────────────────────────────
+
+    #[test]
+    fn command_blocks_capture_output_ansi_exit_code_and_cwd() {
+        let mut term = Offline::new();
+        term.cwd = Some("/var/log".to_owned());
+        term.write(
+            b"\x1b]133;A\x1b\\$ \x1b]133;B\x1b\\ls --color\r\n\x1b]133;C\x1b\\\x1b[32mapp.log\x1b[0m\r\nerr.log\r\n\x1b]133;D;0\x1b\\\x1b]133;A\x1b\\$ \x1b]133;B\x1b\\",
+        );
+
+        assert!(term.blocks.has_semantic_marks);
+        assert_eq!(term.blocks.blocks.len(), 1);
+        let block = &term.blocks.blocks[0];
+        assert_eq!(block.command.as_ref(), "ls --color");
+        assert_eq!(block.cwd.as_deref(), Some("/var/log"));
+        assert_eq!(block.exit_code, Some(0));
+        assert_eq!(block.succeeded(), Some(true));
+        assert_eq!(block.plain_output.as_ref(), "app.log\nerr.log");
+        assert_eq!(block.lines.len(), 2);
+        assert_eq!(block.lines[0].spans.len(), 1);
+        assert!(block.lines[1].spans.is_empty());
+        assert!(!block.used_alt_screen);
+        assert!(!block.truncated);
+    }
+
+    #[test]
+    fn command_blocks_split_byte_by_byte_capture_identical_output() {
+        let stream = b"\x1b]133;A\x1b\\$ \x1b]133;B\x1b\\cat foo\r\n\x1b]133;C\x1b\\line1\r\nline2\r\n\x1b]133;D;2\x1b\\";
+        let mut whole = Offline::new();
+        let mut pieces = Offline::new();
+        whole.write(stream);
+        pieces.write_in_pieces(stream);
+
+        assert_eq!(whole.blocks.blocks.len(), 1);
+        assert_eq!(pieces.blocks.blocks.len(), 1);
+        assert_eq!(whole.blocks.blocks[0].command, pieces.blocks.blocks[0].command);
+        assert_eq!(whole.blocks.blocks[0].exit_code, pieces.blocks.blocks[0].exit_code);
+        assert_eq!(whole.blocks.blocks[0].plain_output, pieces.blocks.blocks[0].plain_output);
+    }
+
+    #[test]
+    fn command_blocks_skip_alt_screen_noise_and_flag_used_alt_screen() {
+        let mut term = Offline::new();
+        term.write(
+            b"\x1b]133;A\x1b\\$ \x1b]133;B\x1b\\vim test.txt\r\n\x1b]133;C\x1b\\\x1b[?1049hfullscreen ui\x1b[?1049l\x1b]133;D;0\x1b\\",
+        );
+        assert_eq!(term.blocks.blocks.len(), 1);
+        let block = &term.blocks.blocks[0];
+        assert_eq!(block.command.as_ref(), "vim test.txt");
+        assert!(block.used_alt_screen);
+        assert!(block.plain_output.is_empty(), "备用屏内容不该混进主屏输出块");
+    }
+
+    #[test]
+    fn command_blocks_work_even_when_main_scrollback_is_saturated() {
+        let mut term = Offline::new();
+        // 先用大量换行把主屏滚动起来，验证独立捕获缓冲不受主缓冲滚动影响。
+        for i in 0..80 {
+            term.write(format!("old line {i}\r\n").as_bytes());
+        }
+        term.write(
+            b"\x1b]133;A\x1b\\$ \x1b]133;B\x1b\\echo fresh\r\n\x1b]133;C\x1b\\fresh\r\n\x1b]133;D;0\x1b\\",
+        );
+        assert_eq!(term.blocks.blocks.len(), 1);
+        assert_eq!(term.blocks.blocks[0].command.as_ref(), "echo fresh");
+        assert_eq!(term.blocks.blocks[0].plain_output.as_ref(), "fresh");
+    }
+
+    #[gpui_kit::test]
+    fn emulator_tracks_active_block_emits_events_and_clears_blocks(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use std::{cell::Cell, rc::Rc};
+
+        let emulator = emulator_for_test(cx);
+        let events = Rc::new(Cell::new(0usize));
+        let seen = events.clone();
+        let _sub = cx.update(|cx| {
+            cx.subscribe(&emulator, move |_, event: &EmulatorEvent, _| {
+                if matches!(event, EmulatorEvent::BlocksChanged) {
+                    seen.set(seen.get() + 1);
+                }
+            })
+        });
+
+        // 命令开跑后应进入 active_block。
+        emulator.update(cx, |em, cx| {
+            em.set_block_mode(true, cx);
+            em.write_output(b"\x1b]133;A\x1b\\$ \x1b]133;B\x1b\\sleep 1\r\n\x1b]133;C\x1b\\running...\r\n", cx);
+        });
+        emulator.read_with(cx, |em, _| {
+            assert!(em.has_semantic_marks());
+            let active = em.active_block().expect("应有运行中的命令块");
+            assert_eq!(active.command.as_ref(), "sleep 1");
+            assert!(em.blocks().is_empty());
+        });
+
+        // 命令结束后移入已完成块列表。
+        emulator.update(cx, |em, cx| {
+            em.write_output(b"done\r\n\x1b]133;D;0\x1b\\\x1b]133;A\x1b\\$ \x1b]133;B\x1b\\", cx);
+        });
+        emulator.read_with(cx, |em, _| {
+            assert!(em.active_block().is_none());
+            assert_eq!(em.blocks().len(), 1);
+            assert_eq!(em.blocks()[0].plain_output.as_ref(), "running...\ndone");
+            assert_eq!(em.blocks()[0].exit_code, Some(0));
+        });
+        assert!(events.get() >= 2);
+
+        // 清屏应同时清空命令块列表并递增代次。
+        let version_before = emulator.read_with(cx, |em, _| em.block_version());
+        emulator.update(cx, |em, cx| em.clear(cx));
+        emulator.read_with(cx, |em, _| {
+            assert!(em.blocks().is_empty());
+            assert!(em.block_version() > version_before);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn rerun_requires_an_untouched_semantic_prompt(cx: &mut gpui_kit::TestAppContext) {
+        let emulator = emulator_for_test(cx);
+        emulator.update(cx, |emulator, cx| {
+            emulator.set_block_mode(false, cx);
+            emulator.write_output(
+                b"\x1b]133;A\x1b\\$ \x1b]133;B\x1b\\",
+                cx,
+            );
+        });
+        emulator.read_with(cx, |emulator, _| {
+            assert!(
+                emulator.at_clean_prompt(),
+                "收到 B 后、尚未输入时应允许重跑"
+            );
+        });
+
+        emulator.update(cx, |emulator, cx| {
+            emulator.input(b"partial command".to_vec(), cx);
+        });
+        emulator.read_with(cx, |emulator, _| {
+            assert!(
+                !emulator.at_clean_prompt(),
+                "提示符后已经敲了半条命令时，重跑不得把历史命令直接接在后面"
+            );
+        });
+
+        emulator.update(cx, |emulator, cx| {
+            emulator.write_output(
+                b"\x1b]133;A\x1b\\$ \x1b]133;B\x1b\\",
+                cx,
+            );
+        });
+        emulator.read_with(cx, |emulator, _| {
+            assert!(emulator.at_clean_prompt(), "新提示符应重新开放重跑");
+        });
+
+        emulator.update(cx, |emulator, cx| {
+            emulator.write_output(
+                b"sleep 1\r\n\x1b]133;C\x1b\\",
+                cx,
+            );
+        });
+        emulator.read_with(cx, |emulator, _| {
+            assert!(
+                emulator.active_block().is_none(),
+                "关闭捕获时没有活动命令块"
+            );
+            assert!(
+                !emulator.at_clean_prompt(),
+                "即使没有捕获块，正在运行的命令也必须禁止重跑"
+            );
+        });
+    }
+
+    /// OSC 7 / 9;9 上报的工作目录会记录在 Emulator 上并发出 `CwdChanged`，
+    /// 同时 `prompt_lines` 能读出光标所在提示符行供智能拖入兜底。
+    #[gpui_kit::test]
+    fn emulator_tracks_osc7_cwd_and_reads_prompt_lines(cx: &mut gpui_kit::TestAppContext) {
+        use std::{cell::Cell, rc::Rc};
+
+        let emulator = emulator_for_test(cx);
+        let cwd_events = Rc::new(Cell::new(0usize));
+        let seen = cwd_events.clone();
+        let _sub = cx.update(|cx| {
+            cx.subscribe(&emulator, move |_, event: &EmulatorEvent, _| {
+                if matches!(event, EmulatorEvent::CwdChanged) {
+                    seen.set(seen.get() + 1);
+                }
+            })
+        });
+
+        emulator.update(cx, |em, cx| {
+            em.write_output(
+                b"\x1b]7;file://web-01/var/www/my%20app\x07ubuntu@web-01:/var/www/my app$ ",
+                cx,
+            );
+        });
+
+        emulator.read_with(cx, |em, _| {
+            assert_eq!(em.cwd(), Some("/var/www/my app"));
+            let lines = em.prompt_lines();
+            assert!(
+                lines
+                    .last()
+                    .is_some_and(|line| line.contains("ubuntu@web-01:/var/www/my app$")),
+                "prompt_lines 应包含光标所在提示符行：{lines:?}"
+            );
+        });
+        assert_eq!(cwd_events.get(), 1);
+
+        // 重复上报相同目录不再触发多余的 CwdChanged。
+        emulator.update(cx, |em, cx| {
+            em.write_output(b"\x1b]7;file://web-01/var/www/my%20app\x07", cx);
+        });
+        assert_eq!(cwd_events.get(), 1);
+    }
+
+    #[test]
+    fn disabled_block_capture_keeps_command_history_without_allocating_a_capture_term() {
+        let mut term = Offline::new();
+        term.blocks.enabled = false;
+        term.write(b"\x1b]133;A\x07$ \x1b]133;B\x07pwd\r\n\x1b]133;C\x07");
+        assert!(term.state.capture().is_none());
+        term.write(b"/var/log\r\n\x1b]133;D;0\x07");
+        assert_eq!(term.commands(), vec![("pwd", Some(0))]);
+        assert!(term.blocks.blocks.is_empty());
+    }
+
+    #[test]
+    fn block_uses_cwd_at_command_start_even_when_two_commands_arrive_together() {
+        let stream = b"\x1b]7;file://srv/one\x07\x1b]133;A\x07$ \x1b]133;B\x07pwd\r\n\x1b]133;C\x07/one\r\n\x1b]133;D;0\x07\x1b]7;file://srv/two\x07\x1b]133;A\x07$ \x1b]133;B\x07pwd\r\n\x1b]133;C\x07/two\r\n\x1b]133;D;0\x07";
+        for pieces in [false, true] {
+            let mut term = Offline::new();
+            if pieces {
+                term.write_in_pieces(stream);
+            } else {
+                term.write(stream);
+            }
+            assert_eq!(term.blocks.blocks[0].cwd.as_deref(), Some("/one"));
+            assert_eq!(term.blocks.blocks[1].cwd.as_deref(), Some("/two"));
+        }
+    }
+
+    #[test]
+    fn fullscreen_output_preserves_adjacent_primary_text_and_ignores_nested_marks() {
+        let stream = b"\x1b]133;A\x07$ \x1b]133;B\x07vim\r\n\x1b]133;C\x07before\r\n\x1b[?1049hfullscreen\x1b]133;D;1\x07\x1b]133;A\x07\x1b[?1049lafter\r\n\x1b]133;D;0\x07";
+        for pieces in [false, true] {
+            let mut term = Offline::new();
+            if pieces {
+                term.write_in_pieces(stream);
+            } else {
+                term.write(stream);
+            }
+            assert_eq!(term.commands(), vec![("vim", Some(0))]);
+            let block = &term.blocks.blocks[0];
+            assert_eq!(block.plain_output.as_ref(), "before\nafter");
+            assert!(block.used_alt_screen);
+        }
+    }
+
+    #[test]
+    fn completed_blocks_obey_the_total_byte_budget_and_evict_oldest_first() {
+        let mut term = Offline::new();
+        term.write(SESSION);
+        let mut block = term.blocks.blocks[0].clone();
+        // 大量输出可能耗尽内存，必须按总预算淘汰，不能只限制命令条数。
+        block.plain_output = SharedString::from("x".repeat(1024 * 1024));
+        for id in 2..=40 {
+            block.id = id;
+            term.blocks.push_block(block.clone());
+        }
+        assert!(term.blocks.retained_bytes <= MAX_RETAINED_BYTES);
+        assert!(term.blocks.blocks.len() < 32);
+        assert_eq!(term.blocks.blocks.last().unwrap().id, 40);
+        assert_eq!(term.blocks.blocks[0].id, 41 - term.blocks.blocks.len() as u64);
+        term.blocks.clear();
+        assert_eq!(term.blocks.retained_bytes, 0);
+        assert_eq!(term.blocks.retained_lines, 0);
+    }
+
+    #[gpui_kit::test]
+    fn disabling_mid_command_disposes_capture_but_still_records_history(cx: &mut gpui_kit::TestAppContext) {
+        let emulator = emulator_for_test(cx);
+        emulator.update(cx, |em, cx| {
+            em.set_block_mode(true, cx);
+            em.write_output(SESSION, cx);
+            em.write_output(b"sleep 1\r\n\x1b]133;C\x07waiting", cx);
+            assert!(em.active_block().is_some());
+            em.set_block_mode(false, cx);
+            assert!(em.active_block().is_none());
+            em.set_block_mode(true, cx);
+            em.write_output(b"\x1b]133;D;0\x07", cx);
+            assert_eq!(em.blocks().len(), 1);
+            assert_eq!(em.recorded.len(), 2);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn channel_end_finishes_active_capture_once_with_unknown_status(cx: &mut gpui_kit::TestAppContext) {
+        let emulator = emulator_for_test(cx);
+        emulator.update(cx, |em, cx| {
+            em.set_block_mode(true, cx);
+            em.write_output(b"\x1b]133;A\x07$ \x1b]133;B\x07exit\r\n\x1b]133;C\x07bye", cx);
+            em.mark_exited(cx);
+            em.mark_exited(cx);
+            assert!(em.active_block().is_none());
+            assert_eq!(em.blocks().len(), 1);
+            assert_eq!(em.blocks()[0].plain_output.as_ref(), "bye");
+            assert_eq!(em.blocks()[0].exit_code, None);
+        });
+    }
+
+    #[gpui_kit::test]
+    fn live_rows_and_alternate_screen_are_current_before_grid_prepaint(cx: &mut gpui_kit::TestAppContext) {
+        let emulator = emulator_for_test(cx);
+        emulator.update(cx, |em, cx| {
+            em.set_block_mode(true, cx);
+            em.write_output(b"old\r\n\x1b]133;A\x07$ \x1b]133;B\x07make\r\n\x1b]133;C\x07out\r\nmore", cx);
+            let slice = em.live_slice(8);
+            assert_eq!(slice.first_line, 2);
+            assert_eq!(slice.rows, 2);
+            em.write_output(b"\x1b[?1049h", cx);
+            assert!(em.is_alt_screen());
+            em.write_output(b"\x1b[?1049l\r\n\x1b]133;D;0\x07", cx);
+            assert!(!em.is_alt_screen());
+            // D 和下一次提示符经常分属两个包，中间这一帧不能重复显示旧输出。
+            assert_eq!(em.live_slice(8).rows, 1);
+        });
     }

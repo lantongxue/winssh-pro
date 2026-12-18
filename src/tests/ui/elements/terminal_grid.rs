@@ -266,7 +266,8 @@
     #[test]
     fn the_caret_is_the_cursor_cell_in_window_coordinates() {
         let g = grid(9., 18., 8.);
-        let caret = caret_cell(&with_cursor(3, 5, 0), &g).unwrap();
+        let content = with_cursor(3, 5, 0);
+        let caret = caret_cell(&content, &g, 0, content.screen_lines).unwrap();
         assert_eq!(caret.origin, point(px(8. + 9. * 3.), px(18. * 5.)));
         assert_eq!(caret.size, size(px(9.), px(18.)));
     }
@@ -274,8 +275,33 @@
     #[test]
     fn the_caret_follows_the_scroll_offset() {
         let g = grid(9., 18., 8.);
-        let caret = caret_cell(&with_cursor(0, 5, 2), &g).unwrap();
+        let content = with_cursor(0, 5, 2);
+        let caret = caret_cell(&content, &g, -2, content.screen_lines).unwrap();
         assert_eq!(caret.origin.y, px(18. * 7.));
+    }
+
+    /// 切片视口下光标与鼠标坐标按 `first_line` 偏移换算，超出切片范围的光标不画。
+    #[test]
+    fn sliced_viewport_maps_caret_and_pointer_relative_to_first_line() {
+        let g = grid(10., 20., 8.);
+        let content = with_cursor(4, 19, 0);
+        // 切片展示缓冲第 18..22 行（4 行）：第 19 行应落在视觉第 1 行。
+        let caret = caret_cell(&content, &g, 18, 4).unwrap();
+        assert_eq!(caret.origin, point(px(8. + 40.), px(20.)));
+        // 切片从第 20 行起时，第 19 行的光标落在切片外，返回 None。
+        assert!(caret_cell(&content, &g, 20, 4).is_none());
+
+        // 点击视觉第 2 行（y = 45）第 3 列左半边 -> 缓冲第 20 行第 3 列。
+        let (pt, side) = point_at_sliced(point(px(8. + 32.), px(45.)), &g, &content, 18, 4);
+        assert_eq!(pt, at(3, 20));
+        assert_eq!(side, Direction::Left);
+        // 点击超出切片底边时夹在最后一行（18 + 3 = 21）。
+        let (pt, _) = point_at_sliced(point(px(8. + 10.), px(500.)), &g, &content, 18, 4);
+        assert_eq!(pt.line, 21);
+        assert_eq!(
+            cell_at_sliced(point(px(8. + 32.), px(45.)), &g, &content, 18, 4),
+            (3, 20)
+        );
     }
 
     /// 光标压在宽字符上时，后半格占位符（光标右边一格）也要垫上光标色。
@@ -331,6 +357,7 @@
     #[test]
     fn a_cursor_scrolled_off_screen_has_no_caret() {
         let g = grid(9., 18., 8.);
-        assert!(caret_cell(&with_cursor(0, 5, 30), &g).is_none());
-        assert!(caret_cell(&Content::default(), &g).is_none());
+        let off = with_cursor(0, 5, 30);
+        assert!(caret_cell(&off, &g, -(off.display_offset as i32), off.screen_lines).is_none());
+        assert!(caret_cell(&Content::default(), &g, 0, 0).is_none());
     }

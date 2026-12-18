@@ -9,12 +9,13 @@
 //! 与两地时钟偏差影响。它顺带还能识别重启 —— uptime 变小了就说明对面那台机器
 //! 重来过，之前的累计值全部作废。
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 
 use gpui_kit::SharedString;
 
 use super::{
-    MonitorTelemetry,
+    MonitorTelemetry, ProcessItem,
+    detail::ProcessTrendPoint,
     sample::{CpuTimes, NetTotals, ProbeSample},
 };
 
@@ -37,6 +38,17 @@ struct Previous {
     net: NetTotals,
 }
 
+/// 单进程后台历史最多保留多少个 PID（避免极端高并发短命进程机器无限增长）。
+const MAX_TRACKED_PIDS: usize = 2048;
+
+/// 连续多少轮带进程列表的采集未再出现后，回收该 PID 的后台趋势缓存。
+const STALE_PID_TICKS: u64 = 10;
+
+struct ProcessHistorySlot {
+    last_seen_tick: u64,
+    points: VecDeque<ProcessTrendPoint>,
+}
+
 /// 一条会话的遥测累加器。它是有状态的：速率算得对不对全看它记住了什么。
 pub struct MonitorCollector {
     previous: Option<Previous>,
@@ -51,6 +63,11 @@ pub struct MonitorCollector {
     /// 每核占用同上一个已知值，口径与 [`Self::last_cpu`] 一样。空着表示
     /// "还不知道"，柱状图不画。
     last_cores: Vec<f32>,
+    /// 按 PID 暂存的最近进程资源趋势：点开进程详情抽屉时立刻有连贯曲线，
+    /// 不必干等几十秒重新攒点。
+    process_history: HashMap<u32, ProcessHistorySlot>,
+    /// 带进程列表的采集计数，用于回收已退出进程的趋势缓存。
+    process_poll_tick: u64,
 }
 
 impl MonitorCollector {
@@ -62,7 +79,17 @@ impl MonitorCollector {
             latency_history: VecDeque::with_capacity(HISTORY_LEN),
             last_cpu: 0.,
             last_cores: Vec::new(),
+            process_history: HashMap::new(),
+            process_poll_tick: 0,
         }
+    }
+
+    /// 取出某个 PID 在整机轮询期间攒下的历史趋势，给进程详情抽屉当初始曲线。
+    pub fn process_history(&self, pid: u32) -> Vec<ProcessTrendPoint> {
+        self.process_history
+            .get(&pid)
+            .map(|slot| slot.points.iter().copied().collect())
+            .unwrap_or_default()
     }
 
     /// 收下一次采集，产出这一刻的遥测。
@@ -78,6 +105,12 @@ impl MonitorCollector {
             self.cpu_history.clear();
             self.mem_history.clear();
             self.latency_history.clear();
+            self.process_history.clear();
+            self.process_poll_tick = 0;
+        }
+
+        if !sample.processes.is_empty() {
+            self.record_process_history(&sample.processes);
         }
 
         let cpu_percent = self.cpu_percent(&sample);
@@ -190,6 +223,48 @@ impl MonitorCollector {
             rate_kbps(previous.net.rx_bytes, sample.net.rx_bytes, elapsed),
             rate_kbps(previous.net.tx_bytes, sample.net.tx_bytes, elapsed),
         )
+    }
+
+    fn record_process_history(&mut self, processes: &[ProcessItem]) {
+        self.process_poll_tick = self.process_poll_tick.saturating_add(1);
+        let tick = self.process_poll_tick;
+
+        for proc in processes {
+            let slot = self
+                .process_history
+                .entry(proc.pid)
+                .or_insert_with(|| ProcessHistorySlot {
+                    last_seen_tick: tick,
+                    points: VecDeque::with_capacity(HISTORY_LEN),
+                });
+            slot.last_seen_tick = tick;
+            push_history(
+                &mut slot.points,
+                ProcessTrendPoint {
+                    cpu_percent: proc.cpu,
+                    mem_percent: proc.mem,
+                    rss_kb: proc.rss_kb,
+                    io_read_kbps: None,
+                    io_write_kbps: None,
+                },
+            );
+        }
+
+        self.process_history
+            .retain(|_, slot| tick.saturating_sub(slot.last_seen_tick) <= STALE_PID_TICKS);
+
+        if self.process_history.len() > MAX_TRACKED_PIDS {
+            let mut by_age: Vec<(u32, u64)> = self
+                .process_history
+                .iter()
+                .map(|(&pid, slot)| (pid, slot.last_seen_tick))
+                .collect();
+            by_age.sort_by_key(|&(_, seen)| seen);
+            let excess = self.process_history.len() - MAX_TRACKED_PIDS;
+            for (pid, _) in by_age.into_iter().take(excess) {
+                self.process_history.remove(&pid);
+            }
+        }
     }
 }
 

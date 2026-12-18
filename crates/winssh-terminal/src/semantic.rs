@@ -31,7 +31,9 @@
 //! 到 `C` 之间屏幕多半滚过（光标在最后一行时，回车本身就滚一行），行号会跟着
 //! 变，而列不会；行号改从 `C` 那一刻的光标往回推，自然就是对的。
 
-use alacritty_terminal::vte::{Parser, Perform};
+use alacritty_terminal::vte::{Params, Parser, Perform};
+
+use super::cwd::{parse_osc7, parse_osc9_9};
 
 /// 一条命令最多认几行。
 ///
@@ -75,19 +77,38 @@ impl Default for MarkScanner {
 }
 
 impl MarkScanner {
-    /// 往前扫，遇到第一个 OSC 133 标记就停。
+    /// 往前扫，遇到第一个 OSC 133 标记或主屏与备用屏切换就停。
     ///
     /// 返回 `(吃掉了多少字节, 标记)`。吃掉的那一段**含标记自己那串转义序列**，
     /// 所以调用方把同样长度的字节喂给屏幕那个解析器之后，屏幕正好就是标记所指
-    /// 的那一刻 —— 这时候去读光标才是对的。没遇到标记就是整段吃完、返回 `None`。
+    /// 的那一刻。切屏时也会返回 `None`，以免同一个包里的主屏输出被当成备用屏丢弃。
     ///
     /// 一段字节里可能有好几个标记，所以调用方要循环，直到吃完为止。
     pub fn advance(&mut self, bytes: &[u8]) -> (usize, Option<Mark>) {
         // `advance_until_terminated` 在每个字节之后回头看 `terminated()`，
         // 进门前必须是干净的，不然它一步都不走，调用方的循环就转不动了。
         self.sink.mark = None;
+        self.sink.screen_change = None;
         let consumed = self.parser.advance_until_terminated(&mut self.sink, bytes);
         (consumed, self.sink.mark.take())
+    }
+
+    /// 当前分段末尾是否进入或离开了备用屏（CSI ? 47/1047/1049 h/l）。
+    pub fn screen_change(&self) -> Option<bool> {
+        self.sink.screen_change
+    }
+
+    /// 在 C 标记上读这一刻的工作目录。一次收包可以跨越多条命令。
+    pub fn pending_cwd(&self) -> Option<&str> {
+        self.sink.cwd.as_deref()
+    }
+
+    /// 取走本轮扫描中旁路捕到的最新工作目录（`OSC 7` / `OSC 9;9`）。
+    ///
+    /// 目录上报不依赖那一刻的光标位置，所以不打断 `advance` 循环，只在整批
+    /// 扫完之后读最后一次上报的值即可。
+    pub fn take_cwd(&mut self) -> Option<String> {
+        self.sink.cwd.take()
     }
 }
 
@@ -95,18 +116,39 @@ impl MarkScanner {
 #[derive(Default)]
 struct Sink {
     mark: Option<Mark>,
+    cwd: Option<String>,
+    screen_change: Option<bool>,
 }
 
 impl Perform for Sink {
+    fn csi_dispatch(&mut self, params: &Params, intermediates: &[u8], ignore: bool, action: char) {
+        if !ignore
+            && intermediates == b"?"
+            && matches!(action, 'h' | 'l')
+            && params.iter().any(|param| matches!(param, [47] | [1047] | [1049]))
+        {
+            self.screen_change = Some(action == 'h');
+        }
+    }
+
+    fn esc_dispatch(&mut self, intermediates: &[u8], ignore: bool, byte: u8) {
+        if !ignore && intermediates.is_empty() && byte == b'c' {
+            // RIS（终端复位）也会离开备用屏。
+            self.screen_change = Some(false);
+        }
+    }
+
     fn osc_dispatch(&mut self, params: &[&[u8]], _bell_terminated: bool) {
         if let Some(mark) = parse_mark(params) {
             self.mark = Some(mark);
+        } else if let Some(cwd) = parse_osc7(params).or_else(|| parse_osc9_9(params)) {
+            self.cwd = Some(cwd);
         }
     }
 
     /// 扫到标记就喊停，好让调用方在这一刻去读屏幕。
     fn terminated(&self) -> bool {
-        self.mark.is_some()
+        self.mark.is_some() || self.screen_change.is_some()
     }
 }
 

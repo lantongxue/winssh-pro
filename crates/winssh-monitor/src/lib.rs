@@ -22,10 +22,18 @@ rust_i18n::i18n!("../../locales", fallback = "en");
 const _: &str = include_str!("../../../locales/app.yml");
 
 pub mod collector;
+pub mod detail;
 pub mod probe;
 pub mod sample;
 
 pub use collector::MonitorCollector;
+pub use detail::{
+    ContainerRuntime, PathRead, ProcessContainerInfo, ProcessDetail, ProcessDetailCollector,
+    ProcessDetailProbe, ProcessDetailSample, ProcessDetailUpdate, ProcessIoInfo,
+    ProcessMemoryInfo, ProcessPort, ProcessServiceInfo, ProcessState, ProcessTrendPoint,
+    RelatedDirectory, RelatedDirectoryKind, detail_script, format_bytes, format_cpu_time,
+    format_duration_secs, format_memory_kb, parse_detail, shell_quote,
+};
 pub use probe::ProbeOptions;
 pub use sample::parse_probe;
 
@@ -42,6 +50,8 @@ pub struct ProcessItem {
     pub cpu: f32,
     /// 常驻内存占物理内存的百分比。
     pub mem: f32,
+    /// 常驻内存大小，单位 KiB（来自 `/proc/<pid>/stat` 的 rss × 页大小）。
+    pub rss_kb: u64,
     pub command: SharedString,
     /// 进程状态：R / S / D / Z 等。
     #[allow(dead_code)]

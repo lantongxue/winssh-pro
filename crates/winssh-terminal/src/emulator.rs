@@ -3,32 +3,28 @@
 //! 结构照着 zed 的 `crates/terminal/src/terminal.rs` 移植，去掉了 zed 自己那些
 //! 东西（任务、超链接、搜索、远程），只留下一个终端必须有的部分：
 //!
-//! ```text
-//! 子进程 ──stdout──▶ alacritty EventLoop（后台线程）──▶ Term（FairMutex）
-//!                            │                              │
-//!                            └── AlacTermEvent ──▶ pump ──▶ Emulator::snapshot
-//!                                                              │
-//! 键盘/滚轮 ──▶ Emulator::input ──▶ Notifier ──stdin──▶ 子进程   ▼
-//!                                                        TerminalGridElement
-//! ```
+//! 本机 PTY 的后台 EventLoop 负责轮询、写入、resize 和子进程生命周期。TapPty
+//! 将读到的字节送到有界队列，pty_pump 在前台按批交给 write_output，与远端共用
+//! OSC 133 和目录解析。终端事件（标题、响铃等）经 pump 送回界面。
 //!
-//! alacritty 的 `EventLoop` 自己跑在一条后台线程上，读 PTY、喂给解析器、
-//! 写回 stdin，全程不碰 GPUI。它只通过一个 channel 往这边送事件；`pump`
-//! 是这条 channel 在前台的一端，把事件攒成一批处理完再重画一次
-//! —— 一个字节一帧的话，`cargo build` 这种刷屏输出会把渲染线程压死。
-//!
-//! [`Content`] 是给渲染用的快照，每批事件之后重取一次。渲染时不再回头锁
-//! `Term`：那把锁是 PTY 线程在用的，绘制一帧的时间足够让它堵在那里。
+//! [`Content`] 是渲染快照。输出只标脏，prepaint 每帧重取一次。
 //!
 //! 字节源有两条：本机 PTY（`Emulator::spawn`）与远端 SSH 通道
 //! （`Emulator::from_ssh`）。两者在 `Transport` 枚举里二选一，解析、缓冲与渲染
 //! 都复用同一套：对终端来说，SSH 通道和本机 PTY 都只是一条双向字节流，
 //! 输入经 `Transport` 送往对端，输出经 `write_output` 喂回解析器。
 
-use std::{borrow::Cow, collections::HashMap, path::PathBuf, sync::Arc, time::Instant};
+use std::{
+    borrow::Cow,
+    collections::HashMap,
+    io,
+    path::PathBuf,
+    sync::Arc,
+    time::Instant,
+};
 
 use alacritty_terminal::{
-    event::{Event as AlacEvent, EventListener, Notify as _, WindowSize},
+    event::{Event as AlacEvent, EventListener, Notify as _, OnResize, VoidListener, WindowSize},
     event_loop::{EventLoop, Msg, Notifier},
     grid::{Dimensions, Scroll},
     index::{Column, Direction, Line, Point as AlacPoint},
@@ -47,10 +43,15 @@ use anyhow::{Context as _, Result};
 use futures::{StreamExt as _, channel::mpsc};
 use gpui_kit::{
     App, AppContext as _, Bounds, Context, Entity, EventEmitter, Keystroke, Modifiers, Pixels,
-    Point, Size, Task, px,
+    Point, SharedString, Size, Task, px,
 };
+use polling::{Event as PollEvent, PollMode, Poller};
 
 use super::{
+    blocks::{
+        ActiveBlock, CommandBlock, LiveSlice, MAX_BLOCK_OUTPUT_LINES, MAX_BLOCKS,
+        MAX_CAPTURE_BYTES, MAX_RETAINED_BYTES, MAX_RETAINED_LINES, compute_live_slice, extract_captured_output, parse_cwd_from_title,
+    },
     keys::to_esc_str,
     local_shell::{default_shell, default_working_directory},
     search::SearchState,
@@ -323,6 +324,8 @@ pub struct Content {
     pub selection: Option<SelectionRange>,
     /// 可见区域相对缓冲底部的偏移，0 表示贴着最新的输出。
     pub display_offset: usize,
+    /// 取快照时回卷区已有的行数。
+    pub history_size: usize,
     pub screen_lines: usize,
     pub columns: usize,
     /// 终端当前打开的那些模式。按键要按它翻译，粘贴要按它决定加不加包裹。
@@ -348,6 +351,8 @@ pub struct Scrollback {
 pub enum EmulatorEvent {
     /// 窗口标题变了（`OSC 0/2`）。新的标题读 [`Emulator::title`]。
     TitleChanged,
+    /// 当前工作目录变了（`OSC 7` / `OSC 9;9`）。新的目录读 [`Emulator::cwd`]。
+    CwdChanged,
     /// 响铃（`\a`）。
     Bell,
     /// 子进程结束了，这条会话到此为止。
@@ -357,6 +362,9 @@ pub enum EmulatorEvent {
     /// 和标题一个路子：事件只说"有变化"，内容另取 —— 这个枚举是 `Copy` 的，
     /// 一条命令文本挂在上面就不是了，而它每帧都在被到处传。
     CommandRecorded,
+    /// 命令块列表、活动命令块或 OSC 133 标记可用状态变了。
+    /// 内容由 [`Emulator::blocks`] / [`Emulator::active_block`] 读取。
+    BlocksChanged,
     /// 远端在等着 rz / sz 的交代：[`Emulator::zmodem_offer`] 现在有东西了。
     ZmodemOffer,
     /// 有几句要跟用户说的话（自动落盘时跳过的文件），用
@@ -473,7 +481,7 @@ enum ZmodemState {
 
 /// 一条终端（PTY 或 SSH）。
 pub struct Emulator {
-    /// 屏幕缓冲。PTY 线程与前台共用，所以在锁里。
+    /// 真实屏幕缓冲，写入与解析统一在前台执行。
     pub(super) term: Arc<FairMutex<Term<EventProxy>>>,
     transport: Transport,
     /// [`Emulator::write_output`] 用的解析器。它有跨调用的状态（一个转义序列
@@ -482,6 +490,8 @@ pub struct Emulator {
     bounds: TerminalBounds,
     content: Content,
     title: Option<String>,
+    /// shell 通过 `OSC 7` / `OSC 9;9` 主动上报的当前工作目录。
+    cwd: Option<String>,
     exited: bool,
     /// 上一次报给对端的鼠标格子。移动与拖动只在**跨过格子边界**时才报一次，
     /// 不然一次划过屏幕就是几百条报文，对端（btop、vim）会被淹掉。
@@ -491,6 +501,8 @@ pub struct Emulator {
     marks: MarkScanner,
     /// 命令识别走到哪一步了。
     command: CommandState,
+    /// 命令块模式的状态与已完成区块列表。
+    blocks: BlockTracker,
     /// 已经认出来、还没被取走的那几条。通常最多一条 —— 界面在事件里当场就取。
     recorded: Vec<CommandRun>,
     /// 终端内搜索。`None` 表示搜索栏没开着，那时下面两个字段也没有意义。
@@ -501,7 +513,7 @@ pub struct Emulator {
     pub(super) scan_armed: bool,
     /// 事件泵。丢掉它就等于停掉这条会话的更新。
     _pump: Task<()>,
-    /// SSH 输出转发任务（GPUI 侧）。丢掉它就停掉远端到本地的字节流。
+    /// PTY / 远端输出转发任务（GPUI 侧）。丢掉它就停掉字节流。
     _ssh_forward: Option<Task<()>>,
     /// ZMODEM 在这条终端上的挂载点（见 [`ZmodemSlot`]）。
     zmodem: ZmodemSlot,
@@ -542,7 +554,7 @@ impl Emulator {
         let term = Arc::new(FairMutex::new(Term::new(
             config,
             &bounds,
-            EventProxy(events_tx.clone()),
+            EventProxy(events_tx),
         )));
 
         let options = tty::Options {
@@ -559,10 +571,21 @@ impl Emulator {
         // 而这个变量只有 X11 下的少数程序（xdotool、xterm -into）会读，留 0。
         let pty = tty::new(&options, bounds.window_size(), 0)
             .with_context(|| t!("emulator.open_pty_failed").to_string())?;
+        // 至多排队八个 64 KiB 批次，刷屏时由后台读取线程承受反压。
+        let (output_tx, output_rx) = tokio::sync::mpsc::channel(8);
+        let pty = TapPty::new(pty, output_tx);
 
+        // EventLoop 必须持有一份 Term，且 pty_read 会在调用 read 之前预占其锁。
+        // TapPty 不返回可解析字节，给它一个最小的独立终端。若共用真实终端，
+        // 队列满时读线程会等前台取数据，而前台会等读线程释放这把锁。
+        let placeholder = Term::new(
+            Config::default(),
+            &CaptureSize { columns: 2, screen_lines: 1 },
+            VoidListener,
+        );
         let event_loop = EventLoop::new(
-            term.clone(),
-            EventProxy(events_tx),
+            Arc::new(FairMutex::new(placeholder)),
+            VoidListener,
             pty,
             options.drain_on_exit,
             false,
@@ -580,10 +603,12 @@ impl Emulator {
                 parser: Processor::new(),
                 marks: MarkScanner::default(),
                 command: CommandState::Idle,
+                blocks: BlockTracker::default(),
                 recorded: Vec::new(),
                 bounds,
                 content: Content::default(),
                 title: None,
+                cwd: None,
                 exited: false,
                 last_mouse_cell: None,
                 search: None,
@@ -596,6 +621,10 @@ impl Emulator {
                 _ssh_forward: None,
             };
             this.snapshot();
+            let forward = cx.spawn(async move |this, cx| {
+                pty_pump(this, output_rx, cx).await;
+            });
+            this._ssh_forward = Some(forward);
             this
         }))
     }
@@ -630,10 +659,12 @@ impl Emulator {
                 parser: Processor::new(),
                 marks: MarkScanner::default(),
                 command: CommandState::Idle,
+                blocks: BlockTracker::default(),
                 recorded: Vec::new(),
                 bounds,
                 content: Content::default(),
                 title: None,
+                cwd: None,
                 exited: false,
                 last_mouse_cell: None,
                 search: None,
@@ -687,10 +718,12 @@ impl Emulator {
                 parser: Processor::new(),
                 marks: MarkScanner::default(),
                 command: CommandState::Idle,
+                blocks: BlockTracker::default(),
                 recorded: Vec::new(),
                 bounds,
                 content: Content::default(),
                 title: None,
+                cwd: None,
                 exited: false,
                 last_mouse_cell: None,
                 search: None,
@@ -746,10 +779,12 @@ impl Emulator {
                 parser: Processor::new(),
                 marks: MarkScanner::default(),
                 command: CommandState::Idle,
+                blocks: BlockTracker::default(),
                 recorded: Vec::new(),
                 bounds,
                 content: Content::default(),
                 title: None,
+                cwd: None,
                 exited: false,
                 last_mouse_cell: None,
                 search: None,
@@ -792,10 +827,12 @@ impl Emulator {
                 parser: Processor::new(),
                 marks: MarkScanner::default(),
                 command: CommandState::Idle,
+                blocks: BlockTracker::default(),
                 recorded: Vec::new(),
                 bounds,
                 content: Content::default(),
                 title: None,
+                cwd: None,
                 exited: false,
                 last_mouse_cell: None,
                 search: None,
@@ -822,6 +859,115 @@ impl Emulator {
         self.title.as_deref()
     }
 
+    /// 子进程通过 `OSC 7` / `OSC 9;9` 上报的当前工作目录。
+    pub fn cwd(&self) -> Option<&str> {
+        self.cwd.as_deref()
+    }
+
+    /// 光标所在行以及紧邻的上一行文本（仅在拖放释放瞬间按需锁一次 `Term` 读取，
+    /// 绝不在渲染热路径里调用）。
+    pub fn prompt_lines(&self) -> Vec<String> {
+        let term = self.term.lock();
+        let cursor_line = term.grid().cursor.point.line;
+        let topmost = term.topmost_line();
+        let last_col = term.last_column();
+        let mut lines = Vec::with_capacity(2);
+        if cursor_line > topmost {
+            let prev = cursor_line - 1;
+            lines.push(term.bounds_to_string(
+                AlacPoint::new(prev, Column(0)),
+                AlacPoint::new(prev, last_col),
+            ));
+        }
+        lines.push(term.bounds_to_string(
+            AlacPoint::new(cursor_line, Column(0)),
+            AlacPoint::new(cursor_line, last_col),
+        ));
+        lines
+    }
+
+    /// 这条终端有没有收到过任何 OSC 133 语义提示符标记。
+    pub fn has_semantic_marks(&self) -> bool {
+        self.blocks.has_semantic_marks
+    }
+
+    /// 只在当前窗格启用时捕获命令输出。关闭会丢弃未完成的捕获，保留已有块与
+    /// 命令历史识别状态。中途开启从下一条 C 标记开始，避免展示不完整的输出。
+    pub fn set_block_mode(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.blocks.enabled == enabled {
+            return;
+        }
+        self.blocks.enabled = enabled;
+        if !enabled && let CommandState::Running { capture, .. } = &mut self.command {
+            *capture = None;
+        }
+        cx.emit(EmulatorEvent::BlocksChanged);
+        self.refresh(cx);
+    }
+
+    /// 已执行完毕的命令块列表（按执行先后顺序，最新在末尾）。
+    pub fn blocks(&self) -> &[CommandBlock] {
+        &self.blocks.blocks
+    }
+
+    /// 正在执行中的命令块元数据；处于提示符或空闲态时为 `None`。
+    pub fn active_block(&self) -> Option<ActiveBlock> {
+        self.command.capture().map(|block| block.active.clone())
+    }
+
+    /// 命令块列表的变化代次（新增完成块或清屏时递增），供界面判断是否重算扁平行表。
+    pub fn block_version(&self) -> u64 {
+        self.blocks.block_version
+    }
+
+    /// 界面决定是否画完整终端时，prepaint 尚未为这一帧取快照。
+    pub fn is_alt_screen(&self) -> bool {
+        self.blocks.in_alt_screen
+    }
+
+    /// 当前是否停在一个确认空着、且 Shell 已用 `133;B` 标明结束的提示符上。
+    ///
+    /// 重跑历史命令会把整行直接送进当前输入，因此不能只判断"没有捕获中的命令"：
+    /// 用户可能已经在提示符后敲了半条命令，或者只在运行中关闭过命令块捕获。
+    /// 这里采用保守判定：见到 `133;B` 才是可重跑起点，此后只要向终端送过任意输入
+    /// （包括尚未回显的键入）就立即失效，直到 Shell 再次发出新的提示符结束标记。
+    pub fn at_clean_prompt(&self) -> bool {
+        matches!(
+            self.command,
+            CommandState::Prompt {
+                clean: true,
+                ..
+            }
+        )
+    }
+
+    /// 底部活动切片必须和即将绘制的光标位置一致，读实时网格，不额外克隆一份快照。
+    pub fn live_slice(&self, max_rows: usize) -> LiveSlice {
+        let term = self.term.lock();
+        let grid = term.grid();
+        let cursor = grid.cursor.point.line.0;
+        let mut anchor = self.blocks.anchor.map_or(cursor, |line| line - grid.history_size() as i32);
+        // 主屏的回卷历史打满后，每滚一行 history_size 不再增长。此时利用独立捕获
+        // 网格里的相对行号，避免长命令的活动区一直只剩最底一行。
+        if grid.history_size() >= SCROLL_HISTORY_LINES {
+            if let Some(block) = self.command.capture() {
+                let captured = block.capture_term.grid();
+                anchor = anchor.min(cursor - captured.cursor.point.line.0 - captured.history_size() as i32);
+            } else {
+                // 提示符下的长输入可能占了多行，软换行旗标仍能指出起点。
+                while anchor > 0 && grid[Line(anchor - 1)][grid.last_column()].flags.contains(Flags::WRAPLINE) {
+                    anchor -= 1;
+                }
+            }
+        }
+        compute_live_slice(grid, anchor, max_rows)
+    }
+
+    /// ZMODEM 当前是否正在占用这条终端。
+    pub fn is_zmodem_busy(&self) -> bool {
+        self.zmodem_busy()
+    }
+
     pub fn exited(&self) -> bool {
         self.exited
     }
@@ -838,8 +984,7 @@ impl Emulator {
 
     /// 把终端记成"到头了"，并报一声 [`EmulatorEvent::Exited`]。
     ///
-    /// 本机 PTY 的收尾由事件循环报 `AlacEvent::Exit`（见 `Self::handle`）；
-    /// SSH / Telnet / 串口没有事件循环，输出泵**就是**那条流 —— 通道关了、
+    /// PTY / SSH / Telnet / 串口由各自的输出泵处理最后一段字节。通道关了、
     /// 设备断了，泵收尾时就地补这一声（见 `ssh_pump` / `remote_pump`）。
     /// 占位终端拨号失败时也走这里：那一刻它才真的"到头"。
     pub fn mark_exited(&mut self, cx: &mut Context<Self>) {
@@ -847,6 +992,15 @@ impl Emulator {
             return;
         }
         self.exited = true;
+        // 通道关闭时 shell 不一定发 D（例如直接 exit）。收掉活动块，退出码未知。
+        if self.command.capture().is_some()
+            && let Some(run) = self.command.finish(None, &mut self.blocks)
+        {
+            self.recorded.push(run);
+            self.blocks.anchor = None;
+            cx.emit(EmulatorEvent::CommandRecorded);
+            cx.emit(EmulatorEvent::BlocksChanged);
+        }
         cx.emit(EmulatorEvent::Exited);
         cx.notify();
     }
@@ -874,6 +1028,9 @@ impl Emulator {
         }
 
         self.term.lock().resize(bounds);
+        if let CommandState::Running { capture: Some(block), .. } = &mut self.command {
+            block.capture_term.resize(bounds);
+        }
         match &self.transport {
             Transport::Pty(pty) => {
                 // 发不出去只可能是事件循环已经退了，那时候子进程也没了，没人需要这个消息。
@@ -931,17 +1088,30 @@ impl Emulator {
 
     /// 把一段字节喂给屏幕与标记扫描器（[`Emulator::write_output`] 的终端那半）。
     fn write_terminal(&mut self, bytes: &[u8], cx: &mut Context<Self>) {
-        let recorded = feed(
+        let outcome = feed(
             bytes,
             &self.term,
             &mut self.parser,
             &mut self.marks,
             &mut self.command,
+            &mut self.blocks,
+            self.cwd.as_deref(),
+            self.title.as_deref(),
             &mut self.recorded,
         );
-        if recorded {
+        if let Some(cwd) = self.marks.take_cwd()
+            && self.cwd.as_deref() != Some(cwd.as_str())
+        {
+            self.cwd = Some(cwd);
+            cx.emit(EmulatorEvent::CwdChanged);
+        }
+        if outcome.recorded {
             cx.emit(EmulatorEvent::CommandRecorded);
         }
+        if outcome.blocks_changed {
+            cx.emit(EmulatorEvent::BlocksChanged);
+        }
+        self.note_output_under_search(cx);
     }
 
     /// 取走已经认出来的那几条命令，清空队列。
@@ -961,6 +1131,11 @@ impl Emulator {
         self.clear_selection();
         self.scroll(Scroll::Bottom, cx);
         let bytes: Cow<'static, [u8]> = bytes.into();
+        if !bytes.is_empty()
+            && let CommandState::Prompt { clean, .. } = &mut self.command
+        {
+            *clean = false;
+        }
         match &self.transport {
             Transport::Pty(pty) => pty.notify(bytes),
             Transport::Ssh(bridge) => {
@@ -1691,6 +1866,16 @@ impl Emulator {
         }
         term.scroll_display(Scroll::Bottom);
         drop(term);
+        self.blocks.clear();
+        if let CommandState::Running { capture: Some(block), .. } = &mut self.command {
+            // 避免运行中清屏后，结束时旧输出又从捕获缓冲里冒出来。
+            block.capture_term.grid_mut().reset();
+            block.capture_parser = Processor::new();
+            block.captured_bytes = 0;
+            block.truncated = false;
+            block.strip_leading_blank = false;
+        }
+        cx.emit(EmulatorEvent::BlocksChanged);
         self.refresh(cx);
     }
 
@@ -1856,6 +2041,7 @@ impl Emulator {
                 end: GridPoint::from_alacritty(range.end),
             }),
             display_offset: grid.display_offset(),
+            history_size: grid.history_size(),
             screen_lines: grid.screen_lines(),
             columns: grid.columns(),
             mode: content.mode,
@@ -1933,22 +2119,85 @@ fn last_lines(text: &str, count: usize) -> String {
     lines[end.saturating_sub(count)..end].join("\n")
 }
 
-/// 把一段字节同时喂给屏幕和标记扫描器，认出来的命令追加进 `recorded`。
-/// 返回值是"这一段里记下了新的命令"。
+/// `feed` 处理完一段字节后的副作用汇总。
+#[derive(Default)]
+struct FeedOutcome {
+    recorded: bool,
+    blocks_changed: bool,
+}
+
+/// 命令块跟踪器：记住是否收到过 OSC 133、当前提示符锚点以及已完成区块。
+#[derive(Default)]
+struct BlockTracker {
+    enabled: bool,
+    has_semantic_marks: bool,
+    in_alt_screen: bool,
+    next_block_id: u64,
+    /// 当前提示符或命令输出的起点，含回卷区。
+    anchor: Option<i32>,
+    blocks: Vec<CommandBlock>,
+    retained_bytes: usize,
+    retained_lines: usize,
+    block_version: u64,
+}
+
+impl BlockTracker {
+    fn alloc_id(&mut self) -> u64 {
+        self.next_block_id = self.next_block_id.wrapping_add(1);
+        self.next_block_id
+    }
+
+    fn anchor_at_cursor(&mut self, term: &Term<EventProxy>) {
+        self.anchor = Some(term.grid().cursor.point.line.0 + term.history_size() as i32);
+    }
+
+    fn push_block(&mut self, block: CommandBlock) {
+        self.retained_bytes += block.retained_bytes();
+        self.retained_lines += block.line_count();
+        self.blocks.push(block);
+        let mut drop_count = 0;
+        while self.blocks.len() - drop_count > MAX_BLOCKS
+            || self.retained_bytes > MAX_RETAINED_BYTES
+            || self.retained_lines > MAX_RETAINED_LINES
+        {
+            let oldest = &self.blocks[drop_count];
+            self.retained_bytes -= oldest.retained_bytes();
+            self.retained_lines -= oldest.line_count();
+            drop_count += 1;
+        }
+        self.blocks.drain(..drop_count);
+        self.block_version = self.block_version.wrapping_add(1);
+    }
+
+    fn clear(&mut self) {
+        self.blocks.clear();
+        self.retained_bytes = 0;
+        self.retained_lines = 0;
+        self.anchor = Some(0);
+        self.block_version = self.block_version.wrapping_add(1);
+    }
+}
+
+/// 把一段字节同时喂给屏幕和标记扫描器，认出来的命令追加进 `recorded`，
+/// 完整的命令块落进 `tracker`。
 ///
 /// 从 [`Emulator::write_output`] 里分出来，为的是这一段能脱开 GPUI 测
-/// —— 它是真正干活的那部分（错开喂、读光标、刮文本），而 `Context` 在这里
-/// 只用来发一个通知。测试于是可以拿一个真的 `Term` 加一段真的字节流来验，
+/// —— 它是真正干活的那部分（错开喂、读光标、刮文本、捕输出），而 `Context` 在这里
+/// 只用来发通知。测试于是可以拿一个真的 `Term` 加一段真的字节流来验，
 /// 不必起一个应用。
+#[allow(clippy::too_many_arguments)]
 fn feed(
     bytes: &[u8],
     term: &FairMutex<Term<EventProxy>>,
     parser: &mut Processor,
     marks: &mut MarkScanner,
     state: &mut CommandState,
+    tracker: &mut BlockTracker,
+    cwd: Option<&str>,
+    title: Option<&str>,
     recorded: &mut Vec<CommandRun>,
-) -> bool {
-    let mut found = false;
+) -> FeedOutcome {
+    let mut outcome = FeedOutcome::default();
     let mut rest = bytes;
     while !rest.is_empty() {
         let (consumed, mark) = marks.advance(rest);
@@ -1959,17 +2208,47 @@ fn feed(
 
         let mut term = term.lock();
         parser.advance(&mut *term, head);
-        if let Some(mark) = mark
-            && let Some(run) = apply_mark(state, mark, &term)
-        {
-            recorded.push(run);
-            found = true;
+        // 扫描器只在标记和切屏处断开。切入的这一段仍是主屏，直到结尾的 CSI；
+        // 切出之前则不送给捕获解析器。备用屏内嵌的 shell 标记也不能结算外层命令。
+        if let CommandState::Running { capture: Some(block), .. } = state {
+            if !tracker.in_alt_screen {
+                block.advance(head);
+            }
+            if marks.screen_change() == Some(true) {
+                block.active.used_alt_screen = true;
+                if block.capture_term.mode().contains(TermMode::ALT_SCREEN) {
+                    block.capture_term.swap_alt();
+                }
+            }
+        }
+        if let Some(alt) = marks.screen_change() {
+            tracker.in_alt_screen = alt;
+        }
+
+        if !tracker.in_alt_screen && let Some(mark) = mark {
+            if !tracker.has_semantic_marks {
+                tracker.has_semantic_marks = true;
+                outcome.blocks_changed = true;
+            }
+            // `vte::Parser` 在 7-bit ST（`ESC \`）终止的 OSC 里会在读到 `ESC` 那一字节时
+            // 就派发 `osc_dispatch`，把紧跟的 `\` 留给下一轮循环；主解析器此时正处在
+            // `Escape` 态会静默吃掉 `\`，新建的捕获解析器也必须同步进入 `Escape` 态，
+            // 否则命令输出首字符会多出一个字面量 `\`。
+            let st_pending = head.ends_with(b"\x1b");
+            let (run, changed) = apply_mark(state, mark, &term, tracker, marks.pending_cwd().or(cwd), title, st_pending);
+            if changed {
+                outcome.blocks_changed = true;
+            }
+            if let Some(run) = run {
+                recorded.push(run);
+                outcome.recorded = true;
+            }
         }
         drop(term);
 
         rest = tail;
     }
-    found
+    outcome
 }
 
 /// 命令识别走到哪一步了 —— OSC 133 的四个标记就是这台小状态机的输入。
@@ -1980,54 +2259,300 @@ enum CommandState {
     /// 不在一条命令里：还没见过提示符，或者上一条已经结算完了。
     Idle,
     /// 提示符画完了（`B`），记着它停在第几列，等用户敲字。
-    Prompt { column: usize },
-    /// 命令跑起来了（`C`），文本已经从屏幕上刮下来，就等退出码。
-    Running { command: String },
+    Prompt { column: usize, clean: bool },
+    /// 历史只需保存命令文本，捕获缓冲仅命令块模式分配。
+    Running {
+        command: String,
+        capture: Option<Box<BlockCapture>>,
+    },
 }
 
-/// 把一个标记喂给状态机。返回值是"这一下结算出了一条命令"。
+impl CommandState {
+    fn capture(&self) -> Option<&BlockCapture> {
+        match self {
+            Self::Running { capture, .. } => capture.as_deref(),
+            _ => None,
+        }
+    }
+
+    fn finish(&mut self, exit_code: Option<i32>, tracker: &mut BlockTracker) -> Option<CommandRun> {
+        let Self::Running { command, capture } = std::mem::replace(self, Self::Idle) else {
+            return None;
+        };
+        if let Some(block) = capture {
+            tracker.push_block(block.finish(exit_code));
+        }
+        Some(CommandRun { command, exit_code })
+    }
+}
+
+struct BlockCapture {
+    active: ActiveBlock,
+    capture_term: Term<VoidListener>,
+    capture_parser: Processor,
+    captured_bytes: usize,
+    truncated: bool,
+    strip_leading_blank: bool,
+}
+
+impl BlockCapture {
+    fn new(active: ActiveBlock, term: &Term<EventProxy>, st_pending: bool) -> Self {
+        let capture_size = CaptureSize {
+            columns: term.columns(),
+            screen_lines: term.screen_lines(),
+        };
+        let config = Config {
+            scrolling_history: MAX_BLOCK_OUTPUT_LINES,
+            ..Config::default()
+        };
+        let mut capture_term = Term::new(config, &capture_size, VoidListener);
+        let mut capture_parser = Processor::new();
+        if st_pending {
+            capture_parser.advance(&mut capture_term, b"\x1b");
+        }
+        Self {
+            active,
+            capture_term,
+            capture_parser,
+            captured_bytes: 0,
+            truncated: false,
+            strip_leading_blank: term.grid().cursor.point.column.0 > 0,
+        }
+    }
+
+    fn advance(&mut self, bytes: &[u8]) {
+        let remaining = MAX_CAPTURE_BYTES - self.captured_bytes;
+        let take = bytes.len().min(remaining);
+        if take > 0 {
+            self.capture_parser.advance(&mut self.capture_term, &bytes[..take]);
+            self.captured_bytes += take;
+        }
+        self.truncated |= take < bytes.len();
+    }
+
+    fn finish(self, exit_code: Option<i32>) -> CommandBlock {
+        let duration = self.active.started_at.elapsed();
+        let (lines, plain_output, history_truncated) =
+            extract_captured_output(&self.capture_term, self.strip_leading_blank);
+        CommandBlock {
+            id: self.active.id,
+            command: self.active.command,
+            cwd: self.active.cwd,
+            started_wall: self.active.started_wall,
+            duration,
+            exit_code,
+            lines,
+            plain_output,
+            truncated: self.truncated || history_truncated,
+            used_alt_screen: self.active.used_alt_screen,
+        }
+    }
+}
+
+/// 按当前主终端的行列数构造捕获用 `Term`。
+struct CaptureSize {
+    columns: usize,
+    screen_lines: usize,
+}
+
+impl Dimensions for CaptureSize {
+    fn total_lines(&self) -> usize {
+        self.screen_lines
+    }
+
+    fn screen_lines(&self) -> usize {
+        self.screen_lines
+    }
+
+    fn columns(&self) -> usize {
+        self.columns
+    }
+}
+
+/// 把一个标记喂给状态机。返回 `(结算出的一条历史, 命令块状态是否变化)`。
 ///
 /// `term` 必须已经处理到这个标记那一刻为止 —— [`Emulator::write_output`]
 /// 的错开喂法保证了这件事。
-fn apply_mark(state: &mut CommandState, mark: Mark, term: &Term<EventProxy>) -> Option<CommandRun> {
+fn apply_mark(
+    state: &mut CommandState,
+    mark: Mark,
+    term: &Term<EventProxy>,
+    tracker: &mut BlockTracker,
+    cwd: Option<&str>,
+    title: Option<&str>,
+    st_pending: bool,
+) -> (Option<CommandRun>, bool) {
     match mark {
-        // 新的提示符要开始画了。上一条要是还挂在 `Running` 上，说明这个 shell
-        // 没发过 `D`（有的集成就是只打前三个点）—— 那条命令确实跑过，照记，
-        // 退出码记成"不知道"。
-        Mark::PromptStart => match std::mem::replace(state, CommandState::Idle) {
-            CommandState::Running { command } => Some(CommandRun {
-                command,
-                exit_code: None,
-            }),
-            _ => None,
-        },
+        // 没发 D 就以新提示符作为上一条的结束，退出码未知。
+        Mark::PromptStart | Mark::CommandEnd(_) => {
+            tracker.anchor_at_cursor(term);
+            let code = match mark {
+                Mark::CommandEnd(code) => code,
+                _ => None,
+            };
+            let changed = state.capture().is_some();
+            (state.finish(code, tracker), changed)
+        }
         Mark::PromptEnd => {
+            if tracker.anchor.is_none() {
+                tracker.anchor_at_cursor(term);
+            }
             *state = CommandState::Prompt {
                 column: term.grid().cursor.point.column.0,
+                clean: true,
             };
-            None
+            (None, false)
         }
-        // 命令开始跑了：这一刻屏幕上那一行就是它的最终形态 —— 补全、调历史、
-        // 行内编辑全都已经回显完了，所以从屏幕上刮比从按键流上攒准得多。
         Mark::CommandStart => {
-            let CommandState::Prompt { column } = *state else {
-                // 没见过 `B` 就不知道提示符停在哪儿，刮出来的会带一截提示符。
+            let CommandState::Prompt { column, .. } = *state else {
+                // 没见过 B 就不知道提示符停在哪儿；重发 C 也不打断正在捕获的块。
+                return (None, false);
+            };
+            let Some(command) = read_command(term, column) else {
                 *state = CommandState::Idle;
-                return None;
+                return (None, false);
             };
-            *state = match read_command(term, column) {
-                Some(command) => CommandState::Running { command },
-                None => CommandState::Idle,
-            };
-            None
+            let capture = tracker.enabled.then(|| {
+                tracker.anchor_at_cursor(term);
+                let active = ActiveBlock {
+                    id: tracker.alloc_id(),
+                    command: SharedString::from(command.clone()),
+                    cwd: cwd.filter(|value| !value.trim().is_empty())
+                        .map(|value| SharedString::from(value.to_owned()))
+                        .or_else(|| parse_cwd_from_title(title)),
+                    started_at: Instant::now(),
+                    started_wall: SharedString::from(chrono::Local::now().format("%H:%M:%S").to_string()),
+                    used_alt_screen: false,
+                };
+                Box::new(BlockCapture::new(active, term, st_pending))
+            });
+            *state = CommandState::Running { command, capture };
+            (None, tracker.enabled)
         }
-        Mark::CommandEnd(exit_code) => {
-            let CommandState::Running { command } = std::mem::replace(state, CommandState::Idle)
-            else {
-                return None;
-            };
-            Some(CommandRun { command, exit_code })
+    }
+}
+
+/// 包装 alacritty 的 `Pty`，把本机 PTY 读出的字节旁路送进 `output_tx`（由前台
+/// `pty_pump` 统一喂进 [`Emulator::write_output`]），使本机 Shell / WSL 与 SSH
+/// 走同一条 OSC 133 命令块 / OSC 7 目录 / ZMODEM 管线，同时继续由 `EventLoop`
+/// 负责跨平台轮询、写入、resize 与子进程退出监听。
+struct TapPty<T> {
+    inner: T,
+    tx: tokio::sync::mpsc::Sender<Vec<u8>>,
+    draining: bool,
+    #[cfg(windows)]
+    poll: Option<Arc<Poller>>,
+}
+
+impl<T> TapPty<T> {
+    fn new(inner: T, tx: tokio::sync::mpsc::Sender<Vec<u8>>) -> Self {
+        Self {
+            inner,
+            tx,
+            draining: false,
+            #[cfg(windows)]
+            poll: None,
         }
+    }
+}
+
+impl<T: tty::EventedPty> io::Read for TapPty<T> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        // 只在 EventLoop 的后台线程里调用。单次最多读取 64 KiB，然后让出一轮
+        // 处理输入、窗口变化和 Shutdown。子进程已退出时则排空最后一批数据。
+        const MAX_BATCH: usize = 64 * 1024;
+        let limit = buf.len().min(MAX_BATCH);
+        let mut used = 0;
+        let result = loop {
+            match self.inner.reader().read(&mut buf[used..limit]) {
+                Ok(0) => break Ok(0),
+                Ok(n) => used += n,
+                Err(err) => break Err(err),
+            }
+            if used == limit {
+                self.tx.blocking_send(buf[..used].to_vec()).map_err(|_| io::ErrorKind::BrokenPipe)?;
+                used = 0;
+                if self.draining {
+                    continue;
+                }
+                #[cfg(windows)]
+                if let Some(poll) = &self.poll {
+                    // UnblockedReader 只有返回 Ok(0) 后才重挂唤醒器。提前让出时
+                    // 主动补一条可读事件，避免剩余字节一直卡到下一次输入。
+                    use polling::os::iocp::{CompletionPacket, PollerIocpExt};
+                    poll.post(CompletionPacket::new(PollEvent::readable(tty::PTY_READ_WRITE_TOKEN)))?;
+                }
+                break Err(io::ErrorKind::WouldBlock.into());
+            }
+        };
+        if used > 0 {
+            self.tx.blocking_send(buf[..used].to_vec()).map_err(|_| io::ErrorKind::BrokenPipe)?;
+        }
+        result
+    }
+}
+
+impl<T: tty::EventedPty> io::Write for TapPty<T> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.inner.writer().write(buf)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.inner.writer().flush()
+    }
+}
+
+impl<T: OnResize> OnResize for TapPty<T> {
+    fn on_resize(&mut self, window_size: WindowSize) {
+        self.inner.on_resize(window_size);
+    }
+}
+
+impl<T: tty::EventedPty> tty::EventedReadWrite for TapPty<T> {
+    type Reader = Self;
+    type Writer = Self;
+
+    unsafe fn register(
+        &mut self,
+        poll: &Arc<Poller>,
+        event: PollEvent,
+        poll_opts: PollMode,
+    ) -> io::Result<()> {
+        #[cfg(windows)]
+        {
+            self.poll = Some(poll.clone());
+        }
+        // SAFETY: 底层 PTY 与包装器同寿命，由同一个 EventLoop 配对注册和注销。
+        unsafe { self.inner.register(poll, event, poll_opts) }
+    }
+
+    fn reregister(
+        &mut self,
+        poll: &Arc<Poller>,
+        event: PollEvent,
+        poll_opts: PollMode,
+    ) -> io::Result<()> {
+        self.inner.reregister(poll, event, poll_opts)
+    }
+
+    fn deregister(&mut self, poll: &Arc<Poller>) -> io::Result<()> {
+        self.inner.deregister(poll)
+    }
+
+    fn reader(&mut self) -> &mut Self::Reader {
+        self
+    }
+
+    fn writer(&mut self) -> &mut Self::Writer {
+        self
+    }
+}
+
+impl<T: tty::EventedPty> tty::EventedPty for TapPty<T> {
+    fn next_child_event(&mut self) -> Option<tty::ChildEvent> {
+        let event = self.inner.next_child_event();
+        self.draining = matches!(event, Some(tty::ChildEvent::Exited(_)));
+        event
     }
 }
 
@@ -2113,6 +2638,21 @@ async fn pump(
         // 永远立刻就绪，这个循环就把前台线程整个占住，一帧也画不出来。
         yield_now().await;
     }
+}
+
+/// 本地 PTY。后台线程收尾时关闭发送端，排空剩余数据之后才报告退出。
+async fn pty_pump(
+    this: gpui_kit::WeakEntity<Emulator>,
+    mut rx: tokio::sync::mpsc::Receiver<Vec<u8>>,
+    cx: &mut gpui_kit::AsyncApp,
+) {
+    while let Some(data) = rx.recv().await {
+        if this.update(cx, |this, cx| this.write_output(&data, cx)).is_err() {
+            return;
+        }
+        yield_now().await;
+    }
+    let _ = this.update(cx, |this, cx| this.mark_exited(cx));
 }
 
 /// SSH 输出泵：把远端字节喂回 `Emulator::write_output`。

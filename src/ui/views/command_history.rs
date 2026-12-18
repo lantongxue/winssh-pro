@@ -246,34 +246,12 @@ impl CommandHistoryView {
     /// 自己研究。所以脚本原样显示（不是摘要、不是省略号），还配一颗复制。
     fn confirm_shell_integration(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let dialog = cx.entity().downgrade();
-        window.open_alert_dialog(cx, move |alert, _, cx| {
-            let dialog = dialog.clone();
-            alert
-                .icon(
-                    Icon::new(AppIcon::Terminal)
-                        .with_size(px(18.))
-                        .text_color(palette::amber()),
-                )
-                .title(t!("shell_integration.confirm_title"))
-                .description(SharedString::from(t!("shell_integration.confirm_body")))
-                .width(px(640.))
-                .child(render_script(cx))
-                .confirm()
-                .button_props(
-                    DialogButtonProps::default()
-                        .ok_text(t!("shell_integration.confirm_ok"))
-                        .cancel_text(t!("shell_integration.confirm_cancel"))
-                        .show_cancel(true),
-                )
-                .on_ok(move |_, window, cx| {
-                    dialog
-                        .update(cx, |this, cx| {
-                            this.apply_shell_integration(true, window, cx)
-                        })
-                        .ok();
-                    // 返回真：确认框收起，底下那扇命令历史还开着。
-                    true
+        open_shell_integration_confirm(window, cx, true, move |window, cx| {
+            dialog
+                .update(cx, |this, cx| {
+                    this.apply_shell_integration(true, window, cx)
                 })
+                .ok();
         });
     }
 
@@ -470,6 +448,50 @@ impl CommandHistoryView {
     }
 }
 
+/// 弹出 Shell 集成确认框：原样展示 [`shell_integration::SCRIPT`]，用户点确定后再调用 `on_confirm`。
+///
+/// 命令历史视图与命令块模式共用同一扇确认框，保证往终端发送集成脚本前始终透明可审。
+pub(crate) fn open_shell_integration_confirm(
+    window: &mut Window,
+    cx: &mut App,
+    remember: bool,
+    on_confirm: impl Fn(&mut Window, &mut App) + 'static,
+) {
+    let on_confirm = Rc::new(on_confirm);
+    window.open_alert_dialog(cx, move |alert, _, cx| {
+        let on_confirm = on_confirm.clone();
+        alert
+            .icon(
+                Icon::new(AppIcon::Terminal)
+                    .with_size(px(18.))
+                    .text_color(palette::amber()),
+            )
+            .title(if remember {
+                t!("shell_integration.confirm_title")
+            } else {
+                t!("command_blocks.enable_integration")
+            })
+            .description(SharedString::from(if remember {
+                t!("shell_integration.confirm_body")
+            } else {
+                t!("command_blocks.confirm_body")
+            }))
+            .width(px(640.))
+            .child(render_script(cx))
+            .confirm()
+            .button_props(
+                DialogButtonProps::default()
+                    .ok_text(t!("shell_integration.confirm_ok"))
+                    .cancel_text(t!("shell_integration.confirm_cancel"))
+                    .show_cancel(true),
+            )
+            .on_ok(move |_, window, cx| {
+                on_confirm(window, cx);
+                true
+            })
+    });
+}
+
 /// 确认框里那块脚本：原样一整行，等宽字，能滚，还配一颗复制。
 ///
 /// 显示的就是 [`shell_integration::SCRIPT`] 这个常量本身，和送出去的字节
@@ -582,7 +604,9 @@ impl Render for CommandHistoryView {
                                             "command-history-rows",
                                             self.row_sizes.clone(),
                                             |this, visible, _, cx| {
-                                                visible.map(|row| this.render_row(row, cx)).collect()
+                                                visible
+                                                    .map(|row| this.render_row(row, cx))
+                                                    .collect()
                                             },
                                         )
                                         .track_scroll(&self.scroll),

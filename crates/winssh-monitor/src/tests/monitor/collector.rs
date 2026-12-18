@@ -210,3 +210,41 @@
         assert_eq!(format_uptime(3600. + 60.), "1 hour, 1 min");
         assert_eq!(format_uptime(45.), "0 mins");
     }
+
+    #[test]
+    fn process_history_tracks_per_pid_and_clears_on_reboot() {
+        let mut collector = MonitorCollector::new();
+        let mut s1 = sample(100., ticks(100, 50), Some(ticks(150, 75)), NetTotals::default());
+        s1.processes = vec![ProcessItem {
+            pid: 42,
+            user: "root".into(),
+            cpu: 12.5,
+            mem: 3.2,
+            rss_kb: 65536,
+            command: "worker".into(),
+            state: "R".into(),
+        }];
+        collector.ingest(s1, 5);
+
+        let mut s2 = sample(102., ticks(200, 100), Some(ticks(250, 125)), NetTotals::default());
+        s2.processes = vec![ProcessItem {
+            pid: 42,
+            user: "root".into(),
+            cpu: 24.0,
+            mem: 3.5,
+            rss_kb: 71680,
+            command: "worker".into(),
+            state: "R".into(),
+        }];
+        collector.ingest(s2, 5);
+
+        let history = collector.process_history(42);
+        assert_eq!(history.len(), 2);
+        assert_eq!(history[0].cpu_percent, 12.5);
+        assert_eq!(history[1].cpu_percent, 24.0);
+        assert_eq!(history[1].rss_kb, 71680);
+
+        // 重启后旧 PID 的历史应清空。
+        collector.ingest(sample(10., ticks(50, 40), None, NetTotals::default()), 3);
+        assert!(collector.process_history(42).is_empty());
+    }

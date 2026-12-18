@@ -20,6 +20,7 @@ mod probe;
 mod snippet_vault;
 
 pub use clash::{ClashView, ClashViewEvent};
+pub(crate) use command_history::open_shell_integration_confirm;
 pub use command_history::{CommandHistoryView, HistoryRunHandler, ShellIntegrationHandler};
 pub use credential_vault::{CredentialVaultEvent, CredentialVaultView, VaultFilter};
 pub use docker::{DockerView, DockerViewEvent};
@@ -206,7 +207,11 @@ impl SessionTool {
 
 /// 右侧栏视图共用的标题行：工具图标 + 名称（+ 可选的主机名副标题），
 /// 右边留给调用方追加动作按钮。与左侧 [`view_header`] 同骨架，只是镜像到右栏。
-pub(crate) fn session_tool_header(tool: SessionTool, subtitle: Option<SharedString>, cx: &App) -> Div {
+pub(crate) fn session_tool_header(
+    tool: SessionTool,
+    subtitle: Option<SharedString>,
+    cx: &App,
+) -> Div {
     h_flex()
         .flex_shrink_0()
         .h(HEADER_HEIGHT)

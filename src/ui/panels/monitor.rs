@@ -53,7 +53,7 @@ use gpui_kit::component::{
 use gpui_kit::{
     AnyElement, App, AppContext as _, Context, Entity, EventEmitter, FocusHandle,
     Focusable, Hsla, InteractiveElement as _, IntoElement, ParentElement, Pixels, Render,
-    SharedString, Size, StatefulInteractiveElement as _, Styled, Task, Window, div,
+    SharedString, Size, StatefulInteractiveElement as _, Styled, Task, WeakEntity, Window, div,
     linear_color_stop, linear_gradient, prelude::FluentBuilder as _, px, rgb, size,
 };
 
@@ -63,6 +63,7 @@ use crate::{
     service::{HostService, MonitorService},
     session::SessionTelemetry,
     ui::bars::format_rate,
+    ui::drawers::{ProcessDetailActions, ProcessDetailDrawer},
     ui::theme::{AppIcon, palette},
 };
 use rust_i18n::t;
@@ -156,6 +157,12 @@ pub enum MonitorEvent {
     /// 采到一份新读数。终端下沿的状态栏跟着它更新，不另开一次采集。
     Reading(SessionTelemetry),
     Close,
+    /// 从进程详情里快捷打开远端目录（宿主展开底部文件栏并导航至该目录）。
+    OpenDirectory(SharedString),
+    /// 从进程详情里向终端发送一条命令（如 `cd` 或 `journalctl`）。
+    RunCommand(SharedString),
+    /// 从进程详情里的所属容器卡片跳转打开 Docker 容器详情标签页。
+    OpenDockerContainer(SharedString),
 }
 
 /// 贴在终端右侧的那一块监控侧栏。
@@ -199,6 +206,8 @@ pub struct MonitorPanel {
     focus_handle: FocusHandle,
     /// 轮询任务。丢掉它就停止采集（面板销毁时自然发生）。
     poll: Option<Task<()>>,
+    /// 当前打开的进程详情抽屉弱句柄：会话重连 `detach` 时用来立刻停掉它的轮询。
+    active_detail: Option<WeakEntity<ProcessDetailDrawer>>,
 }
 
 impl MonitorPanel {
@@ -267,6 +276,7 @@ impl MonitorPanel {
                 process_scroll: VirtualListScrollHandle::new(),
                 focus_handle: cx.focus_handle(),
                 poll: None,
+                active_detail: None,
             }
         })
     }
@@ -290,6 +300,9 @@ impl MonitorPanel {
     /// 下一次 [`Self::attach`] 会起一条新轮询；在途结果即使随后回来，也只能
     /// 被没有 service 的新轮询忽略，不会把旧读数又填回屏幕上。
     pub fn detach(&mut self, cx: &mut Context<Self>) {
+        if let Some(detail) = self.active_detail.take() {
+            _ = detail.update(cx, |detail, _| detail.stop());
+        }
         self.service = None;
         self.poll = None;
         self.polling = false;
@@ -490,6 +503,54 @@ impl MonitorPanel {
         if self.service.is_some() {
             self.start_polling(cx);
         }
+    }
+
+    /// 点击进程行，滑出进程详情抽屉。
+    fn open_process_detail(
+        &mut self,
+        process: ProcessItem,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(service) = self.service.clone() else {
+            return;
+        };
+        let panel = cx.entity().downgrade();
+        let on_open_directory = {
+            let panel = panel.clone();
+            Rc::new(move |path: SharedString, _: &mut Window, cx: &mut App| {
+                _ = panel.update(cx, |_, cx| cx.emit(MonitorEvent::OpenDirectory(path)));
+            })
+        };
+        let on_run_command = {
+            let panel = panel.clone();
+            Rc::new(move |cmd: SharedString, _: &mut Window, cx: &mut App| {
+                _ = panel.update(cx, |_, cx| cx.emit(MonitorEvent::RunCommand(cmd)));
+            })
+        };
+        let on_open_docker = service.supports_docker().then(|| {
+            let panel = panel.clone();
+            Rc::new(move |target: SharedString, _: &mut Window, cx: &mut App| {
+                _ = panel.update(cx, |_, cx| {
+                    cx.emit(MonitorEvent::OpenDockerContainer(target))
+                });
+            }) as Rc<dyn Fn(SharedString, &mut Window, &mut App)>
+        });
+        let on_process_killed = {
+            let panel = panel.clone();
+            Rc::new(move |_: &mut Window, cx: &mut App| {
+                _ = panel.update(cx, |this, cx| this.refresh(cx));
+            })
+        };
+        let actions = ProcessDetailActions {
+            on_open_directory,
+            on_run_command,
+            on_open_docker,
+            on_process_killed,
+        };
+        let drawer =
+            ProcessDetailDrawer::open(self.host.clone(), service, &process, actions, window, cx);
+        self.active_detail = Some(drawer);
     }
 
     /// 结束进程前先弹一个确认框。丢东西的动作（`kill`）配危险色的按钮，
@@ -1384,6 +1445,7 @@ impl MonitorPanel {
         };
         let pid = process.pid;
         let command = process.command.clone();
+        let process_for_detail = process.clone();
 
         // 行高、悬停底色与内部横排都由同一个元素承担：原来外面那个只管高度和
         // 悬停的 `div` 是白搭的一级 —— 一屏三十来行，每行省一级排版。
@@ -1391,8 +1453,12 @@ impl MonitorPanel {
             .id(("proc-row", pid))
             .w_full()
             .h(PROCESS_ROW_HEIGHT)
-            // 悬停高亮整行：告诉用户这一条是当前盯着的那一行。
+            .cursor_pointer()
+            // 悬停高亮整行：告诉用户这一条是当前盯着的那一行，点击可查看详情。
             .hover(|style| style.bg(palette::surface(cx)))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.open_process_detail(process_for_detail.clone(), window, cx);
+            }))
             .px_2()
             .items_center()
             .justify_between()
@@ -1455,6 +1521,8 @@ impl MonitorPanel {
                             .icon(Icon::new(AppIcon::Trash).with_size(px(12.)))
                             .tooltip(SharedString::from(format!("kill -15 {pid}")))
                             .on_click(cx.listener(move |this, _, window, cx| {
+                                // 阻止冒泡：点垃圾桶只弹结束确认框，不顺手滑出进程详情。
+                                cx.stop_propagation();
                                 this.confirm_kill(pid, command.clone(), window, cx);
                             })),
                     ),

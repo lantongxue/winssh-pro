@@ -219,6 +219,15 @@ session_info.sftp_hide:
 session_info.sftp_show:
   en: Show bottom SFTP panel (Alt+F)
   zh-CN: 显示底部 SFTP 面板（Alt+F）
+session_info.blocks:
+  en: Blocks
+  zh-CN: 命令块
+session_info.blocks_show:
+  en: Switch to Command Block Mode
+  zh-CN: 开启命令块模式
+session_info.blocks_hide:
+  en: Exit Command Block Mode
+  zh-CN: 关闭命令块模式
 session_info.monitor:
   en: Top Monitor
   zh-CN: 资源监控
@@ -1136,6 +1145,18 @@ settings.terminal_right_click_menu:
 settings.terminal_right_click_paste:
   en: Right-click copies selection, pastes when none
   zh-CN: 右键复制选中内容，无选中时粘贴
+settings.terminal_smart_drop:
+  en: Smart file drop
+  zh-CN: 智能拖入文件
+settings.terminal_smart_drop_desc:
+  en: Automatically upload local files dropped into a remote terminal to its current directory and insert the remote path; when off, paste local paths directly.
+  zh-CN: 将本地文件拖入远端终端时自动上传到当前目录并插入远端路径；关闭时仅插入本地路径。
+settings.terminal_command_blocks:
+  en: Command Block Mode
+  zh-CN: 默认启用命令块模式
+settings.terminal_command_blocks_desc:
+  en: Group each command and its output into a collapsible card with exit code, duration, copy output, and rerun actions.
+  zh-CN: 将每条命令及其输出组织为独立卡片区块，支持折叠、复制输出、重新执行以及查看耗时和退出码。
 settings.tab_proxy:
   en: Network Proxy
   zh-CN: 网络代理
@@ -1515,9 +1536,89 @@ terminal_menu.copy_all:
 terminal_menu.clear:
   en: Clear Screen
   zh-CN: 清屏
+terminal_menu.toggle_block_mode:
+  en: Toggle Command Block Mode
+  zh-CN: 切换命令块模式
 terminal_menu.close:
   en: Close Session
   zh-CN: 关闭会话
+
+# ── 命令块模式 ───────────────────────────────────────────────────────────
+command_blocks.notice_no_integration:
+  en: Shell integration (OSC 133) is required to split commands into blocks.
+  zh-CN: 需要启用 Shell 集成（OSC 133）才能按命令切分独立区块。
+command_blocks.enable_integration:
+  en: Enable for This Pane
+  zh-CN: 仅在此窗格启用
+command_blocks.confirm_body:
+  en: Run the line below once in this pane to enable command blocks in Bash 4.4+ or Zsh. Make sure the shell is at an empty prompt. This does not change future connections.
+  zh-CN: 将在当前窗格执行下方脚本，为 Bash 4.4+ 或 Zsh 启用命令块。请确认当前处于空白的 Shell 提示符。重连后不会自动执行。
+command_blocks.rerun_title:
+  en: "Run this command again on %{host}?"
+  zh-CN: "在 %{host} 重新执行这条命令？"
+command_blocks.rerun_hint:
+  en: Check the command and make sure the prompt is empty. This runs only in the current pane, in its current directory.
+  zh-CN: 请核对命令并确认提示符内没有其他输入。命令仅在当前窗格的当前目录执行。
+command_blocks.rerun_unavailable:
+  en: This command can no longer be run because the pane disconnected or another command is still running.
+  zh-CN: 当前窗格已断开或仍有命令在执行，无法重新执行这条命令。
+command_blocks.ready_hint:
+  en: Command Block Mode is active — run a command to create the first block.
+  zh-CN: 命令块模式已就绪，执行任意命令后将自动生成命令区块。
+command_blocks.count:
+  en: "%{count} blocks"
+  zh-CN: "共 %{count} 个命令块"
+command_blocks.failed_count:
+  en: "%{count} failed"
+  zh-CN: "%{count} 失败"
+command_blocks.collapse:
+  en: Collapse Block
+  zh-CN: 折叠区块
+command_blocks.expand:
+  en: Expand Block
+  zh-CN: 展开区块
+command_blocks.collapse_all:
+  en: Collapse All
+  zh-CN: 全部折叠
+command_blocks.expand_all:
+  en: Expand All
+  zh-CN: 全部展开
+command_blocks.copy_output:
+  en: Copy Output
+  zh-CN: 复制输出
+command_blocks.copy_command:
+  en: Copy Command
+  zh-CN: 复制命令
+command_blocks.copy_both:
+  en: Copy Command & Output
+  zh-CN: 复制命令和输出
+command_blocks.copied:
+  en: Copied
+  zh-CN: 已复制
+command_blocks.no_output:
+  en: No output to copy
+  zh-CN: 该命令无输出
+command_blocks.rerun:
+  en: Re-execute
+  zh-CN: 重新执行
+command_blocks.running:
+  en: Running
+  zh-CN: 执行中
+command_blocks.interrupt:
+  en: Interrupt (Ctrl+C)
+  zh-CN: 中断执行（Ctrl+C）
+command_blocks.lines_count:
+  en: "%{count} lines"
+  zh-CN: "%{count} 行"
+command_blocks.alt_screen_note:
+  en: Full-screen interactive command (alternate screen output omitted)
+  zh-CN: 全屏交互程序（备用屏输出已忽略）
+command_blocks.truncated_note:
+  en: "Output truncated (showing %{count} lines)"
+  zh-CN: "输出已截断（当前保留 %{count} 行）"
+command_blocks.jump_to_bottom:
+  en: Jump to Latest
+  zh-CN: 回到最新
 
 # ── 主机右键菜单 ─────────────────────────────────────────────────────────
 host_menu.open_terminal:
@@ -4972,6 +5073,54 @@ terminal.session_failed:
 terminal.drop_to_paste_paths:
   en: Release to paste the remote paths
   zh-CN: 释放鼠标粘贴远端路径
+terminal.drop_to_paste_local_paths:
+  en: Release to insert local paths
+  zh-CN: 释放鼠标插入本地路径
+terminal.drop_to_upload_and_insert:
+  en: Release to upload and insert remote paths
+  zh-CN: 释放鼠标上传到远端目录并插入路径
+terminal.drop_upload_default_dir:
+  en: Remote home (~)
+  zh-CN: 远端默认主目录 (~)
+terminal.upload_preparing:
+  en: Preparing upload…
+  zh-CN: 正在准备上传…
+terminal.drop_upload_done_single:
+  en: "Uploaded %{name} to %{dir} and inserted its path"
+  zh-CN: "已上传 %{name} 到 %{dir} 并插入路径"
+terminal.drop_upload_done_batch:
+  en: "Uploaded %{count} items to %{dir} and inserted their paths"
+  zh-CN: "已上传 %{count} 个项目到 %{dir} 并插入路径"
+terminal.drop_upload_partial:
+  en: "Uploaded %{ok} items to %{dir}, %{failed} failed: %{error}"
+  zh-CN: "已上传 %{ok} 个项目到 %{dir}，%{failed} 个失败：%{error}"
+terminal.drop_upload_failed:
+  en: "Upload failed: %{error}"
+  zh-CN: "上传失败：%{error}"
+terminal.drop_upload_cancelled:
+  en: Upload cancelled
+  zh-CN: 已取消上传
+terminal.drop_upload_sftp_failed:
+  en: "Cannot start SFTP channel for upload: %{error}"
+  zh-CN: "无法建立 SFTP 通道进行上传：%{error}"
+terminal.drop_upload_dir_failed:
+  en: "Cannot determine remote directory: %{error}"
+  zh-CN: "无法定位远端目标目录：%{error}"
+terminal.drop_upload_not_connected:
+  en: Terminal is not connected; cannot upload files
+  zh-CN: 终端尚未连接，无法自动上传文件
+terminal.drop_upload_unsupported:
+  en: Automatic file upload is only supported in SSH, WSL, and container terminals
+  zh-CN: 当前会话不支持自动上传，仅 SSH、WSL 与容器终端支持智能拖入文件
+terminal.drop_upload_zmodem_busy:
+  en: ZMODEM transfer is in progress; please wait until it finishes
+  zh-CN: ZMODEM 传输进行中，请等待完成后再拖入文件
+terminal.open_file_not_connected:
+  en: Session is not connected; cannot open remote file
+  zh-CN: 会话未连接，无法打开远端文件
+terminal.open_file_sftp_failed:
+  en: "Could not open SFTP channel to read file: %{error}"
+  zh-CN: "无法建立 SFTP 通道以打开文件：%{error}"
 
 # ── 监控面板 ─────────────────────────────────────────────────────────────
 monitor.filter_placeholder:
@@ -5085,6 +5234,248 @@ monitor.probe_incomplete:
 monitor.probe_no_meminfo:
   en: The remote cannot read /proc/meminfo; monitoring only supports Linux hosts
   zh-CN: 远端无法读取 /proc/meminfo，监控仅支持 Linux 主机
+
+# ── 进程详情抽屉 ─────────────────────────────────────────────────────────
+monitor.detail.drawer_title:
+  en: Process Detail
+  zh-CN: 进程详情
+monitor.detail.loading:
+  en: Inspecting process details…
+  zh-CN: 正在采集进程详细信息…
+monitor.detail.back_to:
+  en: "Back to %{name} (PID %{pid})"
+  zh-CN: "返回 %{name}（PID %{pid}）"
+monitor.detail.running_for:
+  en: Up
+  zh-CN: 已运行
+monitor.detail.pause_polling:
+  en: Pause live trend sampling
+  zh-CN: 暂停实时趋势采集
+monitor.detail.resume_polling:
+  en: Resume live trend sampling
+  zh-CN: 恢复实时趋势采集
+monitor.detail.status_live:
+  en: "Live · %{count} samples"
+  zh-CN: "实时采集 · 已采样 %{count} 次"
+monitor.detail.status_paused:
+  en: Live sampling paused
+  zh-CN: 实时采集已暂停
+monitor.detail.status_exited:
+  en: Process exited
+  zh-CN: 进程已退出
+monitor.detail.status_error:
+  en: Last sample failed
+  zh-CN: 最近一次采集失败
+monitor.detail.exited_banner:
+  en: This process has exited; showing the last captured snapshot.
+  zh-CN: 该进程已退出，当前展示为最后一次采集到的快照。
+monitor.detail.btn_sigterm:
+  en: Terminate
+  zh-CN: 结束进程
+monitor.detail.btn_sigkill:
+  en: Force Kill
+  zh-CN: 强制结束
+monitor.detail.btn_close:
+  en: Close
+  zh-CN: 关闭
+monitor.detail.kill9_title:
+  en: Force kill process
+  zh-CN: 强制结束进程
+monitor.detail.kill9_confirm:
+  en: Force kill “%{command}” (PID %{pid})? SIGKILL (kill -9) terminates the process immediately without cleanup.
+  zh-CN: 确定要强制结束进程 “%{command}”（PID %{pid}）吗？SIGKILL（kill -9）会立即终止进程且无法清理现场。
+monitor.detail.kill_sent:
+  en: "Signal sent to PID %{pid}"
+  zh-CN: "已向进程 PID %{pid} 发送终止信号"
+monitor.detail.state_running:
+  en: Running (R)
+  zh-CN: 运行中 (R)
+monitor.detail.state_sleeping:
+  en: Sleeping (S)
+  zh-CN: 休眠 (S)
+monitor.detail.state_disk_sleep:
+  en: Disk Sleep (D)
+  zh-CN: 不可中断休眠 (D)
+monitor.detail.state_zombie:
+  en: Zombie (Z)
+  zh-CN: 僵尸 (Z)
+monitor.detail.state_stopped:
+  en: Stopped (T)
+  zh-CN: 已暂停 (T)
+monitor.detail.state_idle:
+  en: Idle (I)
+  zh-CN: 空闲 (I)
+monitor.detail.state_dead:
+  en: Dead (X)
+  zh-CN: 已终止 (X)
+monitor.detail.state_exited:
+  en: Exited
+  zh-CN: 已退出
+monitor.detail.kpi_cpu:
+  en: CPU
+  zh-CN: CPU
+monitor.detail.cpu_total:
+  en: "Total %{time}"
+  zh-CN: "累计 %{time}"
+monitor.detail.kpi_memory:
+  en: Memory (RSS)
+  zh-CN: 内存 (RSS)
+monitor.detail.kpi_threads:
+  en: Threads / FDs
+  zh-CN: 线程 / FD
+monitor.detail.fd_denied:
+  en: FD permission denied
+  zh-CN: FD 读取需权限
+monitor.detail.kpi_io:
+  en: Disk I/O
+  zh-CN: 磁盘 I/O
+monitor.detail.io_total:
+  en: "R %{read} · W %{write}"
+  zh-CN: "总读 %{read} · 总写 %{write}"
+monitor.detail.io_sampling:
+  en: Waiting for next sample…
+  zh-CN: 等待下一拍计算速率…
+monitor.detail.permission_needed:
+  en: Permission required
+  zh-CN: 需要对应权限
+monitor.detail.trend_cpu:
+  en: CPU Trend
+  zh-CN: CPU 趋势
+monitor.detail.trend_mem:
+  en: Memory Trend
+  zh-CN: 内存趋势
+monitor.detail.trend_peak:
+  en: "Peak %{value}"
+  zh-CN: "峰值 %{value}"
+monitor.detail.trend_waiting:
+  en: Waiting for samples…
+  zh-CN: 等待采样…
+monitor.detail.section_ownership:
+  en: Container & Service
+  zh-CN: 所属容器及服务
+monitor.detail.open_container:
+  en: Inspect Container
+  zh-CN: 查看容器详情
+monitor.detail.container_id:
+  en: Container ID
+  zh-CN: 容器 ID
+monitor.detail.copy_container_id:
+  en: Copy full container ID
+  zh-CN: 复制完整容器 ID
+monitor.detail.container_image:
+  en: Image
+  zh-CN: 镜像
+monitor.detail.container_workdir:
+  en: WorkDir
+  zh-CN: 容器工作目录
+monitor.detail.service_user_scope:
+  en: User Service
+  zh-CN: 用户服务
+monitor.detail.view_service_logs:
+  en: View Logs
+  zh-CN: 查看日志
+monitor.detail.current_process:
+  en: current
+  zh-CN: 当前进程
+monitor.detail.unit_file:
+  en: Unit File
+  zh-CN: 单元文件
+monitor.detail.standalone_host_process:
+  en: Standalone host process (not attached to a container or systemd unit)
+  zh-CN: 独立主机进程（未归属容器或 systemd 服务）
+monitor.detail.inside_container_note:
+  en: Running inside a container environment (host container metadata unavailable from within)
+  zh-CN: 运行在当前容器环境内（容器内视角无法直接读取宿主机容器元数据）
+monitor.detail.copy_cgroup:
+  en: Copy cgroup path
+  zh-CN: 复制 cgroup 路径
+monitor.detail.section_directories:
+  en: Directories & Paths
+  zh-CN: 工作目录与相关路径
+monitor.detail.cwd_label:
+  en: Working Directory (cwd)
+  zh-CN: 工作目录 (cwd)
+monitor.detail.exe_label:
+  en: Executable (exe)
+  zh-CN: 可执行文件 (exe)
+monitor.detail.exe_deleted:
+  en: Replaced / deleted on disk
+  zh-CN: 原文件已替换/删除
+monitor.detail.root_label:
+  en: Root Directory (chroot)
+  zh-CN: 根目录 (chroot)
+monitor.detail.open_dir:
+  en: Open Dir
+  zh-CN: 打开目录
+monitor.detail.open_dir_tooltip:
+  en: "Open %{path} in file browser"
+  zh-CN: "在文件面板中打开目录：%{path}"
+monitor.detail.opened_dir:
+  en: "Opened directory in file browser: %{path}"
+  zh-CN: "已在文件面板中打开目录：%{path}"
+monitor.detail.cd_in_terminal:
+  en: "Run cd %{path} in terminal"
+  zh-CN: "在终端中执行 cd 进入：%{path}"
+monitor.detail.copy_path:
+  en: Copy path
+  zh-CN: 复制路径
+monitor.detail.path_permission_denied:
+  en: Permission denied (requires process owner or root)
+  zh-CN: 权限不足（需进程所属用户或 root 权限）
+monitor.detail.path_unavailable:
+  en: Unavailable
+  zh-CN: 不可用
+monitor.detail.section_args:
+  en: Launch Arguments
+  zh-CN: 启动参数
+monitor.detail.args_count:
+  en: "%{count} args"
+  zh-CN: "%{count} 项"
+monitor.detail.copy_cmdline:
+  en: Copy full command line
+  zh-CN: 复制完整启动命令
+monitor.detail.copy_arg:
+  en: Click to copy argument
+  zh-CN: 点击复制该参数
+monitor.detail.copied_value:
+  en: "Copied: %{value}"
+  zh-CN: "已复制：%{value}"
+monitor.detail.kernel_thread_hint:
+  en: Kernel thread without user-space launch arguments.
+  zh-CN: 内核线程，无用户态命令行启动参数。
+monitor.detail.args_show_more:
+  en: "Show %{count} more arguments"
+  zh-CN: "展开其余 %{count} 项参数"
+monitor.detail.args_collapse:
+  en: Collapse arguments
+  zh-CN: 收起参数列表
+monitor.detail.section_metadata:
+  en: Process Metadata
+  zh-CN: 基础信息
+monitor.detail.field_ppid:
+  en: Parent (PPID)
+  zh-CN: 父进程 (PPID)
+monitor.detail.jump_ppid_tooltip:
+  en: Inspect parent process
+  zh-CN: 点击查看父进程详情
+monitor.detail.field_user:
+  en: User / Group
+  zh-CN: 用户 / 组
+monitor.detail.field_started:
+  en: Started
+  zh-CN: 启动时间
+monitor.detail.field_priority:
+  en: Priority / Nice
+  zh-CN: 调度优先级
+monitor.detail.field_memory:
+  en: Memory
+  zh-CN: 内存细分
+monitor.detail.listening_ports:
+  en: Listening Ports
+  zh-CN: 监听端口
+monitor.detail.copy_port:
+  en: Click to copy address
+  zh-CN: 点击复制监听地址
 
 # ── 传输队列状态 ─────────────────────────────────────────────────────────
 transfer.status_queued:
@@ -5575,6 +5966,9 @@ sftp_err.already_exists:
 sftp_err.too_large_to_edit:
   en: The file is %{bytes} bytes, over the editable limit
   zh-CN: 文件 %{bytes} 字节，超过可编辑的上限
+sftp_err.cannot_edit_directory:
+  en: "%{path} is a directory and cannot be opened in the editor"
+  zh-CN: "%{path} 是目录，无法在内置编辑器中打开"
 sftp_err.not_utf8:
   en: "%{path} is not UTF-8 text and cannot be edited here"
   zh-CN: "%{path} 不是 UTF-8 文本，不能在这里编辑"

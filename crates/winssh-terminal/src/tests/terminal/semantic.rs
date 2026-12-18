@@ -174,3 +174,31 @@
         assert_eq!(bounds.end_line - bounds.start_line, MAX_COMMAND_LINES);
         assert_eq!(bounds.start_column, 0);
     }
+
+    /// OSC 7 / 9;9 与 OSC 133 共处同一段字节流且跨 chunk 切分时互不干扰。
+    #[test]
+    fn scanner_captures_osc7_and_osc9_9_without_breaking_marks() {
+        let mut scanner = MarkScanner::default();
+        let chunks: [&[u8]; 3] = [
+            b"\x1b]7;file://srv/var/",
+            b"my%20app\x07\x1b]133;A\x1b\\",
+            b"$ \x1b]133;B\x1b\\",
+        ];
+        let mut found = Vec::new();
+        for chunk in chunks {
+            let mut rest = chunk;
+            while !rest.is_empty() {
+                let (consumed, mark) = scanner.advance(rest);
+                found.extend(mark);
+                rest = &rest[consumed..];
+            }
+        }
+        assert_eq!(found, vec![Mark::PromptStart, Mark::PromptEnd]);
+        assert_eq!(scanner.take_cwd().as_deref(), Some("/var/my app"));
+        assert_eq!(scanner.take_cwd(), None);
+
+        let (consumed, mark) = scanner.advance(b"\x1b]9;9;/opt/service\x1b\\ok");
+        assert_eq!(consumed, b"\x1b]9;9;/opt/service\x1b\\ok".len());
+        assert_eq!(mark, None);
+        assert_eq!(scanner.take_cwd().as_deref(), Some("/opt/service"));
+    }

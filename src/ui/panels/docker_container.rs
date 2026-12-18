@@ -14,6 +14,10 @@
 
 use std::path::PathBuf;
 use std::rc::Rc;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 
 use futures::StreamExt;
 use gpui_kit::component::{
@@ -43,7 +47,7 @@ use crate::service::DockerService;
 use crate::ssh::SshSession;
 use crate::ui::{
     dialogs::{DockerConfirmDialog, DockerInputDialog},
-    panels::{PaneOrigin, TerminalPane, TerminalPanel},
+    panels::{PaneOrigin, SmartUploadProgress, TerminalPane, TerminalPaneEvent, TerminalPanel},
     theme::{AppIcon, palette},
 };
 use rust_i18n::t;
@@ -141,17 +145,15 @@ impl DockerContainerPanel {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let env_search = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(t!("docker.detail.env.search"))
-        });
+        let env_search =
+            cx.new(|cx| InputState::new(window, cx).placeholder(t!("docker.detail.env.search")));
         cx.subscribe(&env_search, |this, _, _: &InputEvent, cx| {
             this.rebuild_env_rows(cx);
         })
         .detach();
 
-        let log_search = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(t!("docker.logs.search"))
-        });
+        let log_search =
+            cx.new(|cx| InputState::new(window, cx).placeholder(t!("docker.logs.search")));
         cx.subscribe(&log_search, |this, _, _: &InputEvent, cx| {
             this.rebuild_log_rows(cx);
         })
@@ -221,8 +223,171 @@ impl DockerContainerPanel {
         let cmd = format!(
             "docker exec -it {quoted} sh -c 'command -v bash >/dev/null 2>&1 && exec bash || exec sh'"
         );
-        pane.update(cx, |pane, cx| pane.set_pending_line(cmd, cx));
+        pane.update(cx, |pane, cx| {
+            pane.set_file_links_enabled(false);
+            pane.set_pending_line(cmd, cx);
+        });
+        cx.subscribe_in(
+            &pane,
+            window,
+            |this, pane, event: &TerminalPaneEvent, window, cx| match event {
+                TerminalPaneEvent::Notify(message) => {
+                    window.push_notification(message.clone(), cx);
+                }
+                TerminalPaneEvent::DropLocalFiles(paths) => {
+                    this.smart_upload_to_terminal(pane.clone(), paths.clone(), window, cx);
+                }
+                _ => {}
+            },
+        )
+        .detach();
         self.terminal_pane = Some(pane);
+    }
+
+    /// 容器终端智能拖入：把本地文件/目录经 Docker archive 上传进容器当前目录，
+    /// 成功后将 POSIX 转义后的容器内路径插入光标位置。
+    fn smart_upload_to_terminal(
+        &mut self,
+        pane: Entity<TerminalPane>,
+        paths: Vec<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if paths.is_empty() {
+            return;
+        }
+        let service = self.service.clone();
+        let container_name = self.name.clone();
+        let candidates = pane.read(cx).directory_candidates(cx);
+        let fallback_dir = self
+            .detail
+            .as_ref()
+            .map(|d| d.working_dir.trim().to_owned())
+            .filter(|dir| dir.starts_with('/'))
+            .unwrap_or_else(|| "/".to_owned());
+
+        let cancel_flag = Arc::new(AtomicBool::new(false));
+        let on_cancel: Rc<dyn Fn()> = {
+            let flag = cancel_flag.clone();
+            Rc::new(move || {
+                flag.store(true, Ordering::SeqCst);
+            })
+        };
+        let total_items = paths.len();
+        let first_name = paths
+            .first()
+            .and_then(|p| p.file_name())
+            .map(|n| SharedString::from(n.to_string_lossy().into_owned()))
+            .unwrap_or_else(|| SharedString::from(t!("terminal.upload_preparing").to_string()));
+        pane.update(cx, |pane, cx| {
+            pane.set_smart_upload(
+                Some(SmartUploadProgress {
+                    current_index: 1,
+                    total_items,
+                    name: first_name.clone(),
+                    target_dir: None,
+                    transferred: 0,
+                    total_bytes: 0,
+                    bytes_per_sec: 0,
+                    queued_batches: 0,
+                    on_cancel: on_cancel.clone(),
+                }),
+                cx,
+            );
+        });
+
+        let pane_weak = pane.downgrade();
+        cx.spawn_in(window, async move |this, cx| {
+            // 优先验证终端上报的绝对目录，均不成立时退回容器工作目录或 `/`。
+            let mut target_dir = fallback_dir;
+            for candidate in &candidates {
+                if cancel_flag.load(Ordering::SeqCst) {
+                    break;
+                }
+                if candidate.starts_with('/')
+                    && service.list_files(&container_name, candidate).await.is_ok()
+                {
+                    target_dir = crate::docker::path::normalize(candidate);
+                    break;
+                }
+            }
+            if cancel_flag.load(Ordering::SeqCst) {
+                let _ = this.update_in(cx, |_, window, cx| {
+                    let _ = pane_weak.update(cx, |pane, cx| pane.set_smart_upload(None, cx));
+                    window.push_notification(t!("terminal.drop_upload_cancelled").to_string(), cx);
+                });
+                return;
+            }
+
+            let target_label = SharedString::from(target_dir.clone());
+            let _ = pane_weak.update(cx, |pane, cx| {
+                pane.set_smart_upload(
+                    Some(SmartUploadProgress {
+                        current_index: 1,
+                        total_items,
+                        name: first_name,
+                        target_dir: Some(target_label),
+                        transferred: 0,
+                        total_bytes: 0,
+                        bytes_per_sec: 0,
+                        queued_batches: 0,
+                        on_cancel,
+                    }),
+                    cx,
+                );
+            });
+
+            let names: Vec<String> = paths
+                .iter()
+                .filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+                .collect();
+            let result = service.upload(&container_name, paths, &target_dir).await;
+
+            let _ = this.update_in(cx, |this, window, cx| {
+                let _ = pane_weak.update(cx, |pane, cx| pane.set_smart_upload(None, cx));
+                if cancel_flag.load(Ordering::SeqCst) {
+                    window.push_notification(t!("terminal.drop_upload_cancelled").to_string(), cx);
+                    return;
+                }
+                match result {
+                    Ok(()) => {
+                        let remote_paths: Vec<String> = names
+                            .iter()
+                            .map(|name| crate::docker::path::join(&target_dir, name))
+                            .collect();
+                        if let Some(text) = crate::sftp::path::shell_join(&remote_paths) {
+                            let _ = pane_weak.update(cx, |pane, cx| pane.insert_text(&text, cx));
+                        }
+                        let msg = match names.as_slice() {
+                            [single] => t!(
+                                "terminal.drop_upload_done_single",
+                                name => single,
+                                dir => target_dir,
+                            )
+                            .to_string(),
+                            many => t!(
+                                "terminal.drop_upload_done_batch",
+                                count => many.len(),
+                                dir => target_dir,
+                            )
+                            .to_string(),
+                        };
+                        window.push_notification(msg, cx);
+                        if this.cwd == target_dir {
+                            this.load_files(cx);
+                        }
+                    }
+                    Err(error) => {
+                        window.push_notification(
+                            t!("terminal.drop_upload_failed", error => format!("{error:#}"))
+                                .to_string(),
+                            cx,
+                        );
+                    }
+                }
+            });
+        })
+        .detach();
     }
 
     /// 丢掉旧窗格重新建立容器 Shell。
@@ -274,20 +439,18 @@ impl DockerContainerPanel {
         let name = self.name.clone();
         cx.spawn(async move |this, cx| {
             let result = service.inspect(&name).await;
-            this.update(cx, |this, cx| {
-                match result {
-                    Ok(detail) => {
-                        if detail.state.is_stopped() {
-                            this.stats = None;
-                        }
-                        this.detail = Some(detail);
-                        this.error = None;
-                        this.rebuild_detail_lists(cx);
+            this.update(cx, |this, cx| match result {
+                Ok(detail) => {
+                    if detail.state.is_stopped() {
+                        this.stats = None;
                     }
-                    Err(error) => {
-                        this.error = Some(SharedString::from(format!("{error:#}")));
-                        cx.notify();
-                    }
+                    this.detail = Some(detail);
+                    this.error = None;
+                    this.rebuild_detail_lists(cx);
+                }
+                Err(error) => {
+                    this.error = Some(SharedString::from(format!("{error:#}")));
+                    cx.notify();
                 }
             })
             .ok();
@@ -431,13 +594,10 @@ impl DockerContainerPanel {
                 this.files_loading = false;
                 match result {
                     Ok(files) => {
-                        this.file_sizes =
-                            Rc::new(vec![size(px(0.), FILE_ROW_HEIGHT); files.len()]);
+                        this.file_sizes = Rc::new(vec![size(px(0.), FILE_ROW_HEIGHT); files.len()]);
                         this.files = files;
                     }
-                    Err(error) => {
-                        this.files_error = Some(SharedString::from(format!("{error:#}")))
-                    }
+                    Err(error) => this.files_error = Some(SharedString::from(format!("{error:#}"))),
                 }
                 cx.notify();
             })
@@ -917,24 +1077,18 @@ impl DockerContainerPanel {
                                     .min_w_0()
                                     .text_size(px(12.))
                                     .text_color(palette::idle(cx))
-                                    .child(
-                                        div()
-                                            .flex_shrink_0()
-                                            .child(self.host.name.clone()),
-                                    )
+                                    .child(div().flex_shrink_0().child(self.host.name.clone()))
                                     .when_some(image, |this, img| {
                                         this.child(
                                             div()
                                                 .flex_shrink_0()
-                                                .text_color(cx.theme().muted_foreground.opacity(0.45))
+                                                .text_color(
+                                                    cx.theme().muted_foreground.opacity(0.45),
+                                                )
                                                 .child("·"),
                                         )
                                         .child(
-                                            div()
-                                                .min_w_0()
-                                                .max_w(px(280.))
-                                                .truncate()
-                                                .child(img),
+                                            div().min_w_0().max_w(px(280.)).truncate().child(img),
                                         )
                                     })
                                     .when_some(short_id.zip(full_id), |this, (sid, fid)| {
@@ -943,7 +1097,9 @@ impl DockerContainerPanel {
                                         this.child(
                                             div()
                                                 .flex_shrink_0()
-                                                .text_color(cx.theme().muted_foreground.opacity(0.45))
+                                                .text_color(
+                                                    cx.theme().muted_foreground.opacity(0.45),
+                                                )
                                                 .child("·"),
                                         )
                                         .child(
@@ -963,9 +1119,9 @@ impl DockerContainerPanel {
                                                 .child(sid)
                                                 .child(Icon::new(IconName::Copy).with_size(px(11.)))
                                                 .on_click(cx.listener(move |_, _, window, cx| {
-                                                    cx.write_to_clipboard(ClipboardItem::new_string(
-                                                        fid.to_string(),
-                                                    ));
+                                                    cx.write_to_clipboard(
+                                                        ClipboardItem::new_string(fid.to_string()),
+                                                    );
                                                     window.push_notification(
                                                         SharedString::from(t!(
                                                             "docker.notify.copied"
@@ -993,9 +1149,9 @@ impl DockerContainerPanel {
                                 ActionStyle::Outline,
                                 cx,
                             )
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.act_restart(window, cx)
-                            })),
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.act_restart(window, cx)),
+                            ),
                         )
                         .child(
                             header_action_button(
@@ -1005,9 +1161,7 @@ impl DockerContainerPanel {
                                 ActionStyle::Outline,
                                 cx,
                             )
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.act_stop(window, cx)
-                            })),
+                            .on_click(cx.listener(|this, _, window, cx| this.act_stop(window, cx))),
                         )
                     })
                     .when(stopped, |this| {
@@ -1019,9 +1173,11 @@ impl DockerContainerPanel {
                                 ActionStyle::Primary,
                                 cx,
                             )
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.act_start(false, window, cx)
-                            })),
+                            .on_click(
+                                cx.listener(|this, _, window, cx| {
+                                    this.act_start(false, window, cx)
+                                }),
+                            ),
                         )
                     })
                     .child(
@@ -1303,9 +1459,7 @@ impl DockerContainerPanel {
                         true,
                         cx,
                     )
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.act_start(false, window, cx)
-                    })),
+                    .on_click(cx.listener(|this, _, window, cx| this.act_start(false, window, cx))),
                 )
                 .into_any_element();
         }
@@ -1364,11 +1518,13 @@ impl DockerContainerPanel {
                         div()
                             .text_size(px(11.))
                             .text_color(palette::idle(cx))
-                            .child(SharedString::from(if detail.state == ContainerState::Paused {
-                                t!("docker.stats.paused_hint")
-                            } else {
-                                t!("docker.stats.steady")
-                            })),
+                            .child(SharedString::from(
+                                if detail.state == ContainerState::Paused {
+                                    t!("docker.stats.paused_hint")
+                                } else {
+                                    t!("docker.stats.steady")
+                                },
+                            )),
                     ),
             )
             // 2. 内存
@@ -1714,16 +1870,12 @@ impl DockerContainerPanel {
                 ))
             })
             .when(!published, |this| {
-                this.child(
-                    div()
-                        .text_color(palette::idle(cx))
-                        .child(format!(
-                            "{}/{} · {}",
-                            p.container_port,
-                            p.protocol,
-                            t!("docker.detail.ports.unpublished")
-                        )),
-                )
+                this.child(div().text_color(palette::idle(cx)).child(format!(
+                    "{}/{} · {}",
+                    p.container_port,
+                    p.protocol,
+                    t!("docker.detail.ports.unpublished")
+                )))
             })
             .into_any_element()
     }
@@ -2356,7 +2508,11 @@ impl DockerContainerPanel {
             .collect();
 
         // 融合单行顶栏：左面包屑 + 右动作按钮
-        let mut crumb_bar = h_flex().min_w_0().items_center().gap(px(2.)).overflow_hidden();
+        let mut crumb_bar = h_flex()
+            .min_w_0()
+            .items_center()
+            .gap(px(2.))
+            .overflow_hidden();
         let hover_bg = card_hover_bg(cx);
         let fg = cx.theme().foreground;
         crumb_bar = crumb_bar.child(
@@ -2408,9 +2564,9 @@ impl DockerContainerPanel {
                         })
                         .cursor_pointer()
                         .child(crumb)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.navigate(target.clone(), cx)
-                        })),
+                        .on_click(
+                            cx.listener(move |this, _, _, cx| this.navigate(target.clone(), cx)),
+                        ),
                 );
         }
 
@@ -2787,10 +2943,12 @@ impl DockerContainerPanel {
                             .xsmall()
                             .icon(Icon::new(AppIcon::Pencil).with_size(px(13.)))
                             .tooltip(t!("docker.files.rename"))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                cx.stop_propagation();
-                                this.file_rename(entry_for_rename.clone(), window, cx);
-                            })),
+                            .on_click(cx.listener(
+                                move |this, _, window, cx| {
+                                    cx.stop_propagation();
+                                    this.file_rename(entry_for_rename.clone(), window, cx);
+                                },
+                            )),
                         )
                         .child(
                             Button::new(SharedString::from(format!(
@@ -2801,10 +2959,12 @@ impl DockerContainerPanel {
                             .xsmall()
                             .icon(Icon::new(AppIcon::Trash).with_size(px(13.)))
                             .tooltip(t!("docker.files.delete"))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                cx.stop_propagation();
-                                this.file_delete(entry_for_delete.clone(), window, cx);
-                            })),
+                            .on_click(cx.listener(
+                                move |this, _, window, cx| {
+                                    cx.stop_propagation();
+                                    this.file_delete(entry_for_delete.clone(), window, cx);
+                                },
+                            )),
                         )
                     }),
             )
@@ -2861,9 +3021,7 @@ impl DockerContainerPanel {
                         cx,
                     )
                     .mt(px(4.))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.act_start(true, window, cx)
-                    })),
+                    .on_click(cx.listener(|this, _, window, cx| this.act_start(true, window, cx))),
                 )
                 .into_any_element();
         }
@@ -2884,12 +3042,7 @@ impl DockerContainerPanel {
                             h_flex()
                                 .items_center()
                                 .gap(px(8.))
-                                .child(
-                                    div()
-                                        .size(px(6.))
-                                        .rounded_full()
-                                        .bg(palette::green()),
-                                )
+                                .child(div().size(px(6.)).rounded_full().bg(palette::green()))
                                 .child(
                                     div()
                                         .font_family(cx.theme().mono_font_family.clone())
@@ -2917,9 +3070,9 @@ impl DockerContainerPanel {
                                 false,
                                 cx,
                             )
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.reconnect_terminal(window, cx)
-                            })),
+                            .on_click(cx.listener(
+                                |this, _, window, cx| this.reconnect_terminal(window, cx),
+                            )),
                         ),
                 )
                 .child(div().flex_1().min_h_0().w_full().child(pane))
@@ -3351,9 +3504,17 @@ fn memory_percent(used: u64, limit: u64) -> f32 {
 /// 环境变量名是否属于敏感凭据（默认在概览页遮罩，一键可显露）。
 fn is_sensitive_env_key(key: &str) -> bool {
     let upper = key.to_ascii_uppercase();
-    ["SECRET", "TOKEN", "PASSWORD", "PASSWD", "API_KEY", "PRIVATE_KEY", "ACCESS_KEY"]
-        .iter()
-        .any(|needle| upper.contains(needle))
+    [
+        "SECRET",
+        "TOKEN",
+        "PASSWORD",
+        "PASSWD",
+        "API_KEY",
+        "PRIVATE_KEY",
+        "ACCESS_KEY",
+    ]
+    .iter()
+    .any(|needle| upper.contains(needle))
 }
 
 /// 按关键词（小写）与「仅错误」筛选日志下标。
@@ -3377,10 +3538,7 @@ fn split_log_timestamp(line: &str) -> (Option<SharedString>, &str) {
     let Some((_, time_part)) = head.split_once('T') else {
         return (None, line);
     };
-    if time_part.len() >= 8
-        && time_part.as_bytes()[2] == b':'
-        && time_part.as_bytes()[5] == b':'
-    {
+    if time_part.len() >= 8 && time_part.as_bytes()[2] == b':' && time_part.as_bytes()[5] == b':' {
         (Some(SharedString::from(time_part[..8].to_owned())), rest)
     } else {
         (None, line)
@@ -3581,11 +3739,7 @@ impl Panel for DockerContainerPanel {
             )
     }
 
-    fn title_suffix(
-        &mut self,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<impl IntoElement> {
+    fn title_suffix(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         Some(super::SessionGroupPanel::tab_bar_create_button(
             cx.entity_id(),
             cx,

@@ -468,6 +468,9 @@ impl SessionGroupPanel {
             TerminalGroupEvent::CloseSftp => {
                 self.set_sftp_open(false, window, cx);
             }
+            TerminalGroupEvent::OpenSftp => {
+                self.set_sftp_open(true, window, cx);
+            }
             TerminalGroupEvent::SetSftpHeight(height) => {
                 let state = self.sftp_resizable_state.clone();
                 state.update(cx, |state, cx| state.resize_panel(1, *height, window, cx));

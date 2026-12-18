@@ -76,6 +76,15 @@ impl FileService {
         }
     }
 
+    /// 解析并校验候选目录是否真实存在且为目录（供终端智能拖入定位远端当前目录）。
+    pub async fn resolve_existing_dir(&self, raw: &str) -> Option<String> {
+        match self {
+            Self::Sftp(service) => service.resolve_existing_dir(raw).await,
+            Self::Wsl(service) => service.resolve_existing_dir(raw).await,
+            Self::Ftp(_) | Self::S3(_) | Self::Webdav(_) => None,
+        }
+    }
+
     /// 列一个目录。
     pub async fn list(&self, dir: &str) -> Result<Vec<FileEntry>> {
         match self {
@@ -193,6 +202,49 @@ impl FileService {
             Self::S3(service) => service.spawn_upload(job, progress),
             Self::Webdav(service) => service.spawn_upload(job, progress),
             Self::Wsl(service) => service.spawn_upload(job, progress),
+        }
+    }
+}
+
+/// 内置文本编辑器读写文件用的通道：远端文件服务（SFTP / FTP / S3 / WebDAV / WSL）
+/// 或本机文件系统（本地 Shell 终端里 Ctrl/Cmd 点击路径打开时走这一档）。
+///
+/// 刻意不把 `Local` 塞进 [`FileService`]：`FileService` 面向 SFTP 面板的远端列，
+/// 带着列目录、上传下载等十余个远端操作；编辑器只需要读写字节这两条。
+#[derive(Clone)]
+pub enum EditorFileService {
+    Remote(FileService),
+    Local,
+}
+
+impl From<FileService> for EditorFileService {
+    fn from(service: FileService) -> Self {
+        Self::Remote(service)
+    }
+}
+
+impl EditorFileService {
+    /// 读目标文件的原始字节交给编辑器（远端或本机均遵守 2 MiB 上限并拒绝目录）。
+    pub async fn read_bytes(&self, target: &str) -> Result<Vec<u8>> {
+        match self {
+            Self::Remote(service) => service.read_bytes(target).await,
+            Self::Local => {
+                super::LocalFileService::read_bytes(
+                    std::path::PathBuf::from(target),
+                    super::sftp_service::MAX_TEXT_BYTES,
+                )
+                .await
+            }
+        }
+    }
+
+    /// 整篇覆盖写回已经按目标编码编好的字节。
+    pub async fn write_bytes(&self, target: &str, bytes: Vec<u8>) -> Result<()> {
+        match self {
+            Self::Remote(service) => service.write_bytes(target, bytes).await,
+            Self::Local => {
+                super::LocalFileService::write_bytes(std::path::PathBuf::from(target), bytes).await
+            }
         }
     }
 }

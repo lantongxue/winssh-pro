@@ -59,6 +59,7 @@ use gpui_kit::{
 };
 use russh::client::Handle;
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
+use tokio::sync::oneshot;
 use winssh_domain::settings::sftp::SftpLaunchMode;
 
 use super::sftp_editor::{SavedHandler as SftpSavedHandler, ServerIdentity, SftpEditorPanel};
@@ -195,6 +196,17 @@ pub struct DraggedLocalEntries {
     pub entries: Rc<Vec<FileEntry>>,
 }
 
+impl DraggedLocalEntries {
+    /// 拖进终端或远端栏时提取的本地路径列表：跳过 `..`。
+    pub fn local_paths(&self) -> Vec<PathBuf> {
+        self.entries
+            .iter()
+            .filter(|entry| !entry.is_parent())
+            .map(|entry| PathBuf::from(entry.path.as_str()))
+            .collect()
+    }
+}
+
 /// 本地条目拖拽时的半透明浮动预览。
 struct LocalDragPreview {
     entries: Rc<Vec<FileEntry>>,
@@ -220,28 +232,19 @@ impl DraggedRemoteEntries {
     /// 拖进终端时拼成的那串 shell 参数：跳过 `..`，按选中顺序空格隔开，
     /// 含空白或 shell 元字符的路径用单引号包起来（单引号本身拆成 `'\''`）。
     pub fn shell_paths(&self) -> Option<String> {
-        let mut out = String::new();
-        for entry in self.entries.iter().filter(|entry| !entry.is_parent()) {
-            if !out.is_empty() {
-                out.push(' ');
-            }
-            out.push_str(&shell_quote_path(entry.path.as_str()));
-        }
-        (!out.is_empty()).then_some(out)
+        crate::sftp::path::shell_join(
+            self.entries
+                .iter()
+                .filter(|entry| !entry.is_parent())
+                .map(|entry| entry.path.as_str()),
+        )
     }
 }
 
-/// 给远端路径做 POSIX shell 转义：只含常规路径字符时原样返回，
-/// 含空格、引号、括号、`$` 等字符时用单引号包裹。
+/// 给远端路径做 POSIX shell 转义：复用 [`crate::sftp::path::shell_quote`]。
+#[cfg_attr(not(test), allow(dead_code))]
 fn shell_quote_path(path: &str) -> String {
-    if !path.is_empty()
-        && path
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'/' | b'.' | b'_' | b'-' | b'+'))
-    {
-        return path.to_owned();
-    }
-    format!("'{}'", path.replace('\'', r"'\''"))
+    crate::sftp::path::shell_quote(path)
 }
 
 /// 远端条目拖拽时的半透明浮动预览。
@@ -1165,11 +1168,15 @@ impl TableDelegate for RemoteTableDelegate {
 /// 底部这一栏 SFTP 面板。
 pub struct SftpPanel {
     host: Host,
+    /// WSL 会话的临时主机 id 每次打开都不同，文件归属按发行版区分。
+    wsl_distro: Option<SharedString>,
     /// 这条会话的远端文件通道 —— SFTP（SSH 子系统）、FTP / FTPS（suppaftp）、
     /// S3（rust-s3）、WebDAV，或 WSL 发行版（`\\wsl.localhost` 共享），面板不再
     /// 区分[`FileService`]。`None` 时右栏只有一个空状态 —— 本地 Shell 会话、
     /// 或者还没连上，都不该画一张假的文件表。
     service: Option<FileService>,
+    /// 在首连 / 按需开通道期间点击的文件，共用一趟建连（特别是 sudo 密码框）。
+    attachment_waiters: Vec<oneshot::Sender<Result<FileService, SharedString>>>,
     /// 这条会话的 SSH 连接（只有 SFTP 这一档有）。从这一栏打开的文件编辑
     /// 标签页要带着它：切到编辑页时，智能助手的"当前会话"仍停在这台机器上
     /// （见 [`SftpEditorPanel::new`]）。FTP / S3 / WebDAV 没有一条 SSH 连接
@@ -1202,6 +1209,9 @@ pub struct SftpPanel {
     remote: Pane,
     local_dir: PathBuf,
     remote_path: String,
+    /// 待跳转的远端目录：外部（如进程详情里的"打开目录"）在面板尚未展开或
+    /// SFTP 通道还在建时先记在这里，展开/接通后优先进它，不与 `enter_remote_home` 抢跑。
+    pending_remote_path: Option<String>,
 
     local_table: Entity<TableState<LocalTableDelegate>>,
     remote_table: Entity<TableState<RemoteTableDelegate>>,
@@ -1560,7 +1570,9 @@ impl SftpPanel {
 
             let mut panel = Self {
                 host,
+                wsl_distro: None,
                 service: None,
+                attachment_waiters: Vec::new(),
                 ssh: None,
                 dock_area: None,
                 connect_error: None,
@@ -1575,6 +1587,7 @@ impl SftpPanel {
                 remote: Pane::default(),
                 local_dir,
                 remote_path: String::new(),
+                pending_remote_path: None,
                 local_table,
                 remote_table,
                 favorites_menu: None,
@@ -1636,13 +1649,30 @@ impl SftpPanel {
     ) {
         self.service = service;
         self.connect_error = error;
+        let outcome = self.service.clone().ok_or_else(|| {
+            self.connect_error
+                .clone()
+                .unwrap_or_else(|| t!("terminal.open_file_not_connected").into())
+        });
+        for waiter in std::mem::take(&mut self.attachment_waiters) {
+            let _ = waiter.send(outcome.clone());
+        }
         self.elevating = false;
         // 换了通道就是换了文件系统：旧的条目与"停在哪一格"都不该留着。
         self.remote = Pane::default();
         self.remote_path.clear();
-        self.path_input.update(cx, |state, cx| state.set_value("", window, cx));
+        self.path_input
+            .update(cx, |state, cx| state.set_value("", window, cx));
         if self.open {
-            self.enter_remote_home(window, cx);
+            if let Some(target) = self.pending_remote_path.take() {
+                if self.service.is_some() {
+                    self.navigate_remote(target, window, cx);
+                } else {
+                    self.pending_remote_path = Some(target);
+                }
+            } else {
+                self.enter_remote_home(window, cx);
+            }
         }
         cx.notify();
     }
@@ -1655,11 +1685,15 @@ impl SftpPanel {
         }
         self.pending.clear();
         self.copy_targets.clear();
+        for waiter in std::mem::take(&mut self.attachment_waiters) {
+            let _ = waiter.send(Err(t!("terminal.open_file_not_connected").into()));
+        }
         self.service = None;
         self.ssh = None;
         self.connect_error = None;
         self.remote = Pane::default();
         self.remote_path.clear();
+        self.pending_remote_path = None;
         self.elevating = false;
         cx.notify();
     }
@@ -1714,6 +1748,32 @@ impl SftpPanel {
         match self.service.as_ref() {
             Some(FileService::Sftp(service)) => Some(service.clone()),
             _ => None,
+        }
+    }
+
+    /// 这一栏眼下挂着的文件服务（SFTP / WSL 等）。终端智能拖入复用同一条通道。
+    pub(crate) fn file_service(&self) -> Option<FileService> {
+        self.service.clone()
+    }
+
+    /// 只等待本轮建连，断线重连时旧请求随 `detach` 取消。
+    pub(crate) fn wait_for_attach(
+        &mut self,
+    ) -> oneshot::Receiver<Result<FileService, SharedString>> {
+        let (tx, rx) = oneshot::channel();
+        self.attachment_waiters.push(tx);
+        rx
+    }
+
+    pub(crate) fn set_wsl_distro(&mut self, distro: SharedString) {
+        self.wsl_distro = Some(distro);
+    }
+
+    /// 文件栏和终端链接必须用同一个键。主机配置若换了地址，不能复用指向旧机器的编辑器。
+    pub(crate) fn editor_owner_key(&self) -> SharedString {
+        match &self.wsl_distro {
+            Some(distro) => format!("wsl:{distro}").into(),
+            None => format!("host:{}:{}", self.host.id, self.host.address()).into(),
         }
     }
 
@@ -1840,7 +1900,13 @@ impl SftpPanel {
         }
         self.open = open;
         if open {
-            if self.remote_path.is_empty() {
+            if let Some(target) = self.pending_remote_path.take() {
+                if self.service.is_some() {
+                    self.navigate_remote(target, window, cx);
+                } else {
+                    self.pending_remote_path = Some(target);
+                }
+            } else if self.remote_path.is_empty() {
                 self.enter_remote_home(window, cx);
             }
             if self.local.entries.is_empty() && self.local.error.is_none() {
@@ -1852,6 +1918,28 @@ impl SftpPanel {
             }
         }
         cx.notify();
+    }
+
+    /// 让远端栏跳到指定目录（供进程详情"快速打开目录"等外部动作调用）。
+    ///
+    /// 面板已经展开且通道就绪时立即导航；否则暂存到 `pending_remote_path`，
+    /// 等宿主展开面板与通道 `attach` 完成后自动落点，避免和首次 `enter_remote_home` 竞态。
+    pub fn open_remote_directory(
+        &mut self,
+        raw: impl Into<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let target = raw.into().trim().to_owned();
+        if target.is_empty() {
+            return;
+        }
+        if self.open && self.service.is_some() {
+            self.pending_remote_path = None;
+            self.navigate_remote(target, window, cx);
+        } else {
+            self.pending_remote_path = Some(target);
+        }
     }
 
     /// 仅对齐内部 `open` 标记，不触发列目录或改焦点（拆出会话组还原为独立标签时保持宿主与面板口径一致）。
@@ -2664,8 +2752,9 @@ impl SftpPanel {
             entity.update(app, |this, cx| this.reload_in_place(&directory, window, cx));
         });
         // 建好编辑器面板，交给宿主标签页挂进中心区（它手上才有 DockArea）。
+        let owner_key = self.editor_owner_key();
         let editor = cx.new(|cx| {
-            SftpEditorPanel::new(
+            let mut panel = SftpEditorPanel::new(
                 service,
                 entry.path.clone(),
                 entry.name.clone(),
@@ -2674,7 +2763,9 @@ impl SftpPanel {
                 on_saved,
                 window,
                 cx,
-            )
+            );
+            panel.set_owner_key(owner_key);
+            panel
         });
         cx.emit(SftpPanelEvent::OpenEditor(editor));
     }
@@ -2986,9 +3077,7 @@ impl SftpPanel {
             self.reload_if_current(&dir, window, cx);
             return;
         }
-        target.update(cx, |target, cx| {
-            target.reload_if_current(&dir, window, cx)
-        });
+        target.update(cx, |target, cx| target.reload_if_current(&dir, window, cx));
     }
 
     /// 把一批远端条目下载到当前本地目录。落点只问一次 —— 一批文件不该被问 N 次
@@ -3312,9 +3401,7 @@ impl SftpPanel {
         if ids.is_empty() {
             return;
         }
-        let all_paused = ids
-            .iter()
-            .all(|id| self.running[id].1.is_paused());
+        let all_paused = ids.iter().all(|id| self.running[id].1.is_paused());
         for id in &ids {
             let (_, handle) = &self.running[id];
             if all_paused {
@@ -3595,11 +3682,13 @@ impl SftpPanel {
             let p_toggle = panel.clone();
             let path = current.clone();
             menu = menu.separator().item(
-                PopupMenuItem::new(if favorites.iter().any(|f| f.as_str() == current.as_str()) {
-                    t!("sftp.favorite_remove_current")
-                } else {
-                    t!("sftp.favorite_add_current")
-                })
+                PopupMenuItem::new(
+                    if favorites.iter().any(|f| f.as_str() == current.as_str()) {
+                        t!("sftp.favorite_remove_current")
+                    } else {
+                        t!("sftp.favorite_add_current")
+                    },
+                )
                 .on_click(move |_, window, app| {
                     let path = path.clone();
                     if let Some(panel) = p_toggle.upgrade() {
@@ -3946,7 +4035,7 @@ fn copy_source_dir(entries: &[FileEntry]) -> SharedString {
 
 /// 对端是不是 Windows。那一档用 `cmd` 当登录 shell，没有 `cp` 与 `/bin/sh`，
 /// 同一台服务器上的复制只能退回本机中转。
-fn is_windows_platform(platform: &str) -> bool {
+pub(super) fn is_windows_platform(platform: &str) -> bool {
     platform.to_lowercase().contains("windows")
 }
 
@@ -5204,15 +5293,13 @@ impl SftpPanel {
             .ghost()
             .xsmall()
             .flex_shrink_0()
-            .icon(
-                Icon::new(AppIcon::Bookmark)
-                    .with_size(px(12.))
-                    .text_color(if favorites.is_empty() {
-                        palette::idle(cx)
-                    } else {
-                        palette::amber()
-                    }),
-            )
+            .icon(Icon::new(AppIcon::Bookmark).with_size(px(12.)).text_color(
+                if favorites.is_empty() {
+                    palette::idle(cx)
+                } else {
+                    palette::amber()
+                },
+            ))
             .tooltip(t!("sftp.favorites_menu_tooltip"))
             .disabled(!service_ready)
             .dropdown_menu(move |menu, window, cx| {

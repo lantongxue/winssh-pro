@@ -19,28 +19,34 @@
 //! 分屏时只是收掉这一半。
 
 use std::{
+    collections::HashSet,
+    path::PathBuf,
     rc::Rc,
     sync::{Arc, Mutex},
+    time::Duration,
 };
 
 use alacritty_terminal::{index::Direction, selection::SelectionType};
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, IconName, Selectable as _, Sizable as _,
-    StyledExt as _,
+    StyledExt as _, VirtualListScrollHandle,
     button::{Button, ButtonVariants as _},
+    dialog::DialogButtonProps,
     h_flex,
     input::{Input, InputEvent, InputState},
     menu::ContextMenuExt as _,
     progress::Progress,
     scroll::Scrollbar,
-    v_flex,
+    v_flex, v_virtual_list,
+    WindowExt as _,
 };
 use gpui_kit::{
-    App, AppContext as _, Bounds, ClipboardItem, Context, Entity, EventEmitter, FocusHandle,
-    Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, Keystroke, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _, Pixels, Point, Render,
-    ScrollDelta, ScrollEvent, SharedString, Styled as _, Subscription, Window, actions, canvas,
-    div, prelude::FluentBuilder as _, px,
+    App, AppContext as _, Bounds, ClipboardItem, Context, Entity, EventEmitter, ExternalPaths,
+    FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyDownEvent, Keystroke,
+    ModifiersChangedEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent,
+    ParentElement as _, Pixels, Point, Render, ScrollDelta, ScrollEvent, ScrollStrategy,
+    SharedString, Size, StatefulInteractiveElement as _, Styled as _, Subscription, Window,
+    actions, canvas, div, prelude::FluentBuilder as _, px,
 };
 
 use crate::{
@@ -50,15 +56,24 @@ use crate::{
     sftp::human_size,
     ssh::SshSession,
     terminal::{
-        Emulator, EmulatorEvent, GridPoint, SearchQuery, TerminalBounds, UrlMatch, cursor, font,
-        links, right_click::{self, RightClickMode}, rows_under_the_bar, shell_integration,
+        CommandBlock, Emulator, EmulatorEvent, FileLink, GridPoint, LinkMatch, LinkTarget,
+        SearchQuery, TerminalBounds, cursor, cwd, font, links,
+        right_click::{self, RightClickMode},
+        rows_under_the_bar, shell_integration, smart_drop,
     },
     trusted_host::{HostKeyInfo, TrustPolicy},
     ui::{
+        cards::{
+            BlockPalette, BlockRow, CommandBlockAction, CommandBlockActionHandler,
+            CommandBlockCard, CommandBlockLinkHandler, flatten_blocks,
+        },
         dialogs::{HostTrustDialog, TrustDecision, TrustDecisionHandler},
-        elements::{HoverLink, TerminalGridElement, cell_at, point_at},
+        elements::{
+            GridSlice, HoverLink, TerminalGridElement, cell_at, cell_at_sliced, point_at,
+            point_at_sliced,
+        },
         menus::{TerminalAction, TerminalActionHandler, TerminalMenu, terminal_menu_allowed},
-        panels::DraggedRemoteEntries,
+        panels::{DraggedLocalEntries, DraggedRemoteEntries},
         theme::{AppIcon, ansi, palette},
     },
 };
@@ -101,6 +116,8 @@ const SCROLL_LINES: f32 = 3.;
 /// 行高是字号的几倍。1.4 是终端里读长输出比较舒服的一档：再紧下划线会贴住
 /// 下一行，再松一屏就装不下几行了。
 const LINE_HEIGHT: f32 = 1.4;
+/// 复制按钮从勾号恢复为复制图标前保持反馈的时长。
+const COPY_FEEDBACK_DURATION: Duration = Duration::from_millis(1_200);
 
 /// 双击算"选一个词"、三击算"选一行"的击数门槛。
 const DOUBLE_CLICK: usize = 2;
@@ -135,11 +152,7 @@ fn drag_overshoot(y: Pixels, bounds: Bounds<Pixels>, line_height: Pixels) -> f32
 /// 半屏，选区的端点追着视口跑会看着发晕。
 fn drag_scroll_step(overshoot: f32) -> i32 {
     let lines = overshoot.abs().ceil().clamp(1., 8.) as i32;
-    if overshoot < 0. {
-        -lines
-    } else {
-        lines
-    }
+    if overshoot < 0. { -lines } else { lines }
 }
 
 /// 搜索栏浮在网格右上角的位置与大小。它遮住的行数由这两个数算出来
@@ -206,6 +219,40 @@ pub enum PaneInput {
 /// 返回 `false` 表示放行。
 pub type InputInterceptor = Rc<dyn Fn(&PaneInput, &mut App) -> bool>;
 
+/// 本地文件拖入终端时按当前会话类型与全局设置判定的行为档位。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DropMode {
+    /// 本机 Shell，或用户在设置中关闭了智能拖入：直接转义并粘贴本地路径。
+    PasteLocal,
+    /// 远端终端（SSH / WSL / 容器）：自动上传到远端当前目录并将远端路径插入光标处。
+    UploadAndPaste,
+    /// 当前会话不支持自动上传（Telnet / 串口 / 尚未连上的占位终端）。
+    Unsupported,
+}
+
+/// 智能拖入正在上传时的浮层进度状态（样式与 ZMODEM 进度条对齐）。
+#[derive(Clone)]
+pub struct SmartUploadProgress {
+    /// 当前正在上传本批第几个项目（1-based）。
+    pub current_index: usize,
+    /// 本批拖入总共几个项目。
+    pub total_items: usize,
+    /// 当前文件名，或解析目录 / 准备通道阶段的提示语。
+    pub name: SharedString,
+    /// 已解析到的远端目标目录（尚在准备阶段时为 `None`）。
+    pub target_dir: Option<SharedString>,
+    /// 当前项目已传字节数。
+    pub transferred: u64,
+    /// 当前项目总字节数；`0` 时进度条走不确定态滑条。
+    pub total_bytes: u64,
+    /// 瞬时速率（字节/秒），`0` 时不展示。
+    pub bytes_per_sec: u64,
+    /// 后续排队等待中的拖入批次数。
+    pub queued_batches: usize,
+    /// 点击"取消"或窗格销毁时触发的取消回调。
+    pub on_cancel: Rc<dyn Fn()>,
+}
+
 /// 窗格对标签页说的话。
 pub enum TerminalPaneEvent {
     /// SSH 通了，把这条连接交出去 —— SFTP、监控与端口转发都要在它上面
@@ -232,6 +279,58 @@ pub enum TerminalPaneEvent {
     /// 远端在等 rz / sz 的交代，该弹确认框了。开框要窗口，而窗格只有
     /// 面板那层给得到它 —— 和 [`Self::Notify`] 一个路子。
     ZmodemOffer,
+    /// 用户把一批本地文件/目录拖进了这个远端窗格，需要宿主经 SFTP / WSL / Docker
+    /// 上传到当前目录并把远端路径写回本窗格光标处。
+    DropLocalFiles(Vec<PathBuf>),
+    /// 用户按住 Ctrl/Cmd 点击了终端里的文件路径（可附带行号/列号），
+    /// 需要宿主用内置编辑器打开并定位到目标行。
+    OpenFile(FileLink, Option<SharedString>),
+    /// 请求在当前窗格临时安装 OSC 133 集成（不会保存到主机配置）。
+    RequestShellIntegration,
+}
+
+struct BlockViewState {
+    collapsed: HashSet<u64>,
+    scroll: VirtualListScrollHandle,
+    copied: Option<u64>,
+    copied_epoch: u64,
+    /// 最近一次扁平化用的不可变命令块快照。虚拟列表每帧只克隆这几个 `Rc`，
+    /// 不在滚轮、选区或光标闪烁时重新克隆整段历史。
+    blocks: Rc<Vec<CommandBlock>>,
+    blocks_version: Option<u64>,
+    /// 由 [`flatten_blocks`] 算出的虚拟列表行与每行高度。只有区块代次、折叠集合
+    /// 或行高变了才重建；滚动与复制按钮每帧只克隆 `Rc`，不重新展平整段历史。
+    rows: Rc<Vec<BlockRow>>,
+    row_sizes: Rc<Vec<Size<Pixels>>>,
+    flattened_version: Option<u64>,
+    flattened_line_height: Option<Pixels>,
+    /// 列表已完成上一帧排版后要滚到最新块。
+    pending_follow_latest: bool,
+}
+
+impl Default for BlockViewState {
+    fn default() -> Self {
+        Self {
+            collapsed: HashSet::new(),
+            scroll: VirtualListScrollHandle::new(),
+            copied: None,
+            copied_epoch: 0,
+            blocks: Rc::new(Vec::new()),
+            blocks_version: None,
+            rows: Rc::new(Vec::new()),
+            row_sizes: Rc::new(Vec::new()),
+            flattened_version: None,
+            flattened_line_height: None,
+            pending_follow_latest: true,
+        }
+    }
+}
+
+/// 虚拟列表当前是不是贴在底部。GPUI 的 `offset` 向下滚是负数，而 `max_offset`
+/// 是正的滚动距离；两者相加落到 0 附近就是贴底，按 2px 容差判断。用户主动
+/// 往上翻看旧输出时，新块完成不能把视口硬拽回底部。
+fn block_history_at_bottom(scroll: &VirtualListScrollHandle) -> bool {
+    scroll.offset().y + scroll.max_offset().y <= px(2.)
 }
 
 pub struct TerminalPane {
@@ -242,6 +341,12 @@ pub struct TerminalPane {
     /// 的本机 shell 也都"连着"，但它们都不是用户点头要往里装东西的那台机器。
     /// 往对端打字之前问的是这一个。
     remote_shell: bool,
+    /// 是否是本机 shell（`PaneOrigin::Local` 或 Telnet 失败回落的本机 shell）。
+    local_shell: bool,
+    /// 是否是本机 PTY 跑着的 WSL 发行版（`PaneOrigin::Wsl`）。
+    wsl_shell: bool,
+    /// 智能拖入正在上传时的浮层进度条状态；空闲时为 `None`（渲染零开销）。
+    smart_upload: Option<SmartUploadProgress>,
     /// 连上之后要自动打进这个 shell 的一行命令（容器终端与持久化终端用：
     /// 新窗格还在拨号时先把命令记在这儿，[`Self::adopt`] 成功那一刻再发，
     /// 免得命令打进占位终端被替换掉）。发过即清。
@@ -285,11 +390,23 @@ pub struct TerminalPane {
     ime_anchor: Option<Bounds<Pixels>>,
     /// 右边那条回卷区滚动条读写的把手（见 [`super::scrollbar`]）。
     scroll_handle: TerminalScrollHandle,
-    /// 鼠标悬停的 URL 链接。`None` 表示没悬停在链接上。每帧从 `on_mouse_move`
-    /// 更新，交给 `TerminalGridElement` 画下划线、设手型光标。
-    hover_link: Option<UrlMatch>,
-    /// 上一次悬停的格子（缓冲坐标）。鼠标在同一个格子上不动时不重新解析。
+    /// 鼠标悬停的可点击链接（URL 或文件路径）。`None` 表示没悬停在链接上或未按修饰键。
+    /// 交给 `TerminalGridElement` 画下划线、设手型光标。
+    hover_link: Option<LinkMatch>,
+    /// 上一次悬停的格子（缓冲坐标）。鼠标在同一个格子上不动时不重新解析；
+    /// 按下 Ctrl/Cmd 时用它当场解析，不用等用户再动鼠标。
     last_hover_cell: Option<GridPoint>,
+    /// 当前是否处于 Ctrl/Cmd 按下态（用于判断修饰键翻面时重算 `hover_link`）。
+    link_armed: bool,
+    /// 已经向开启了鼠标模式的远端程序报过按下、尚未报松开的那个键。
+    /// 指针随后拖进命令块历史时仍要把它收尾，避免远端一直以为键按着。
+    reported_mouse_buttons: HashSet<MouseButton>,
+    /// 本窗格是否启用文件路径点击打开（SSH / WSL / 本机 Shell 开启；Telnet / 串口 /
+    /// 容器内嵌终端关闭，避免路径高亮却无法通过宿主文件通道打开）。
+    file_links_enabled: bool,
+    /// 每个窗格独立切换。普通终端不建虚拟列表，也不捕获命令输出。
+    block_view: Option<BlockViewState>,
+    grid_slice: Option<GridSlice>,
     /// 会话组挂载的输入拦截器（仅在加入会话组且需要防误触拦截时有值）。
     input_guard: Option<InputInterceptor>,
     /// 嵌入会话组圆角卡片时用于对齐卡片内底圆角（GPUI `overflow_hidden` 仅做矩形裁剪）。
@@ -303,9 +420,20 @@ impl TerminalPane {
     pub fn new(host: Host, origin: PaneOrigin, window: &mut Window, cx: &mut App) -> Entity<Self> {
         cx.new(|cx| {
             let focus_handle = cx.focus_handle();
+            let file_links_enabled = match &origin {
+                PaneOrigin::Local | PaneOrigin::Wsl(_) => true,
+                PaneOrigin::Dial | PaneOrigin::DialPersistent(_) | PaneOrigin::Share(_) => {
+                    host.kind == crate::host::HostKind::Ssh
+                }
+                #[cfg(test)]
+                PaneOrigin::Detached => true,
+            };
             let mut this = Self {
                 host,
                 remote_shell: false,
+                local_shell: false,
+                wsl_shell: false,
+                smart_upload: None,
                 pending_line: None,
                 emulator: None,
                 error: None,
@@ -323,6 +451,11 @@ impl TerminalPane {
                 scroll_handle: TerminalScrollHandle::default(),
                 hover_link: None,
                 last_hover_cell: None,
+                link_armed: false,
+                reported_mouse_buttons: HashSet::new(),
+                file_links_enabled,
+                block_view: crate::terminal::block_mode::global().then(BlockViewState::default),
+                grid_slice: None,
                 input_guard: None,
                 rounded_bottom: None,
                 focus_handle,
@@ -393,13 +526,12 @@ impl TerminalPane {
 
     /// 本机登录 shell，不经过 SSH。
     fn spawn_local(&mut self, cx: &mut Context<Self>) {
+        self.local_shell = true;
         self.spawn_on_pty(
             None,
             format!("{}@{}", self.host.user, self.host.hostname),
             t!("terminal.banner_local_ready").to_string(),
-            |error| {
-                t!("terminal.local_shell_failed", error => error).to_string()
-            },
+            |error| t!("terminal.local_shell_failed", error => error).to_string(),
             cx,
         );
     }
@@ -410,6 +542,7 @@ impl TerminalPane {
     /// 接上，里面的 Linux shell 只是它跑起来的东西。失败处理与
     /// [`Self::spawn_local`] 同形。
     fn spawn_wsl(&mut self, distro: &str, cx: &mut Context<Self>) {
+        self.wsl_shell = true;
         self.spawn_on_pty(
             Some(crate::terminal::wsl::shell(distro)),
             format!("wsl.exe -d {distro} --cd ~"),
@@ -434,9 +567,7 @@ impl TerminalPane {
                 self.attach_emulator(&emulator, cx);
                 let banner = format!(
                     "\x1b[32m◆ {}\x1b[0m（{}）\r\n\x1b[90m{}\x1b[0m\r\n\r\n",
-                    self.host.name,
-                    detail,
-                    ready,
+                    self.host.name, detail, ready,
                 );
                 emulator.update(cx, |em, cx| em.write_output(banner.as_bytes(), cx));
                 self.emulator = Some(emulator);
@@ -690,6 +821,7 @@ impl TerminalPane {
                 local.update(cx, |em, cx| em.write_output(banner.as_bytes(), cx));
                 self.emulator = Some(local);
                 self.error = None;
+                self.local_shell = true;
                 let name = self.host.name.clone();
                 cx.emit(TerminalPaneEvent::Notify(SharedString::from(t!(
                     "terminal.telnet_failed_notify",
@@ -973,12 +1105,18 @@ impl TerminalPane {
     }
 
     fn attach_emulator(&self, emulator: &Entity<Emulator>, cx: &mut Context<Self>) {
+        // 新窗格一上来就开着命令块视图时，内核的捕获开关必须同步打开。
+        // 只在 `toggle_block_mode` 里改会让“默认开启命令块模式”只画出空壳，
+        // 命令执行完也拿不到任何区块。
+        if self.block_view.is_some() {
+            emulator.update(cx, |emulator, cx| emulator.set_block_mode(true, cx));
+        }
         cx.observe(emulator, |_, _, cx| cx.notify()).detach();
         cx.subscribe(
             emulator,
-            |_, emulator, event: &EmulatorEvent, cx| match event {
-                EmulatorEvent::TitleChanged | EmulatorEvent::Exited => {
-                    // 标题变了就是目录变了，信息栏那一格跟着走；退出了则是连接点
+            |this, emulator, event: &EmulatorEvent, cx| match event {
+                EmulatorEvent::TitleChanged | EmulatorEvent::CwdChanged | EmulatorEvent::Exited => {
+                    // 标题或 OSC 7 目录变了，信息栏与拖放浮层跟着走；退出了则是连接点
                     // 该灭。两件事都在标签页那层画，所以要报上去。
                     cx.emit(TerminalPaneEvent::Changed);
                     cx.notify();
@@ -991,6 +1129,17 @@ impl TerminalPane {
                     }
                 }
                 EmulatorEvent::Bell => {}
+                EmulatorEvent::BlocksChanged => {
+                    if let Some(view) = this.block_view.as_mut() {
+                        view.flattened_version = None;
+                        // 事件到达时旧列表还停在上一帧的边界：此刻贴底说明用户正在看
+                        // 最新内容，等新块排版完再跟到底；往上翻历史时不抢视口。
+                        if block_history_at_bottom(&view.scroll) {
+                            view.pending_follow_latest = true;
+                        }
+                    }
+                    cx.notify();
+                }
                 EmulatorEvent::ZmodemOffer => {
                     // 开确认框要窗口，交给面板那层。
                     cx.emit(TerminalPaneEvent::ZmodemOffer);
@@ -1124,25 +1273,119 @@ impl TerminalPane {
 
     /// 当前目录。
     ///
-    /// 取自子进程设的窗口标题 —— 多数发行版的默认 `PS1` 会往里写
-    /// `user@host: cwd`（Debian 系的 `\[\e]0;\u@\h: \w\a\]` 就是干这个的），
-    /// 这是不额外跑一条命令就能知道对端目录的唯一途径。
-    ///
-    /// 没设标题的 shell 就是不知道，显示一个破折号。不猜一个 `~` 顶上：
-    /// 这一格的意思是"你现在在哪儿"，写错了比空着更坏。
+    /// 优先取 `OSC 7` / `OSC 9;9` 报上来的精确工作目录；没有时再从窗口标题
+    /// （如 `user@host: /path`、`user@host:/path`）提取。没设标题也没上报的
+    /// shell 就是不知道，显示一个破折号，不猜 `~`。
     pub fn directory(&self, cx: &App) -> SharedString {
-        let Some(title) = self
+        let (reported_cwd, title) = self
             .emulator
             .as_ref()
-            .and_then(|emulator| emulator.read(cx).title().map(str::to_owned))
-        else {
-            return SharedString::from("—");
-        };
+            .map(|emulator| {
+                let em = emulator.read(cx);
+                (em.cwd().map(str::to_owned), em.title().map(str::to_owned))
+            })
+            .unwrap_or((None, None));
+        cwd::display_directory(reported_cwd.as_deref(), title.as_deref())
+            .map(SharedString::from)
+            .unwrap_or_else(|| SharedString::from("—"))
+    }
 
-        match title.split_once(": ") {
-            Some((_, directory)) => SharedString::from(directory.trim().to_owned()),
-            None => SharedString::from(title),
+    /// 供智能拖放浮层展示的远端目标目录（只读内存字段，不锁 `Term`）。
+    fn display_upload_dir(&self, cx: &App) -> Option<SharedString> {
+        let emulator = self.emulator.as_ref()?;
+        let em = emulator.read(cx);
+        if let Some(dir) = em.cwd().and_then(cwd::normalize_reported_dir) {
+            return Some(SharedString::from(dir));
         }
+        em.title()
+            .and_then(cwd::parse_title_directory)
+            .map(SharedString::from)
+    }
+
+    /// 拖放释放瞬间采集的远端目录候选列表（按权威程度排序并去重）：
+    /// 1. `OSC 7` / `OSC 9;9` 上报目录
+    /// 2. 窗口标题里解析出的目录路径
+    /// 3. 光标所在提示符行（及两行提示符的上一行）中显式以 `/` 或 `~` 起头的路径
+    ///
+    /// 只在真正释放文件时调一次，不在渲染热路径里调用。
+    pub fn directory_candidates(&self, cx: &App) -> Vec<String> {
+        let Some(emulator) = self.emulator.as_ref() else {
+            return Vec::new();
+        };
+        let em = emulator.read(cx);
+        let mut candidates = Vec::new();
+        let mut push = |dir: String| {
+            if !candidates.iter().any(|existing| existing == &dir) {
+                candidates.push(dir);
+            }
+        };
+        if let Some(dir) = em.cwd().and_then(cwd::normalize_reported_dir) {
+            push(dir);
+        }
+        if let Some(dir) = em.title().and_then(cwd::parse_title_directory) {
+            push(dir);
+        }
+        let prompt_lines = em.prompt_lines();
+        let line_refs: Vec<&str> = prompt_lines.iter().map(String::as_str).collect();
+        for dir in cwd::parse_prompt_directories(&line_refs) {
+            push(dir);
+        }
+        candidates
+    }
+
+    /// 本地文件拖入本窗格时的当前模式。
+    pub fn drop_mode(&self, cx: &App) -> DropMode {
+        if self.local_shell {
+            return DropMode::PasteLocal;
+        }
+        if !smart_drop::global() {
+            return DropMode::PasteLocal;
+        }
+        if ((self.remote_shell && self.host.kind == crate::host::HostKind::Ssh) || self.wsl_shell)
+            && self.connected(cx)
+        {
+            return DropMode::UploadAndPaste;
+        }
+        DropMode::Unsupported
+    }
+
+    /// 往光标当前位置直接粘贴一段文本（不加回车、尊重 bracketed paste、不触发会话组广播）。
+    /// 智能拖入上传完成后由宿主调用，把远端路径插入发起上传的那一个窗格。
+    pub fn insert_text(&mut self, text: &str, cx: &mut Context<Self>) {
+        if text.is_empty() {
+            return;
+        }
+        let Some(emulator) = self.emulator.clone() else {
+            return;
+        };
+        self.cursor_visible = true;
+        emulator.update(cx, |emulator, cx| emulator.paste(text, cx));
+        cx.notify();
+    }
+
+    /// 更新或清除本窗格上的智能拖入上传进度浮条。
+    pub fn set_smart_upload(
+        &mut self,
+        progress: Option<SmartUploadProgress>,
+        cx: &mut Context<Self>,
+    ) {
+        self.smart_upload = progress;
+        cx.notify();
+    }
+
+    /// 仅更新浮条上展示的排队批次数（新拖入的批次入队时刷新角标）。
+    pub fn update_queued_batches(&mut self, queued_batches: usize, cx: &mut Context<Self>) {
+        if let Some(progress) = self.smart_upload.as_mut() {
+            progress.queued_batches = queued_batches;
+            cx.notify();
+        }
+    }
+
+    /// ZMODEM 当前是否正在占用本窗格。
+    pub fn is_zmodem_busy(&self, cx: &App) -> bool {
+        self.emulator
+            .as_ref()
+            .is_some_and(|emulator| emulator.read(cx).is_zmodem_busy())
     }
 
     /// 连接还在不在：终端背后那条字节源还活着。
@@ -1191,6 +1434,44 @@ impl TerminalPane {
         if self.rounded_bottom != radius {
             self.rounded_bottom = radius;
             cx.notify();
+        }
+    }
+
+    /// 开关文件路径 Ctrl/Cmd 点击打开（容器内嵌终端的文件系统与宿主机隔离，需要关闭）。
+    pub fn set_file_links_enabled(&mut self, enabled: bool) {
+        self.file_links_enabled = enabled;
+    }
+
+    /// 当前窗格是否进入命令块视图。
+    pub fn block_mode(&self) -> bool {
+        self.block_view.is_some()
+    }
+
+    /// 开关命令块视图与内核捕获。捕获开关单独下沉到 Emulator，关闭时保留已完成区块。
+    pub fn toggle_block_mode(&mut self, cx: &mut Context<Self>) {
+        let enabled = self.block_view.is_none();
+        if enabled {
+            self.block_view = Some(BlockViewState::default());
+        } else {
+            self.block_view = None;
+            self.clear_hover_link(cx);
+        }
+        if let Some(emulator) = self.emulator.clone() {
+            emulator.update(cx, |emulator, cx| emulator.set_block_mode(enabled, cx));
+        }
+        cx.notify();
+    }
+
+    /// 临时安装 Shell 集成，不改主机配置。
+    pub fn inject_shell_integration_now(&mut self, cx: &mut Context<Self>) {
+        if self.connected(cx) {
+            self.install_shell_integration(cx);
+        }
+    }
+
+    fn interrupt_command(&mut self, cx: &mut Context<Self>) {
+        if let Some(emulator) = self.emulator.clone() {
+            emulator.update(cx, |emulator, cx| emulator.input(vec![3u8], cx));
         }
     }
 
@@ -1405,9 +1686,9 @@ impl TerminalPane {
 
     /// 远端文件拖进终端时盖在网格上的那层提示遮罩。
     ///
-    /// 与 SFTP 栏里下载/上传的遮罩同一套做法（见 `sftp.rs` 的 `local-drop-overlay`）：
-    /// 平时 `invisible` 不占布局不吃事件，只有 `DraggedRemoteEntries` 悬停进来才被
-    /// `drag_over` 翻成可见 —— 也就是说本地文件、主机的拖拽经过终端时它不会探头。
+    /// 与 SFTP 栏、Docker 文件页同一套做法：平时 `invisible` 不占布局不吃事件，
+    /// 只有 `DraggedRemoteEntries` 悬停进来才被 `drag_over` 翻成可见。
+    /// `on_drop` 统一挂在外层 `terminal-grid` 上接一次，避免冒泡重复触发。
     fn render_drop_overlay(&self, cx: &mut Context<Self>) -> impl IntoElement {
         div()
             .id("terminal-remote-drop-overlay")
@@ -1427,7 +1708,6 @@ impl TerminalPane {
             .border_color(palette::sky())
             .shadow_lg()
             .drag_over::<DraggedRemoteEntries>(|style, _, _, _| style.visible())
-            .on_drop(cx.listener(Self::on_drop_remote_entries))
             .child(
                 Icon::new(AppIcon::Terminal)
                     .with_size(px(36.))
@@ -1440,6 +1720,87 @@ impl TerminalPane {
                     .text_color(cx.theme().foreground)
                     .child(SharedString::from(t!("terminal.drop_to_paste_paths"))),
             )
+    }
+
+    /// 本地文件（OS 文件管理器 `ExternalPaths` 或 SFTP 本地栏 `DraggedLocalEntries`）
+    /// 拖入终端时盖在网格上的提示遮罩。
+    ///
+    /// - 远端会话开启智能拖入时展示蓝绿色上传提示与目标远端目录胶囊；
+    /// - 本机 Shell 或关闭智能拖入时展示天蓝色插入本地路径提示；
+    /// - 不支持的会话（未连接 / Telnet / 串口）不弹出误导性的上传遮罩。
+    /// `on_drop` 统一挂在外层 `terminal-grid` 上接一次，避免冒泡重复上传。
+    fn render_local_drop_overlay(&self, cx: &mut Context<Self>) -> Option<gpui_kit::AnyElement> {
+        let mode = self.drop_mode(cx);
+        if mode == DropMode::Unsupported {
+            return None;
+        }
+        let bg = ansi::background_for_host(&self.host.terminal_scheme, cx).opacity(0.92);
+        let (accent, icon, title, target_pill) = match mode {
+            DropMode::UploadAndPaste => {
+                let dir = self.display_upload_dir(cx).unwrap_or_else(|| {
+                    SharedString::from(t!("terminal.drop_upload_default_dir").to_string())
+                });
+                (
+                    palette::teal(),
+                    AppIcon::Upload,
+                    SharedString::from(t!("terminal.drop_to_upload_and_insert").to_string()),
+                    Some(dir),
+                )
+            }
+            DropMode::PasteLocal => (
+                palette::sky(),
+                AppIcon::Terminal,
+                SharedString::from(t!("terminal.drop_to_paste_local_paths").to_string()),
+                None,
+            ),
+            DropMode::Unsupported => return None,
+        };
+
+        Some(
+            div()
+                .id("terminal-local-drop-overlay")
+                .absolute()
+                .inset_0()
+                .m_1()
+                .rounded_lg()
+                .invisible()
+                .flex()
+                .flex_col()
+                .items_center()
+                .justify_center()
+                .gap_2()
+                .bg(bg)
+                .border_2()
+                .border_dashed()
+                .border_color(accent)
+                .shadow_lg()
+                .drag_over::<ExternalPaths>(|style, _, _, _| style.visible())
+                .drag_over::<DraggedLocalEntries>(|style, _, _, _| style.visible())
+                .child(Icon::new(icon).with_size(px(36.)).text_color(accent))
+                .child(
+                    div()
+                        .text_sm()
+                        .font_semibold()
+                        .text_color(cx.theme().foreground)
+                        .child(title),
+                )
+                .children(target_pill.map(|dir| {
+                    div()
+                        .max_w(px(420.))
+                        .truncate()
+                        .px_2()
+                        .py_0p5()
+                        .rounded(cx.theme().radius)
+                        .bg(palette::recessed(cx))
+                        .border_1()
+                        .border_color(accent.opacity(0.4))
+                        .font_family(cx.theme().mono_font_family.clone())
+                        .text_xs()
+                        .text_color(accent)
+                        .child(dir)
+                }))
+                .into_any_element(),
+        )
     }
 
     fn on_tab(&mut self, _: &Tab, window: &mut Window, cx: &mut Context<Self>) {
@@ -1466,6 +1827,14 @@ impl TerminalPane {
         let Some(emulator) = self.emulator.clone() else {
             return;
         };
+        // 命令块模式下，滚动指针在历史列表里时由虚拟列表自己滚；底层实时终端
+        // 只占最下方一块切片，不该跟着翻回卷区。这里仍重绘一次，好让“回到最新”
+        // 按钮跟列表是否离开底部同步。
+        if self.pointer_in_block_history(event.position, cx) {
+            self.clear_hover_link(cx);
+            cx.notify();
+            return;
+        }
 
         let lines = match event.delta {
             // 像素滚动（触控板）按行高折算，触控板才滚得跟内容一样顺。
@@ -1477,9 +1846,15 @@ impl TerminalPane {
         }
 
         let mods = event.modifiers;
+        let moved = lines.round() as i32;
         emulator.update(cx, |emulator, cx| {
-            emulator.scroll_lines(lines.round() as i32, &mods, cx);
+            emulator.scroll_lines(moved, &mods, cx);
         });
+        // 内容在静止的指针下面滚走之后，旧格子坐标已经指向另一段文字。
+        // 清掉命中，下一次鼠标移动或按下修饰键时再按当前位置重新识别。
+        if moved != 0 {
+            self.clear_hover_link(cx);
+        }
     }
 
     /// 对端此刻有没有打开鼠标模式。
@@ -1508,6 +1883,9 @@ impl TerminalPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.pointer_in_block_history(event.position, cx) {
+            return;
+        }
         // 点一下终端就把焦点收回来，否则焦点还在侧边栏或按钮上，Tab 会跑去切焦点而不是进终端。
         // 分屏之后这一下还兼作"切换活动窗格"：点哪一半，上下两条 chrome 就说哪一半的事。
         cx.focus_self(window);
@@ -1530,6 +1908,7 @@ impl TerminalPane {
         if self.reports_mouse(event.modifiers.shift, cx) {
             let (column, line) = self.cell_at(event.position, cx);
             let mods = event.modifiers;
+            self.reported_mouse_buttons.insert(event.button);
             emulator.update(cx, |emulator, _| {
                 emulator.mouse_press(event.button, column, line, &mods);
             });
@@ -1539,8 +1918,7 @@ impl TerminalPane {
         // 右键复制/粘贴档（VSCode 同款）：有选中的文字就复制并收掉选区，
         // 好让下一次右键走粘贴；没有选区才把剪贴板送进终端。中键没有本地含义。
         if event.button != MouseButton::Left {
-            if event.button == MouseButton::Right
-                && right_click::global() == RightClickMode::Paste
+            if event.button == MouseButton::Right && right_click::global() == RightClickMode::Paste
             {
                 if let Some(text) = emulator.read(cx).selected_text() {
                     cx.write_to_clipboard(ClipboardItem::new_string(text));
@@ -1552,14 +1930,18 @@ impl TerminalPane {
             return;
         }
 
-        // Ctrl/Cmd + 左键点击 URL：打开链接。先于选区处理，吞掉这一下——
-        // 不然点链接还会顺带起一个选区，松手时复制一截 URL 出来。
+        // Ctrl/Cmd + 左键点击链接（URL 或文件路径）：先于选区处理，吞掉这一下——
+        // 不然点链接还会顺带起一个选区，松手时复制一截文本出来。
         // macOS 上是 Cmd，Windows/Linux 上是 Ctrl，`modifiers.secondary()` 按平台返回。
         if event.modifiers.secondary(cx) {
             let (point, _) = self.point_at(event.position, cx);
-            let content = emulator.read(cx).content().clone();
-            if let Some(m) = links::url_at(&content, point) {
-                cx.open_url(&m.url);
+            let matched =
+                links::link_at(emulator.read(cx).content(), point, self.file_links_enabled);
+            if let Some(m) = matched {
+                match m.target {
+                    LinkTarget::Url(url) => cx.open_url(&url),
+                    LinkTarget::File(file) => cx.emit(TerminalPaneEvent::OpenFile(file, None)),
+                }
                 cx.stop_propagation();
                 return;
             }
@@ -1568,10 +1950,7 @@ impl TerminalPane {
         // Shift + 单击：把已有选区的活动端挪到这一格，而不是另起一段 ——
         // 和别的编辑器"按住 Shift 点哪儿选到哪儿"是同一个约定（tty7 同款）。
         // 双击、三击不带这个礼遇：词与行的粒度和"端点在哪一格"对不上。
-        if event.modifiers.shift
-            && event.click_count == 1
-            && emulator.read(cx).has_selection()
-        {
+        if event.modifiers.shift && event.click_count == 1 && emulator.read(cx).has_selection() {
             let (point, side) = self.point_at(event.position, cx);
             self.selecting = true;
             emulator.update(cx, |emulator, cx| {
@@ -1599,6 +1978,12 @@ impl TerminalPane {
         let Some(emulator) = self.emulator.clone() else {
             return;
         };
+        if self.pointer_in_block_history(event.position, cx)
+            && self.reported_mouse_buttons.is_empty()
+        {
+            self.clear_hover_link(cx);
+            return;
+        }
 
         // 报给对端的那一路不看 `selecting`：没按键的悬停也要报（`MOUSE_MOTION`，
         // btop 的行高亮靠它），过滤留给模拟器 —— 只有对端确实要，它才发。
@@ -1612,25 +1997,81 @@ impl TerminalPane {
             });
         }
 
-        // URL 链接悬停检测：鼠标在格子上不动时不重复解析。
-        // 对端开了鼠标模式时不检测——它们自己画选区，我们再叠一层链接高亮
-        // 会误导用户以为点下去能打开链接，而实际上那一下是对端的。
+        // URL / 文件路径悬停检测：只在按住 Ctrl/Cmd 且未拖选、未上报鼠标时才解析并高亮。
+        // 不按修饰键时只记下当前格子（零快照拷贝、零解析），等按下修饰键那一刻由
+        // `on_modifiers_changed` 立即点亮下划线。
+        let armed = event.modifiers.secondary(cx);
         if !self.selecting && !self.reports_mouse(event.modifiers.shift, cx) {
             let (point, _) = self.point_at(event.position, cx);
-            if self.last_hover_cell != Some(point) {
-                self.last_hover_cell = Some(point);
-                let content = emulator.read(cx).content().clone();
-                let new_link = links::url_at(&content, point);
-                if new_link != self.hover_link {
-                    self.hover_link = new_link;
-                    cx.notify();
+            let cell_changed = self.last_hover_cell != Some(point);
+            let armed_changed = self.link_armed != armed;
+            self.last_hover_cell = Some(point);
+            self.link_armed = armed;
+            if armed {
+                if cell_changed || armed_changed {
+                    let new_link =
+                        links::link_at(emulator.read(cx).content(), point, self.file_links_enabled);
+                    if new_link != self.hover_link || armed_changed {
+                        self.hover_link = new_link;
+                        cx.notify();
+                    }
                 }
+            } else if self.hover_link.take().is_some() {
+                cx.notify();
+            }
+        } else {
+            self.link_armed = armed;
+            if self.hover_link.take().is_some() {
+                cx.notify();
             }
         }
 
         // 拖选不在这里跟：这一路只收得到指针还悬在网格上的移动，指针一出网格
         // （哪怕只是出到隔壁面板上）就断了，选区会卡在边上。跟移动这件事
         // 整个交给窗口级的回调（[`Self::select_drag_listener`]）。
+    }
+
+    /// 修饰键按下或抬起：鼠标停在 URL 或文件路径上时，按下 Ctrl/Cmd 立刻画出下划线并切
+    /// 手型光标，松开立刻收掉 —— 不用强迫用户再晃一下鼠标。
+    fn on_modifiers_changed(
+        &mut self,
+        event: &ModifiersChangedEvent,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let armed = event.modifiers.secondary(cx);
+        if self.link_armed == armed {
+            return;
+        }
+        self.link_armed = armed;
+        if !armed {
+            if self.hover_link.take().is_some() {
+                cx.notify();
+            }
+            return;
+        }
+        if self.selecting || self.reports_mouse(event.modifiers.shift, cx) {
+            return;
+        }
+        let Some(point) = self.last_hover_cell else {
+            return;
+        };
+        let Some(emulator) = self.emulator.as_ref() else {
+            return;
+        };
+        let new_link = links::link_at(emulator.read(cx).content(), point, self.file_links_enabled);
+        if new_link != self.hover_link {
+            self.hover_link = new_link;
+            cx.notify();
+        }
+    }
+
+    /// 指针离开终端网格时清掉悬停记录与链接下划线，免得下划线留在边上。
+    fn clear_hover_link(&mut self, cx: &mut Context<Self>) {
+        self.last_hover_cell = None;
+        if self.hover_link.take().is_some() {
+            cx.notify();
+        }
     }
 
     /// 拖选中的一次指针移动：把选区活动端拖过去，指针在网格外的话
@@ -1661,8 +2102,25 @@ impl TerminalPane {
         emulator.update(cx, |emulator, cx| {
             emulator.extend_selection(point, side, cx);
         });
-        let overshoot = drag_overshoot(position.y, self.grid.bounds, self.grid.line_height);
+        let overshoot = drag_overshoot(
+            position.y,
+            self.interactive_grid_bounds(cx),
+            self.grid.line_height,
+        );
         self.select_autoscroll(overshoot, column, side, cx);
+    }
+
+    /// 当前可交互网格的矩形。普通模式下它就是完整 PTY；命令块模式的底部只画
+    /// `GridSlice::rows` 行，拖选的上下沿必须按这块可见切片算，不能拿底层仍保留
+    /// 完整 `pty_rows` 高度的 `self.grid.bounds`，否则拖过切片下沿也不会自动滚动。
+    fn interactive_grid_bounds(&self, cx: &App) -> Bounds<Pixels> {
+        let mut bounds = self.grid.bounds;
+        if self.command_block_layout_visible(cx)
+            && let Some(slice) = self.grid_slice
+        {
+            bounds.size.height = self.grid.line_height * slice.rows.max(1) as f32;
+        }
+        bounds
     }
 
     /// 拖选自动滚动的账房：指针在外面就记账、起一程计程器，回到网格里
@@ -1738,9 +2196,14 @@ impl TerminalPane {
 
     /// 松手：选中的那一段留在屏幕上，但不再跟着鼠标走。
     fn on_mouse_up(&mut self, event: &MouseUpEvent, _: &mut Window, cx: &mut Context<Self>) {
-        if self.reports_mouse(event.modifiers.shift, cx)
-            && let Some(emulator) = self.emulator.clone()
+        let reported = self.reported_mouse_buttons.remove(&event.button);
+        if !reported
+            && !self.selecting
+            && self.pointer_in_block_history(event.position, cx)
         {
+            return;
+        }
+        if reported && let Some(emulator) = self.emulator.clone() {
             let (column, line) = self.cell_at(event.position, cx);
             let mods = event.modifiers;
             emulator.update(cx, |emulator, _| {
@@ -1748,6 +2211,23 @@ impl TerminalPane {
             });
         }
         self.finish_selection();
+    }
+
+    /// 命令块模式下，实时终端切片叠在窗格底部；它上方的历史列表属于独立的
+    /// 虚拟列表，不应该把鼠标事件继续送给 PTY。`self.grid.bounds` 的原点正是
+    /// 底部 TerminalGridElement 的上沿，所以比它更大的 y 才是实时网格。
+    fn pointer_in_block_history(&self, position: Point<Pixels>, cx: &App) -> bool {
+        self.command_block_layout_visible(cx) && position.y < self.grid.bounds.top()
+    }
+
+    /// 命令块历史当前是否真的占据窗格上方。备用屏程序（`vim`、`htop`、`less`）
+    /// 需要完整窗格高度；此时只是保留命令块开关和已收集历史，界面暂时退回普通终端布局。
+    fn command_block_layout_visible(&self, cx: &App) -> bool {
+        self.block_view.is_some()
+            && self
+                .emulator
+                .as_ref()
+                .is_none_or(|emulator| !emulator.read(cx).is_alt_screen())
     }
 
     /// 指针位置落在网格的哪个格子上、以及那格的哪半边（缓冲坐标，供选区用）。
@@ -1759,7 +2239,13 @@ impl TerminalPane {
         let Some(emulator) = &self.emulator else {
             return (GridPoint::default(), Direction::Left);
         };
-        point_at(position, &self.grid, emulator.read(cx).content())
+        let content = emulator.read(cx).content();
+        match self.grid_slice {
+            Some(slice) => {
+                point_at_sliced(position, &self.grid, content, slice.first_line, slice.rows)
+            }
+            None => point_at(position, &self.grid, content),
+        }
     }
 
     /// 指针位置落在屏幕的第几行第几列（屏幕坐标，供鼠标上报用）。
@@ -1767,7 +2253,13 @@ impl TerminalPane {
         let Some(emulator) = &self.emulator else {
             return (0, 0);
         };
-        cell_at(position, &self.grid, emulator.read(cx).content())
+        let content = emulator.read(cx).content();
+        match self.grid_slice {
+            Some(slice) => {
+                cell_at_sliced(position, &self.grid, content, slice.first_line, slice.rows)
+            }
+            None => cell_at(position, &self.grid, content),
+        }
     }
 
     /// 复制当前选区；没有选区时保持剪贴板不变。
@@ -1824,9 +2316,6 @@ impl TerminalPane {
 
     /// 从 SFTP 面板拖远端文件落进这个终端：把路径做 shell 转义后按空格拼好粘进来，
     /// 不加回车，并把焦点收回到这个窗格好接着敲命令。
-    ///
-    /// 落点有两处：网格根 div 与拖起来时盖在上面的遮罩（后者接住悬停在遮罩正上方
-    /// 的释放），两边同一句话。
     fn on_drop_remote_entries(
         &mut self,
         dragged: &DraggedRemoteEntries,
@@ -1845,6 +2334,75 @@ impl TerminalPane {
         cx.emit(TerminalPaneEvent::Changed);
         emulator.update(cx, |emulator, cx| emulator.paste(&text, cx));
         cx.emit(TerminalPaneEvent::Input(input));
+    }
+
+    /// 从操作系统文件管理器拖入本地文件或目录。
+    fn on_drop_external_paths(
+        &mut self,
+        paths: &ExternalPaths,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let items = cwd::filter_droppable_paths(paths.0.iter().cloned());
+        self.handle_local_drop(items, window, cx);
+    }
+
+    /// 从 SFTP 面板左侧本地栏拖入本地文件或目录。
+    fn on_drop_local_entries(
+        &mut self,
+        dragged: &DraggedLocalEntries,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let items = cwd::filter_droppable_paths(dragged.local_paths());
+        self.handle_local_drop(items, window, cx);
+    }
+
+    /// 本地文件拖入的统一入口：本机或关闭智能拖入时直接粘贴转义后的本地路径；
+    /// 远端会话开启智能拖入时交给宿主上传并回填远端路径。
+    fn handle_local_drop(
+        &mut self,
+        paths: Vec<PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if paths.is_empty() {
+            return;
+        }
+        cx.focus_self(window);
+        self.cursor_visible = true;
+        cx.emit(TerminalPaneEvent::Changed);
+
+        match self.drop_mode(cx) {
+            DropMode::PasteLocal => {
+                let Some(text) = cwd::format_local_paths(&paths) else {
+                    return;
+                };
+                let Some(emulator) = self.emulator.clone() else {
+                    return;
+                };
+                let input = PaneInput::Paste(SharedString::from(text.clone()));
+                emulator.update(cx, |emulator, cx| emulator.paste(&text, cx));
+                cx.emit(TerminalPaneEvent::Input(input));
+            }
+            DropMode::UploadAndPaste => {
+                if self.is_zmodem_busy(cx) {
+                    cx.emit(TerminalPaneEvent::Notify(SharedString::from(
+                        t!("terminal.drop_upload_zmodem_busy").to_string(),
+                    )));
+                    return;
+                }
+                cx.emit(TerminalPaneEvent::DropLocalFiles(paths));
+            }
+            DropMode::Unsupported => {
+                let message = if self.host.kind != crate::host::HostKind::Ssh && !self.wsl_shell {
+                    t!("terminal.drop_upload_unsupported").to_string()
+                } else {
+                    t!("terminal.drop_upload_not_connected").to_string()
+                };
+                cx.emit(TerminalPaneEvent::Notify(SharedString::from(message)));
+            }
+        }
     }
 
     // ─── 终端内搜索 ─────────────────────────────────────────────────────────
@@ -2192,6 +2750,113 @@ impl TerminalPane {
         )
     }
 
+    /// 智能拖入正在上传时浮在网格左上角的进度条（与 ZMODEM 进度条同款，不挤动终端网格）。
+    fn render_upload_strip(&self, cx: &mut Context<Self>) -> Option<gpui_kit::AnyElement> {
+        let progress = self.smart_upload.as_ref()?;
+        let accent = palette::teal();
+        let zmodem_visible = self
+            .emulator
+            .as_ref()
+            .and_then(|em| em.read(cx).zmodem_progress())
+            .is_some();
+        let top = match zmodem_visible {
+            true => SEARCH_BAR_TOP + SEARCH_BAR_HEIGHT + px(6.),
+            false => SEARCH_BAR_TOP,
+        };
+
+        let fraction = (progress.total_bytes > 0)
+            .then(|| (progress.transferred as f32 / progress.total_bytes as f32).clamp(0., 1.));
+        let percent = fraction.map(|f| format!("{}%", (f * 100.).round() as u32));
+        let label = match (progress.total_items, progress.queued_batches) {
+            (count, queued) if count > 1 && queued > 0 => format!(
+                "{}/{} {} (+{})",
+                progress.current_index, count, progress.name, queued
+            ),
+            (count, _) if count > 1 => {
+                format!("{}/{} {}", progress.current_index, count, progress.name)
+            }
+            (_, queued) if queued > 0 => format!("{} (+{})", progress.name, queued),
+            _ => progress.name.to_string(),
+        };
+        let speed = (progress.bytes_per_sec > 0)
+            .then(|| format!("{}/s", human_size(progress.bytes_per_sec)));
+        let on_cancel = progress.on_cancel.clone();
+
+        Some(
+            h_flex()
+                .id(("smart-upload-strip", cx.entity_id()))
+                .absolute()
+                .top(top)
+                .left_4()
+                .occlude()
+                .items_center()
+                .gap_2()
+                .h(SEARCH_BAR_HEIGHT)
+                .pl_3()
+                .pr_1()
+                .w(px(440.))
+                .rounded_lg()
+                .border_1()
+                .border_color(cx.theme().border)
+                .bg(cx.theme().popover)
+                .shadow_md()
+                .child(
+                    Icon::new(AppIcon::Upload)
+                        .with_size(px(14.))
+                        .text_color(accent),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .truncate()
+                        .text_xs()
+                        .child(SharedString::from(label)),
+                )
+                .children(progress.target_dir.clone().map(|dir| {
+                    div()
+                        .max_w(px(108.))
+                        .truncate()
+                        .font_family(cx.theme().mono_font_family.clone())
+                        .text_xs()
+                        .text_color(palette::idle(cx))
+                        .child(dir)
+                }))
+                .child(
+                    Progress::new(("smart-upload-progress", cx.entity_id()))
+                        .xsmall()
+                        .w(px(96.))
+                        .value(fraction.unwrap_or(0.) * 100.)
+                        .loading(fraction.is_none())
+                        .color(accent),
+                )
+                .children(percent.map(|percent| {
+                    div()
+                        .flex_none()
+                        .text_xs()
+                        .text_color(palette::idle(cx))
+                        .child(percent)
+                }))
+                .children(speed.map(|speed| {
+                    div()
+                        .flex_none()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(speed)
+                }))
+                .child(
+                    Button::new(("smart-upload-cancel", cx.entity_id()))
+                        .ghost()
+                        .small()
+                        .label(t!("zmodem.cancel"))
+                        .on_click(move |_, _, _| {
+                            on_cancel();
+                        }),
+                )
+                .into_any_element(),
+        )
+    }
+
     // ─── 右键菜单 ───────────────────────────────────────────────────────────
 
     /// 右键菜单选了某一项。
@@ -2217,6 +2882,10 @@ impl TerminalPane {
             TerminalAction::Find => self.open_search(window, cx),
             TerminalAction::CopyAll => self.copy_all(cx),
             TerminalAction::Clear => self.clear(cx),
+            TerminalAction::ToggleBlockMode => {
+                self.toggle_block_mode(cx);
+                cx.focus_self(window);
+            }
             TerminalAction::Close => cx.emit(TerminalPaneEvent::CloseRequested),
         }
     }
@@ -2274,6 +2943,14 @@ impl Focusable for TerminalPane {
     }
 }
 
+impl Drop for TerminalPane {
+    fn drop(&mut self) {
+        if let Some(upload) = self.smart_upload.take() {
+            (upload.on_cancel)();
+        }
+    }
+}
+
 /// 一场 ZMODEM 收场之后要说给用户的那句话。
 ///
 /// 收场的那一刻窗格手上只有终局——名字、方向、落点都在里面，文案在这里
@@ -2314,6 +2991,481 @@ fn zmodem_outcome_message(outcome: &crate::zmodem::Outcome) -> String {
         crate::zmodem::Outcome::Cancelled => t!("zmodem.notify_cancelled").to_string(),
         crate::zmodem::Outcome::Failed { reason } => {
             t!("zmodem.notify_failed", error => reason.clone()).to_string()
+        }
+    }
+}
+
+impl TerminalPane {
+    /// 命令块历史为空时的引导页。命令块依赖 OSC 133，首次使用不会凭空出现区块，
+    /// 因此这里明确区分“尚未安装集成”和“已安装、还没执行命令”两种状态。
+    fn render_empty_block_history(
+        &self,
+        has_semantic_marks: bool,
+        connected: bool,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
+        let pane = cx.entity().downgrade();
+        let message = if has_semantic_marks {
+            SharedString::from(t!("command_blocks.ready_hint"))
+        } else {
+            SharedString::from(t!("command_blocks.notice_no_integration"))
+        };
+        v_flex()
+            .flex_1()
+            .min_h_0()
+            .items_center()
+            .justify_center()
+            .gap_2()
+            .p_6()
+            .child(
+                Icon::new(AppIcon::Terminal)
+                    .with_size(px(24.))
+                    .text_color(palette::sky()),
+            )
+            .child(
+                div()
+                    .max_w(px(440.))
+                    .text_center()
+                    .text_sm()
+                    .text_color(palette::idle(cx))
+                    .child(message),
+            )
+            .when(!has_semantic_marks, |this| {
+                this.child(
+                    Button::new("command-block-enable-integration")
+                        .primary()
+                        .small()
+                        .label(t!("command_blocks.enable_integration"))
+                        .disabled(!connected)
+                        .on_click(move |_, _, cx| {
+                            let _ = pane.update(cx, |_, cx| {
+                                cx.emit(TerminalPaneEvent::RequestShellIntegration);
+                            });
+                        }),
+                )
+            })
+            .into_any_element()
+    }
+
+    /// 只在区块代次或行高变化时重建扁平行表。滚动、复制与普通重绘都只复用 `Rc`。
+    fn sync_block_rows(
+        &mut self,
+        emulator: &Entity<Emulator>,
+        line_height: Pixels,
+        cx: &App,
+    ) {
+        let version = emulator.read(cx).block_version();
+        let Some(view) = self.block_view.as_mut() else {
+            return;
+        };
+        if view.flattened_version == Some(version)
+            && view.flattened_line_height == Some(line_height)
+        {
+            return;
+        }
+
+        let refresh_blocks = view.blocks_version != Some(version);
+        let (blocks, rows, row_sizes) = {
+            let blocks = emulator.read(cx).blocks();
+            let (rows, row_sizes) = flatten_blocks(blocks, &view.collapsed, line_height);
+            (
+                refresh_blocks.then(|| Rc::new(blocks.to_vec())),
+                Rc::new(rows),
+                Rc::new(row_sizes),
+            )
+        };
+        if let Some(blocks) = blocks {
+            let live_ids: HashSet<u64> = blocks.iter().map(|block| block.id).collect();
+            view.collapsed.retain(|id| live_ids.contains(id));
+            view.blocks = blocks;
+            view.blocks_version = Some(version);
+        }
+        view.rows = rows;
+        view.row_sizes = row_sizes;
+        view.flattened_version = Some(version);
+        view.flattened_line_height = Some(line_height);
+    }
+
+    fn scroll_blocks_to_latest(&mut self, cx: &mut Context<Self>) {
+        if let Some(view) = self.block_view.as_mut()
+            && !view.rows.is_empty()
+        {
+            view.pending_follow_latest = true;
+            cx.notify();
+        }
+    }
+
+    fn render_block_history(
+        &mut self,
+        emulator: Entity<Emulator>,
+        cx: &mut Context<Self>,
+    ) -> gpui_kit::AnyElement {
+        let line_height = self.grid.line_height.max(px(1.));
+        self.sync_block_rows(&emulator, line_height, cx);
+
+        let (blocks, rows, row_sizes, scroll, copied, show_jump, connected, can_rerun) = {
+            let Some(view) = self.block_view.as_mut() else {
+                return div().into_any_element();
+            };
+            if view.pending_follow_latest {
+                if let Some(last) = view.rows.len().checked_sub(1) {
+                    view.scroll.scroll_to_item(last, ScrollStrategy::Top);
+                }
+                view.pending_follow_latest = false;
+            }
+            let connected = emulator.read(cx).live();
+            let can_rerun = connected && emulator.read(cx).at_clean_prompt();
+            (
+                view.blocks.clone(),
+                view.rows.clone(),
+                view.row_sizes.clone(),
+                view.scroll.clone(),
+                view.copied,
+                !view.rows.is_empty() && !block_history_at_bottom(&view.scroll),
+                connected,
+                can_rerun,
+            )
+        };
+
+        if blocks.is_empty() {
+            return self.render_empty_block_history(
+                emulator.read(cx).has_semantic_marks(),
+                connected,
+                cx,
+            );
+        }
+
+        let pane = cx.entity().downgrade();
+        let on_action: CommandBlockActionHandler = Rc::new(move |action, window, cx| {
+            let _ = pane.update(cx, |pane, cx| pane.handle_block_action(action, window, cx));
+        });
+        let on_link: CommandBlockLinkHandler = Rc::new({
+            let pane = cx.entity().downgrade();
+            move |target, cwd, _window, cx| {
+                let _ = pane.update(cx, |pane, cx| pane.open_block_link(target, cwd, cx));
+            }
+        });
+        let ansi = crate::ui::theme::ansi::AnsiPalette::for_host(&self.host.terminal_scheme, cx);
+        let bp = BlockPalette::from_ansi(&ansi);
+        let mono = crate::terminal::font::global().family_or(cx.theme().mono_font_family.clone());
+        let font_size = px(crate::terminal::font::global().size);
+        let detect_files = self.file_links_enabled;
+        let rows_for_render = rows.clone();
+        let blocks_for_render = blocks.clone();
+        let history_list = v_virtual_list(
+            cx.entity(),
+            "terminal-command-blocks",
+            row_sizes,
+            move |_, visible, _, cx| {
+                visible
+                    .map(|ix| match rows_for_render[ix] {
+                        BlockRow::Header {
+                            block_idx,
+                            collapsed,
+                            has_body,
+                        } => CommandBlockCard::render_header(
+                            &blocks_for_render[block_idx],
+                            collapsed,
+                            has_body,
+                            copied == Some(blocks_for_render[block_idx].id),
+                            can_rerun,
+                            &bp,
+                            mono.clone(),
+                            on_action.clone(),
+                            cx,
+                        ),
+                        BlockRow::OutputLine {
+                            block_idx,
+                            line_idx,
+                        } => CommandBlockCard::render_output_line(
+                            &blocks_for_render[block_idx],
+                            line_idx,
+                            &ansi,
+                            &bp,
+                            mono.clone(),
+                            font_size,
+                            line_height,
+                            &[],
+                            detect_files,
+                            can_rerun,
+                            &on_link,
+                            on_action.clone(),
+                            cx,
+                        ),
+                        BlockRow::Note { block_idx } => {
+                            CommandBlockCard::render_note(&blocks_for_render[block_idx], &bp, cx)
+                        }
+                        BlockRow::Footer {
+                            block_idx,
+                            has_body,
+                        } => CommandBlockCard::render_footer(
+                            &blocks_for_render[block_idx],
+                            has_body,
+                            &bp,
+                            cx,
+                        ),
+                    })
+                    .collect()
+            },
+        )
+        .size_full()
+        .track_scroll(&scroll)
+        .into_any_element();
+        let jump_pane = cx.entity().downgrade();
+        div()
+            .relative()
+            .flex_1()
+            .min_h_0()
+            .child(history_list)
+            .when(show_jump, |this| {
+                this.child(
+                    div()
+                        .absolute()
+                        .right(px(16.))
+                        .bottom(px(12.))
+                        .child(
+                            Button::new("command-block-jump-latest")
+                                .secondary()
+                                .small()
+                                .icon(IconName::ArrowDown)
+                                .label(t!("command_blocks.jump_to_bottom"))
+                                .on_click(move |_, _, cx| {
+                                    let _ = jump_pane.update(cx, |pane, cx| {
+                                        pane.scroll_blocks_to_latest(cx);
+                                    });
+                                }),
+                        ),
+                )
+            })
+        .into_any_element()
+    }
+
+    fn render_active_block(
+        &self,
+        emulator: Entity<Emulator>,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui_kit::AnyElement> {
+        let active = emulator.read(cx).active_block()?;
+        let ansi = crate::ui::theme::ansi::AnsiPalette::for_host(&self.host.terminal_scheme, cx);
+        let bp = BlockPalette::from_ansi(&ansi);
+        let mono = crate::terminal::font::global().family_or(cx.theme().mono_font_family.clone());
+        let pane = cx.entity().downgrade();
+        Some(CommandBlockCard::render_active_header(
+            &active,
+            &bp,
+            mono,
+            move |_, _, cx| {
+                let _ = pane.update(cx, |pane, cx| pane.interrupt_command(cx));
+            },
+            cx,
+        ))
+    }
+
+    fn handle_block_action(
+        &mut self,
+        action: CommandBlockAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.block_view.is_none() {
+            return;
+        }
+        match action {
+            CommandBlockAction::ToggleCollapse(id) => {
+                if let Some(view) = self.block_view.as_mut() {
+                    if !view.collapsed.insert(id) {
+                        view.collapsed.remove(&id);
+                    }
+                    view.flattened_version = None;
+                }
+            }
+            CommandBlockAction::CollapseAll => {
+                let ids: Vec<u64> = self.emulator.as_ref().map_or_else(Vec::new, |emulator| {
+                    emulator.read(cx).blocks().iter().map(|block| block.id).collect()
+                });
+                if let Some(view) = self.block_view.as_mut() {
+                    view.collapsed.extend(ids);
+                    view.flattened_version = None;
+                }
+            }
+            CommandBlockAction::ExpandAll => {
+                if let Some(view) = self.block_view.as_mut() {
+                    view.collapsed.clear();
+                    view.flattened_version = None;
+                }
+            }
+            CommandBlockAction::CopyOutput(id) => {
+                let copied = self
+                    .emulator
+                    .as_ref()
+                    .and_then(|em| em.read(cx).blocks().iter().find(|b| b.id == id))
+                    .is_some_and(|block| {
+                        if !block.has_output() {
+                            return false;
+                        }
+                        cx.write_to_clipboard(ClipboardItem::new_string(
+                            block.plain_output.to_string(),
+                        ));
+                        true
+                    });
+                if copied {
+                    self.mark_block_copied(id, cx);
+                }
+            }
+            CommandBlockAction::CopyCommand(id) => {
+                let copied = self
+                    .emulator
+                    .as_ref()
+                    .and_then(|em| em.read(cx).blocks().iter().find(|b| b.id == id))
+                    .is_some_and(|block| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(
+                            block.command.to_string(),
+                        ));
+                        true
+                    });
+                if copied {
+                    self.mark_block_copied(id, cx);
+                }
+            }
+            CommandBlockAction::CopyBoth(id) => {
+                let copied = self
+                    .emulator
+                    .as_ref()
+                    .and_then(|em| em.read(cx).blocks().iter().find(|b| b.id == id))
+                    .is_some_and(|block| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(
+                            block.copy_text_with_command(),
+                        ));
+                        true
+                    });
+                if copied {
+                    self.mark_block_copied(id, cx);
+                }
+            }
+            CommandBlockAction::Rerun(id) => {
+                self.confirm_block_rerun(id, window, cx);
+                return;
+            }
+        }
+        cx.notify();
+    }
+
+    /// 复制反馈只亮一小会儿；每次复制递增代次，陈旧计时器不会误清掉后一次反馈。
+    fn mark_block_copied(&mut self, id: u64, cx: &mut Context<Self>) {
+        let Some(view) = self.block_view.as_mut() else {
+            return;
+        };
+        view.copied_epoch = view.copied_epoch.wrapping_add(1);
+        let epoch = view.copied_epoch;
+        view.copied = Some(id);
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(COPY_FEEDBACK_DURATION).await;
+            let _ = this.update(cx, |pane, cx| {
+                let Some(view) = pane.block_view.as_mut() else {
+                    return;
+                };
+                if view.copied_epoch == epoch {
+                    view.copied = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// 重跑会真的往原窗格敲命令，所以先展示完整命令并确认；确认那一刻再检查一次
+    /// 窗格仍然在线、没有别的命令在跑、这条区块仍留在历史里。
+    fn confirm_block_rerun(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((command, host_name)) = self.emulator.as_ref().and_then(|emulator| {
+            let emulator = emulator.read(cx);
+            if !emulator.live() || !emulator.at_clean_prompt() {
+                return None;
+            }
+            emulator
+                .blocks()
+                .iter()
+                .find(|block| block.id == id)
+                .map(|block| (block.command.to_string(), self.host.name.clone()))
+        }) else {
+            return;
+        };
+
+        let pane = cx.entity().downgrade();
+        let title = SharedString::from(t!(
+            "command_blocks.rerun_title",
+            host => host_name
+        ));
+        let description = SharedString::from(t!("command_blocks.rerun_hint"));
+        window.open_alert_dialog(cx, move |alert, _, _| {
+            let pane = pane.clone();
+            let command = command.clone();
+            alert
+                .icon(
+                    Icon::new(AppIcon::Terminal)
+                        .with_size(px(18.))
+                        .text_color(palette::sky()),
+                )
+                .title(title.clone())
+                .description(description.clone())
+                .confirm()
+                .button_props(
+                    DialogButtonProps::default()
+                        .ok_text(t!("command_blocks.rerun"))
+                        .cancel_text(t!("shell_integration.confirm_cancel"))
+                        .show_cancel(true),
+                )
+                .on_ok(move |_, window, cx| {
+                    let ran = pane
+                        .update(cx, |pane, cx| pane.try_rerun_block(id, &command, cx))
+                        .unwrap_or(false);
+                    if !ran {
+                        window.push_notification(
+                            t!("command_blocks.rerun_unavailable").to_string(),
+                            cx,
+                        );
+                    }
+                    true
+                })
+        });
+    }
+
+    fn try_rerun_block(
+        &mut self,
+        id: u64,
+        expected_command: &str,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.block_view.is_none() {
+            return false;
+        }
+        let ready = self
+            .emulator
+            .as_ref()
+            .is_some_and(|emulator| {
+                let emulator = emulator.read(cx);
+                emulator.live()
+                    && emulator.at_clean_prompt()
+                    && emulator
+                        .blocks()
+                        .iter()
+                        .any(|block| block.id == id && block.command.as_ref() == expected_command)
+            });
+        if !ready {
+            return false;
+        }
+        self.send_line(expected_command, cx);
+        true
+    }
+
+    fn open_block_link(
+        &mut self,
+        target: LinkTarget,
+        cwd: Option<SharedString>,
+        cx: &mut Context<Self>,
+    ) {
+        match target {
+            LinkTarget::Url(url) => cx.open_url(&url),
+            LinkTarget::File(file) => cx.emit(TerminalPaneEvent::OpenFile(file, cwd)),
         }
     }
 }
@@ -2373,6 +3525,59 @@ impl Render for TerminalPane {
         let font_family = terminal_font.family_or(cx.theme().mono_font_family.clone());
         let font_size = px(terminal_font.size);
 
+        let block_mode = self.command_block_layout_visible(cx);
+        if block_mode {
+            let slice = emulator.read(cx).live_slice(6);
+            self.grid_slice = Some(GridSlice {
+                first_line: slice.first_line,
+                rows: slice.rows,
+                pty_rows: emulator.read(cx).bounds().num_lines(),
+            });
+        } else {
+            self.grid_slice = None;
+        }
+        let grid = TerminalGridElement::new(emulator.clone(), focused, self.cursor_visible)
+            .host_scheme(self.host.terminal_scheme.clone())
+            .preedit(self.preedit.clone())
+            .slice(self.grid_slice)
+            .hover_link(
+                self.hover_link
+                    .as_ref()
+                    .map(|match_| HoverLink {
+                        match_: match_.clone(),
+                        armed: self.link_armed,
+                    }),
+            )
+            .on_input({
+                let pane = cx.entity();
+                let focus_handle = self.focus_handle.clone();
+                move |caret, window, cx| {
+                    let anchor = caret.filter(|_| focus_handle.is_focused(window));
+                    if pane.update(cx, |pane, _| pane.ime_anchor_moved(anchor)) {
+                        window.invalidate_character_coordinates();
+                    }
+                    window.handle_input(&focus_handle, TerminalInputHandler::new(pane, caret), cx);
+                }
+            });
+        let body: gpui_kit::AnyElement = if block_mode {
+            let history = self.render_block_history(emulator.clone(), cx);
+            let grid_rows = self.grid_slice.map_or(1, |slice| slice.rows);
+            let live = div()
+                .flex_none()
+                .h(self.grid.line_height * grid_rows as f32)
+                .child(grid)
+                .into_any_element();
+            v_flex()
+                .size_full()
+                .min_h_0()
+                .child(history)
+                .children(self.render_active_block(emulator.clone(), cx))
+                .child(live)
+                .into_any_element()
+        } else {
+            grid.into_any_element()
+        };
+
         div()
             .id("terminal-grid")
             .track_focus(&self.focus_handle)
@@ -2397,6 +3602,12 @@ impl Render for TerminalPane {
             .on_action(cx.listener(Self::on_close_search))
             .on_action(cx.listener(Self::on_clear))
             .on_key_down(cx.listener(Self::on_key_down))
+            .on_modifiers_changed(cx.listener(Self::on_modifiers_changed))
+            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                if !*hovered {
+                    this.clear_hover_link(cx);
+                }
+            }))
             // 指针样式不在这儿定。`cursor_text()` 是无条件挂在这块 `div` 上的，
             // 而它该不该是 I 形取决于对端有没有打开鼠标模式 —— 那件事只有
             // 网格元素在 prepaint 取完快照之后才知道（`render` 跑在它前面）。
@@ -2419,31 +3630,9 @@ impl Render for TerminalPane {
             .on_mouse_up_out(MouseButton::Right, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Middle, cx.listener(Self::on_mouse_up))
             .on_drop(cx.listener(Self::on_drop_remote_entries))
-            .child(
-                TerminalGridElement::new(emulator, focused, self.cursor_visible)
-                    .host_scheme(self.host.terminal_scheme.clone())
-                    .preedit(self.preedit.clone())
-                    .hover_link(self.hover_link.as_ref().map(|m| HoverLink {
-                        match_: m.clone(),
-                        armed: true,
-                    }))
-                    .on_input({
-                        let pane = cx.entity();
-                        let focus_handle = self.focus_handle.clone();
-                        move |caret, window, cx| {
-                            let anchor = caret.filter(|_| focus_handle.is_focused(window));
-                            if pane.update(cx, |pane, _| pane.ime_anchor_moved(anchor)) {
-                                window.invalidate_character_coordinates();
-                            }
-                            // 只在聚焦时真的登记（`handle_input` 自己会判断）。
-                            window.handle_input(
-                                &focus_handle,
-                                TerminalInputHandler::new(pane, caret),
-                                cx,
-                            );
-                        }
-                    }),
-            )
+            .on_drop(cx.listener(Self::on_drop_external_paths))
+            .on_drop(cx.listener(Self::on_drop_local_entries))
+            .child(body)
             // 拖选一开就挂上那片登记窗口级指针回调的 canvas（见
             // [`Self::select_drag_listener`]）。按下那一帧的下一个重绘里它才
             // 在场 —— 中间差的那几毫秒里指针还没来得及挪出半格，看不出来。
@@ -2451,14 +3640,18 @@ impl Render for TerminalPane {
                 pane.child(self.select_drag_listener(cx))
             })
             // 滚动条紧跟网格画，压在格子上、垫在搜索栏这些浮层下面。
-            .child(self.render_scrollbar())
-            // 搜索栏与 ZMODEM 进度条浮在网格上（`absolute`），所以放在网格
+            // 命令块模式下历史区有自己的虚拟列表，底部只留实时提示符切片；
+            // 底层终端回卷条若仍按整块窗格定位会从最上方压住历史，故不画。
+            .children((!block_mode).then(|| self.render_scrollbar()))
+            // 搜索栏、ZMODEM 与智能拖入进度条浮在网格上（`absolute`），所以放在网格
             // 之后当兄弟画，而不是把网格顶下去 —— 顶下去会让终端重排，
             // 开关一次抖一屏。一个贴右上、一个贴左上，不打架。
             .children(self.render_zmodem_strip(cx))
+            .children(self.render_upload_strip(cx))
             .children(self.render_search_bar(cx))
-            // 拖远端文件的提示遮罩浮在最上面一格（absolute），作为最后一个可见层。
+            // 拖拽提示遮罩浮在最上面一格（absolute），作为最后两层。
             .child(self.render_drop_overlay(cx))
+            .children(self.render_local_drop_overlay(cx))
             .map(|grid| match right_click::global() {
                 RightClickMode::Menu => grid
                     .context_menu(self.context_menu_builder(cx))

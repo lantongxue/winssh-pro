@@ -26,7 +26,10 @@ rust_i18n::i18n!("../../locales", fallback = "en");
 // 加了文件就照样补一行。没人引用的 const 不进二进制。
 const _: &str = include_str!("../../../locales/app.yml");
 
+pub mod block_mode;
+pub mod blocks;
 pub mod cursor;
+pub mod cwd;
 mod emulator;
 pub mod font;
 mod keys;
@@ -37,11 +40,15 @@ pub mod scheme;
 mod search;
 mod semantic;
 pub mod shell_integration;
+pub mod smart_drop;
 pub mod wsl;
 
+pub use blocks::{
+    ActiveBlock, CapturedLine, CommandBlock, LiveSlice, StyledSpan, format_duration,
+};
 pub use emulator::{
     Content, Cursor, Emulator, EmulatorEvent, GridCell, GridPoint, Scrollback, TerminalBounds,
     is_default_background,
 };
-pub use links::UrlMatch;
+pub use links::{FileLink, LinkMatch, LinkTarget, UrlMatch};
 pub use search::{SearchQuery, SearchState, rows_under_the_bar};

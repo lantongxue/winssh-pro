@@ -127,3 +127,31 @@
         assert!(root.join("keep.txt").exists(), "只删点名的那一个");
         std::fs::remove_dir_all(&root).ok();
     }
+
+    #[test]
+    fn read_bytes_and_write_bytes_roundtrip_and_enforce_limits() {
+        let root = std::env::temp_dir().join(format!("winssh-pro-rw-{}", std::process::id()));
+        std::fs::create_dir_all(&root).expect("建目录");
+        let file = root.join("nginx.conf");
+        let body = b"worker_processes auto;\n".to_vec();
+
+        winssh_db::runtime()
+            .block_on(LocalFileService::write_bytes(file.clone(), body.clone()))
+            .expect("写本地字节");
+        let read = winssh_db::runtime()
+            .block_on(LocalFileService::read_bytes(file.clone(), 1024))
+            .expect("读本地字节");
+        assert_eq!(read, body);
+
+        // 超出上限拒绝读取。
+        winssh_db::runtime()
+            .block_on(LocalFileService::read_bytes(file.clone(), 4))
+            .expect_err("超过 max_bytes 应该报错");
+
+        // 目录不能当文件打开编辑。
+        winssh_db::runtime()
+            .block_on(LocalFileService::read_bytes(root.clone(), 1024))
+            .expect_err("目录不应该允许 read_bytes");
+
+        std::fs::remove_dir_all(&root).ok();
+    }

@@ -185,7 +185,7 @@ pub fn parse_probe(stdout: &str) -> Result<ProbeSample> {
 }
 
 /// 按 `##name` 把输出切成段。段名之外的行归上一段。
-fn split_sections(stdout: &str) -> Vec<(&str, &str)> {
+pub(crate) fn split_sections(stdout: &str) -> Vec<(&str, &str)> {
     let mut sections: Vec<(&str, &str)> = Vec::new();
     let mut current: Option<(&str, usize)> = None;
     let mut offset = 0;
@@ -402,6 +402,7 @@ fn merge_processes(
                 user: extra.map_or_else(|| SharedString::from("-"), |(_, user, _)| user.clone()),
                 cpu,
                 mem,
+                rss_kb,
                 command: extra
                     .map(|(_, _, args)| args.clone())
                     .filter(|args| !args.is_empty())

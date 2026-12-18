@@ -21,5 +21,7 @@ pub use frame::{
     remote_frame_point, replace_frame, replace_image, scrollable_frame,
 };
 pub use smooth_list::{SmoothListElement, SmoothScrollState, is_list_scrolled_up};
-pub use terminal_grid::{HoverLink, TerminalGridElement, cell_at, point_at};
+pub use terminal_grid::{
+    GridSlice, HoverLink, TerminalGridElement, cell_at, cell_at_sliced, point_at, point_at_sliced,
+};
 pub use world_map::{MapPin, WorldMapElement};

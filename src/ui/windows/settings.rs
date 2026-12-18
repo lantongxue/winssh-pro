@@ -44,10 +44,12 @@ use crate::service::{
     ui_logo::{self, LogoStyle},
     update as update_prefs,
 };
+use crate::terminal::block_mode;
 use crate::terminal::cursor;
 use crate::terminal::font::{self, TerminalFont};
 use crate::terminal::right_click::{self, RightClickMode};
 use crate::terminal::scheme;
+use crate::terminal::smart_drop;
 use crate::ui::dialogs::{BackupRestoreDialog, UpdateDialog};
 use crate::ui::pickers::scheme_picker::{SchemePicker, SchemePickerOptions, scheme_trigger};
 use crate::ui::pickers::theme_picker::{ThemePicker, ThemePickerOptions, theme_trigger};
@@ -321,6 +323,40 @@ fn persist_terminal_right_click(mode: RightClickMode, cx: &mut App) {
             .await
         {
             log::error!("终端右键行为存不下去：{error:#}");
+        }
+    })
+    .detach();
+}
+
+/// 换掉终端智能拖入文件设置：缓存立刻生效、重画所有窗口、落库派到后台。
+fn persist_terminal_smart_drop(enabled: bool, cx: &mut App) {
+    smart_drop::set_global(enabled);
+    for handle in cx.windows() {
+        _ = handle.update(cx, |_, window, _| window.refresh());
+    }
+    cx.background_spawn(async move {
+        if let Err(error) = SettingService::open()
+            .save_terminal_smart_drop(enabled)
+            .await
+        {
+            log::error!("终端智能拖入文件设置存不下去：{error:#}");
+        }
+    })
+    .detach();
+}
+
+/// 换掉终端默认命令块模式设置：缓存立刻生效、重画所有窗口、落库派到后台。
+fn persist_terminal_command_blocks(enabled: bool, cx: &mut App) {
+    block_mode::set_global(enabled);
+    for handle in cx.windows() {
+        _ = handle.update(cx, |_, window, _| window.refresh());
+    }
+    cx.background_spawn(async move {
+        if let Err(error) = SettingService::open()
+            .save_terminal_command_blocks(enabled)
+            .await
+        {
+            log::error!("终端命令块模式设置存不下去：{error:#}");
         }
     })
     .detach();
@@ -1231,7 +1267,35 @@ impl SettingsWindow {
                                 persist_terminal_right_click(right_click::decode(&value), cx);
                             },
                         ),
-                    )),
+                    ))
+                    .item(
+                        SettingItem::new(
+                            t!("settings.terminal_smart_drop"),
+                            SettingField::switch(
+                                |_cx: &App| smart_drop::global(),
+                                |checked: bool, cx: &mut App| {
+                                    persist_terminal_smart_drop(checked, cx)
+                                },
+                            ),
+                        )
+                        .description(SharedString::from(t!(
+                            "settings.terminal_smart_drop_desc"
+                        ))),
+                    )
+                    .item(
+                        SettingItem::new(
+                            t!("settings.terminal_command_blocks"),
+                            SettingField::switch(
+                                |_cx: &App| block_mode::global(),
+                                |checked: bool, cx: &mut App| {
+                                    persist_terminal_command_blocks(checked, cx)
+                                },
+                            ),
+                        )
+                        .description(SharedString::from(t!(
+                            "settings.terminal_command_blocks_desc"
+                        ))),
+                    ),
             )
             // ZMODEM：终端流里的 rz / sz 收发。三档一起摆着："认不认"、
             // "收了之后问不问"、"问不到的时候落哪儿"。

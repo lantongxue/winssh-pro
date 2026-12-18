@@ -347,6 +347,46 @@ impl SftpService {
         }
     }
 
+    /// 解析并校验一个远端候选目录是否真实存在且为目录（供终端智能拖入使用）。
+    ///
+    /// 只接受绝对路径（`/`）、家目录路径（`~` / `~/...`）或 Windows 盘符路径；
+    /// 拒绝裸相对词（避免把标题里的命令名误解析到 `$HOME` 下）。若以 `~` 开头且
+    /// 尚未缓存家目录，会先向对端查一次 [`Self::home`]。
+    pub async fn resolve_existing_dir(&self, raw: &str) -> Option<String> {
+        let trimmed = raw.trim();
+        if !crate::terminal::cwd::is_plausible_dir_path(trimmed) {
+            return None;
+        }
+        let home = if trimmed == "~" || trimmed.starts_with("~/") {
+            match self.cached_home() {
+                Some(home) => Some(home),
+                None => self.home().await.ok(),
+            }
+        } else {
+            self.cached_home()
+        };
+        let mut expanded = path::expand_tilde(trimmed, home.as_deref());
+        if expanded.len() >= 3
+            && expanded.as_bytes()[0].is_ascii_alphabetic()
+            && expanded.as_bytes()[1] == b':'
+            && expanded.as_bytes()[2] == b'\\'
+        {
+            expanded = format!("/{}", expanded.replace('\\', "/"));
+        }
+        if expanded.is_empty() || expanded == "~" || expanded.starts_with("~/") {
+            return None;
+        }
+        let session = self.session.clone();
+        let real = crate::db::run(async move { session.canonicalize(expanded).await })
+            .await
+            .ok()?;
+        let normalized = path::normalize(&real);
+        match self.is_dir(&normalized).await {
+            Ok(Some(true)) => Some(normalized),
+            _ => None,
+        }
+    }
+
     /// 列一个目录。排序与过滤都不在这里 —— 那是界面每次显示前的加工，
     /// 服务只负责"对端认为这个目录里有什么"。
     pub async fn list(&self, dir: &str) -> Result<Vec<FileEntry>> {
@@ -531,6 +571,11 @@ impl SftpService {
         let label = target.clone();
         crate::db::run(async move {
             let attrs = session.metadata(target.clone()).await?;
+            if attrs.is_dir() {
+                return Err(SftpError::UnexpectedBehavior(
+                    t!("sftp_err.cannot_edit_directory", path => target).to_string(),
+                ));
+            }
             if attrs.size.unwrap_or(0) > limit {
                 return Err(SftpError::UnexpectedBehavior(
                     t!(

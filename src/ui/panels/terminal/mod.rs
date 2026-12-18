@@ -28,13 +28,17 @@
 //! 的模块文档里。
 
 mod ime;
+mod open_file;
 mod pane;
 mod scrollbar;
+mod smart_upload;
 mod split;
 
 pub use pane::{BackTab, Clear, CloseSearch, CopySelection, Find, PasteClipboard, Tab};
 // 容器详情标签页要内嵌一个真的终端窗格（Share 同一条连接 + 待发送的 docker exec）。
-pub use pane::{InputInterceptor, PaneInput, PaneOrigin, TerminalPane};
+pub use pane::{
+    InputInterceptor, PaneInput, PaneOrigin, SmartUploadProgress, TerminalPane, TerminalPaneEvent,
+};
 pub use split::SplitLayout;
 
 use gpui_kit::component::{
@@ -54,11 +58,12 @@ use gpui_kit::{
     Focusable, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
     Styled as _, WeakEntity, Window, actions, div, prelude::FluentBuilder as _, px,
 };
+use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use self::{
-    pane::TerminalPaneEvent,
+    smart_upload::{PaneUploadSlot, cancel_all_uploads, cancel_pane_upload, enqueue_pane_upload},
     split::{new_split_state, render_split},
 };
 use super::sftp_editor::{SftpEditorPanel, open_after_host};
@@ -84,6 +89,7 @@ use crate::{
         views::{
             CommandHistoryView, DockerView, DockerViewEvent, ForwardsHandler, ForwardsView,
             HistoryRunHandler, SessionTool, ShellIntegrationHandler,
+            open_shell_integration_confirm,
         },
     },
 };
@@ -154,6 +160,8 @@ pub enum TerminalGroupEvent {
     CloseRequested,
     /// 分组态下用户在底部共享 SFTP 面板内点击了关闭按钮。
     CloseSftp,
+    /// 分组态下成员会话请求展开底部共享 SFTP 面板（如从进程详情快捷打开目录）。
+    OpenSftp,
     /// 分组态下用户在底部共享 SFTP 面板内点击了高度展开/收缩按钮。
     SetSftpHeight(gpui_kit::Pixels),
 }
@@ -400,11 +408,7 @@ impl ActiveCenterPanel {
     ///
     /// 中心区里停着欢迎页这类既不绑主机、也不是终端的页面时，它们不进这份
     /// 名单 —— 一个标签组都认不出就是 `None`。
-    pub fn in_center(
-        dock_area: &Entity<DockArea>,
-        window: &Window,
-        cx: &App,
-    ) -> Option<Self> {
+    pub fn in_center(dock_area: &Entity<DockArea>, window: &Window, cx: &App) -> Option<Self> {
         let area = dock_area.read(cx);
         let tree = area.layout(DockPlacement::Center)?;
 
@@ -425,10 +429,7 @@ impl ActiveCenterPanel {
                 pages.push((focused, Self::Terminal(terminal)));
             } else if let Ok(group) = view.clone().downcast::<SessionGroupPanel>() {
                 if let Some(terminal) = group.read(cx).focused_session() {
-                    let focused = group
-                        .read(cx)
-                        .focus_handle(cx)
-                        .contains_focused(window, cx);
+                    let focused = group.read(cx).focus_handle(cx).contains_focused(window, cx);
                     pages.push((focused, Self::Terminal(terminal)));
                 }
             } else if let Ok(editor) = view.clone().downcast::<SftpEditorPanel>() {
@@ -460,10 +461,7 @@ impl ActiveCenterPanel {
                 let Some(host_tab) = node.read(cx).host_tab() else {
                     return;
                 };
-                let focused = node
-                    .read(cx)
-                    .focus_handle(cx)
-                    .contains_focused(window, cx);
+                let focused = node.read(cx).focus_handle(cx).contains_focused(window, cx);
                 pages.push((focused, Self::Container(host_tab)));
             }
         });
@@ -662,6 +660,8 @@ pub struct TerminalPanel {
     grouped: bool,
     /// 所属会话组挂载的输入拦截器（高危广播指令二次确认用）；重连重建窗格时自动续挂。
     pane_input_guard: Option<InputInterceptor>,
+    /// 各窗格上正在进行的智能拖入上传槽位与队列（重连或关闭窗格时取消）。
+    smart_uploads: HashMap<EntityId, PaneUploadSlot>,
     /// 仅测试用：让占位终端（`Detached`）按在线或离线参与会话组广播测试。
     #[cfg(test)]
     test_connected: Option<bool>,
@@ -717,7 +717,11 @@ impl TerminalPanel {
             1 => t!("terminal.local_shell").into(),
             index => t!("terminal.local_shell_numbered", index => index).into(),
         };
-        let host = display_host(format!("local-{counter}"), name, t!("terminal.local_platform").into());
+        let host = display_host(
+            format!("local-{counter}"),
+            name,
+            t!("terminal.local_platform").into(),
+        );
         Self::build(host, Source::Local, None, dock_area, window, cx)
     }
 
@@ -737,9 +741,15 @@ impl TerminalPanel {
         let counter = session_counter();
         let name: SharedString = match counter {
             1 => t!("terminal.wsl_shell", distro => distro.clone()).into(),
-            index => t!("terminal.wsl_shell_numbered", distro => distro.clone(), index => index).into(),
+            index => {
+                t!("terminal.wsl_shell_numbered", distro => distro.clone(), index => index).into()
+            }
         };
-        let host = display_host(format!("wsl-{counter}"), name, t!("terminal.wsl_platform").into());
+        let host = display_host(
+            format!("wsl-{counter}"),
+            name,
+            t!("terminal.wsl_platform").into(),
+        );
         Self::build(host, Source::Wsl(distro), None, dock_area, window, cx)
     }
 
@@ -816,6 +826,7 @@ impl TerminalPanel {
             if let Source::Wsl(distro) = &source {
                 let service = crate::service::WslFileService::new(distro.to_string());
                 sftp_panel.update(cx, |panel, cx| {
+                    panel.set_wsl_distro(distro.clone());
                     panel.attach(
                         Some(crate::service::FileService::Wsl(service)),
                         None,
@@ -920,6 +931,7 @@ impl TerminalPanel {
                 forwards: None,
                 grouped: false,
                 pane_input_guard: None,
+                smart_uploads: HashMap::new(),
                 #[cfg(test)]
                 test_connected: None,
                 host,
@@ -989,12 +1001,14 @@ impl TerminalPanel {
         // 做优雅断开 —— 对端见到的就是一条普通断线，和网线被拔没有两样。
         self.ssh = None;
         self.telemetry = None;
-        self.monitor_panel.update(cx, |monitor, cx| monitor.detach(cx));
+        self.monitor_panel
+            .update(cx, |monitor, cx| monitor.detach(cx));
         self.forwards = None;
         self.forwards_view.update(cx, |view, cx| view.unbind(cx));
         self.docker_view.update(cx, |view, cx| view.unbind(cx));
         self.sftp_opening = false;
         self.sftp_panel.update(cx, |panel, cx| panel.detach(cx));
+        cancel_all_uploads(&mut self.smart_uploads);
 
         let origins: Vec<PaneOrigin> = self
             .panes
@@ -1024,7 +1038,11 @@ impl TerminalPanel {
     ) {
         // 重连刚换下去的旧窗格差一口气才冒上来的事件：它的订阅还没断
         // （`Subscription` 掉地才断），事件却已经不该再动这个面板。
-        if !self.panes.iter().any(|held| held.entity_id() == pane.entity_id()) {
+        if !self
+            .panes
+            .iter()
+            .any(|held| held.entity_id() == pane.entity_id())
+        {
             return;
         }
         match event {
@@ -1125,6 +1143,20 @@ impl TerminalPanel {
                 };
                 ZmodemTransferDialog::open(emulator, window, cx);
             }
+            TerminalPaneEvent::DropLocalFiles(paths) => {
+                enqueue_pane_upload(self, pane.clone(), paths.clone(), window, cx);
+            }
+            TerminalPaneEvent::OpenFile(link, cwd) => {
+                open_file::open_pane_file(self, pane, link.clone(), cwd.as_deref(), window, cx);
+            }
+            TerminalPaneEvent::RequestShellIntegration => {
+                let pane = pane.downgrade();
+                open_shell_integration_confirm(window, cx, false, move |_, cx| {
+                    if let Some(pane) = pane.upgrade() {
+                        pane.update(cx, |pane, cx| pane.inject_shell_integration_now(cx));
+                    }
+                });
+            }
         }
     }
 
@@ -1189,14 +1221,32 @@ impl TerminalPanel {
         let right = self.quad_rows_right.clone();
         // 左列拖完 → 同步给右列
         let right_for_left = right.clone();
-        cx.subscribe_in(&left, window, move |_: &mut Self, left: &Entity<ResizableState>, _: &ResizablePanelEvent, window, cx| {
-            sync_row_sizes(left, &right_for_left, window, cx);
-        }).detach();
+        cx.subscribe_in(
+            &left,
+            window,
+            move |_: &mut Self,
+                  left: &Entity<ResizableState>,
+                  _: &ResizablePanelEvent,
+                  window,
+                  cx| {
+                sync_row_sizes(left, &right_for_left, window, cx);
+            },
+        )
+        .detach();
         // 右列拖完 → 同步给左列
         let left_for_right = left.clone();
-        cx.subscribe_in(&right, window, move |_: &mut Self, right: &Entity<ResizableState>, _: &ResizablePanelEvent, window, cx| {
-            sync_row_sizes(right, &left_for_right, window, cx);
-        }).detach();
+        cx.subscribe_in(
+            &right,
+            window,
+            move |_: &mut Self,
+                  right: &Entity<ResizableState>,
+                  _: &ResizablePanelEvent,
+                  window,
+                  cx| {
+                sync_row_sizes(right, &left_for_right, window, cx);
+            },
+        )
+        .detach();
     }
 
     /// 换一档分屏。
@@ -1221,8 +1271,7 @@ impl TerminalPanel {
 
         if self.panes.len() < target {
             while self.panes.len() < target {
-                let pane =
-                    TerminalPane::new(self.host.clone(), self.pane_origin(), window, cx);
+                let pane = TerminalPane::new(self.host.clone(), self.pane_origin(), window, cx);
                 self.adopt_pane(pane, window, cx);
             }
         } else if self.panes.len() > target {
@@ -1282,6 +1331,7 @@ impl TerminalPanel {
         let Some(at) = self.panes.iter().position(|p| p.entity_id() == pane) else {
             return;
         };
+        cancel_pane_upload(&mut self.smart_uploads, pane);
         self.panes.remove(at);
         self.active = 0;
         match self.panes.len() {
@@ -1319,6 +1369,21 @@ impl TerminalPanel {
             let handle = pane.read(cx).focus_handle(cx);
             window.focus(&handle, cx);
         });
+    }
+
+    /// 活动窗格当前是否开启了命令块模式。
+    pub fn block_mode(&self, cx: &App) -> bool {
+        self.active_pane()
+            .is_some_and(|pane| pane.read(cx).block_mode())
+    }
+
+    /// 切换活动窗格的命令块模式并把焦点收回到终端。
+    pub fn toggle_block_mode(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(pane) = self.active_pane().cloned() {
+            pane.update(cx, |pane, cx| pane.toggle_block_mode(cx));
+            self.focus_active(window, cx);
+            cx.notify();
+        }
     }
 
     /// 往活动窗格里打一行命令并回车。
@@ -1447,13 +1512,60 @@ impl TerminalPanel {
                     }
                     cx.notify();
                 }
+                MonitorEvent::OpenDirectory(path) => {
+                    this.open_sftp_directory(path.as_str(), window, cx);
+                }
+                MonitorEvent::RunCommand(cmd) => {
+                    this.run_line(cmd.as_str(), window, cx);
+                }
+                MonitorEvent::OpenDockerContainer(target) => {
+                    this.open_docker_container(target.clone(), window, cx);
+                }
             },
         )
         .detach();
     }
 
+    /// 展开底部文件栏并导航到指定远端目录（供进程详情"快速打开目录"调用）。
+    fn open_sftp_directory(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.source.has_file_panel() {
+            return;
+        }
+        self.sftp_panel.update(cx, |panel, cx| {
+            panel.open_remote_directory(path, window, cx)
+        });
+        if self.grouped {
+            cx.emit(TerminalGroupEvent::OpenSftp);
+        } else {
+            self.set_sftp_open(true, window, cx);
+        }
+    }
+
+    /// 借本会话的 Docker 视图打开指定容器详情页。
+    ///
+    /// 挪到帧末派发：`DockerView::open_container_detail` 会同步发出
+    /// `DockerViewEvent::OpenDetail` 并回调本 `TerminalPanel`，若在此处同步调用会触发
+    /// 同一实体二次借用。
+    fn open_docker_container(
+        &self,
+        target: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let docker_view = self.docker_view.clone();
+        window.defer(cx, move |window, cx| {
+            docker_view.update(cx, |view, cx| {
+                view.open_container_detail(target, window, cx);
+            });
+        });
+    }
+
     /// Docker 页往外发的通知（动作失败之类），宿主替它弹出来。
-    fn subscribe_docker(docker_view: &Entity<DockerView>, window: &mut Window, cx: &mut Context<Self>) {
+    fn subscribe_docker(
+        docker_view: &Entity<DockerView>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         cx.subscribe_in(
             docker_view,
             window,
@@ -1911,9 +2023,10 @@ impl TerminalPanel {
         // 这个回调不走 `cx.listener`：它把参数递成 `&SharedString`，而选择器
         // 给的是值（选中的 id 是它自己挪出来的一份）。拿实体自己 update 更直白。
         let panel = cx.entity();
-        let on_confirm: Rc<dyn Fn(SharedString, &mut Window, &mut App)> = Rc::new(move |id, window, cx| {
-            panel.update(cx, |this, cx| this.save_terminal_scheme(id, window, cx));
-        });
+        let on_confirm: Rc<dyn Fn(SharedString, &mut Window, &mut App)> =
+            Rc::new(move |id, window, cx| {
+                panel.update(cx, |this, cx| this.save_terminal_scheme(id, window, cx));
+            });
 
         SchemePicker::open(
             SchemePickerOptions {
@@ -2025,7 +2138,12 @@ impl TerminalPanel {
         self.history_view.clone()
     }
 
-    fn on_toggle_monitor(&mut self, _: &ToggleMonitor, window: &mut Window, cx: &mut Context<Self>) {
+    fn on_toggle_monitor(
+        &mut self,
+        _: &ToggleMonitor,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.request_tool(SessionTool::Monitor, window, cx);
         // 同 [`Self::on_toggle_sftp`]：不拦住的话 Alt+M 还会当成 `\x1bm` 进终端。
         cx.stop_propagation();
@@ -2137,6 +2255,7 @@ impl TerminalPanel {
     pub(crate) fn end_session(&mut self, cx: &mut Context<Self>) {
         self.grouped = false;
         self.set_pane_input_guard(None, cx);
+        cancel_all_uploads(&mut self.smart_uploads);
         self.alive = false;
         cx.emit(SessionEvent::Ended);
     }
@@ -2192,6 +2311,18 @@ impl TerminalPanel {
 
     pub(crate) fn sftp_panel(&self) -> Entity<SftpPanel> {
         self.sftp_panel.clone()
+    }
+
+    pub(super) fn reconnect_epoch(&self) -> u64 {
+        self.reconnect_epoch
+    }
+
+    pub(super) fn is_sftp_opening(&self) -> bool {
+        self.sftp_opening
+    }
+
+    pub(super) fn ssh_handle(&self) -> Option<Arc<russh::client::Handle<crate::ssh::SshHandler>>> {
+        self.ssh.as_ref().map(|session| session.handle.clone())
     }
 
     /// 会话组共享 SFTP 抽屉切换可见性或切换焦点成员时，只驱动该成员的 `SftpPanel`
@@ -2354,19 +2485,27 @@ impl TerminalPanel {
     /// 四格是 `[左上, 右上, 左下, 右下]`：外层左右切一刀，两列各自上下切。
     /// 三格时首窗格占满左列，另外两格在右列上下排 —— 那正是四宫格关掉
     /// 任意一格后不用再丢一个终端的排法。
-    fn render_grid(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> gpui_kit::AnyElement {
+    fn render_grid(&mut self, window: &mut Window, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
         let tl = self.render_pane_cell(0, window, cx);
         if self.panes.len() >= 4 {
             let tr = self.render_pane_cell(1, window, cx);
             let bl = self.render_pane_cell(2, window, cx);
             let br = self.render_pane_cell(3, window, cx);
             let left = render_split("quad-rows-left", Axis::Vertical, &self.quad_rows, tl, bl);
-            let right = render_split("quad-rows-right", Axis::Vertical, &self.quad_rows_right, tr, br);
-            return render_split("quad-columns", Axis::Horizontal, &self.quad_columns, left, right);
+            let right = render_split(
+                "quad-rows-right",
+                Axis::Vertical,
+                &self.quad_rows_right,
+                tr,
+                br,
+            );
+            return render_split(
+                "quad-columns",
+                Axis::Horizontal,
+                &self.quad_columns,
+                left,
+                right,
+            );
         }
 
         let top_right = self.render_pane_cell(1, window, cx);
@@ -2378,7 +2517,13 @@ impl TerminalPanel {
             top_right,
             bottom_right,
         );
-        render_split("quad-columns", Axis::Horizontal, &self.quad_columns, tl, right)
+        render_split(
+            "quad-columns",
+            Axis::Horizontal,
+            &self.quad_columns,
+            tl,
+            right,
+        )
     }
 
     /// 分屏时的一格：窗格外面套一圈描边，标出焦点在哪一半。
@@ -2535,6 +2680,7 @@ impl BasePanel for TerminalPanel {
         if self.grouped {
             return;
         }
+        cancel_all_uploads(&mut self.smart_uploads);
         self.alive = false;
         cx.emit(SessionEvent::Ended);
     }
@@ -2585,11 +2731,7 @@ impl Panel for TerminalPanel {
             )
     }
 
-    fn title_suffix(
-        &mut self,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<impl IntoElement> {
+    fn title_suffix(&mut self, _: &mut Window, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         Some(SessionGroupPanel::tab_bar_create_button(cx.entity_id(), cx))
     }
 
@@ -2631,6 +2773,7 @@ impl Render for TerminalPanel {
         // 与信息栏上的"配色"按钮各自读：将来哪一处松了绑，不至于顺手把另一处也带过去。
         let saved_host = self.hosts.is_some();
         let sftp_open = self.sftp_open;
+        let block_mode = self.block_mode(cx);
         let terminal = self.render_panes(window, cx);
 
         v_flex()
@@ -2670,6 +2813,10 @@ impl Render for TerminalPanel {
                         Self::build_session_group_menu(panel.clone(), dock_area.clone(), menu, cx)
                     })
                 })
+                .block_mode(block_mode)
+                .on_block_mode(cx.listener(|this, _, window, cx| {
+                    this.toggle_block_mode(window, cx);
+                }))
                 .split(split)
                 .on_split(cx.listener(move |this, layout: &SplitLayout, window, cx| {
                     this.set_split(*layout, window, cx);
@@ -2686,9 +2833,7 @@ impl Render for TerminalPanel {
                 // [`Source::can_duplicate`]）。摆在重连左边 —— 重连是把
                 // 这一扇的旧连接换掉，复制是另起一扇，先复制、后重拨。
                 .when(can_duplicate, |bar| {
-                    bar.on_duplicate(
-                        cx.listener(|this, _, _, cx| this.request_duplicate(cx)),
-                    )
+                    bar.on_duplicate(cx.listener(|this, _, _, cx| this.request_duplicate(cx)))
                 })
                 // 重连对需要拨号的会话接（见 [`Source::can_reconnect`]）：
                 // SSH 连同 Telnet / 串口；本机 shell 与 WSL 没有远端可重拨。

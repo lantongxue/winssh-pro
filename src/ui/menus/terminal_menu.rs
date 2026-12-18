@@ -61,19 +61,22 @@ pub enum TerminalAction {
     CopyAll,
     /// 清屏。
     Clear,
+    /// 切换命令块模式。
+    ToggleBlockMode,
     /// 关掉这个会话标签页。
     Close,
 }
 
 impl TerminalAction {
     /// 菜单里的项，从上到下的顺序。
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 8] = [
         Self::Copy,
         Self::Paste,
         Self::SelectAll,
         Self::Find,
         Self::CopyAll,
         Self::Clear,
+        Self::ToggleBlockMode,
         Self::Close,
     ];
 
@@ -85,6 +88,7 @@ impl TerminalAction {
             Self::Find => t!("terminal_menu.find"),
             Self::CopyAll => t!("terminal_menu.copy_all"),
             Self::Clear => t!("terminal_menu.clear"),
+            Self::ToggleBlockMode => t!("terminal_menu.toggle_block_mode"),
             Self::Close => t!("terminal_menu.close"),
         }
         .into()

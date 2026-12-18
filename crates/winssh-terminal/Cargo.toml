@@ -32,6 +32,10 @@ winssh-serial = { workspace = true }
 winssh-zmodem = { workspace = true }
 # 终端内核本体：VT 解析、屏幕缓冲、滚动回卷、PTY。
 alacritty_terminal = { workspace = true }
+# 命令块记录开始时刻的本地时钟（HH:MM:SS）。
+chrono = { workspace = true }
+# 本机 PTY 包装 `EventedReadWrite` 所需的 Poller 类型（与 alacritty_terminal 同版本）。
+polling = { workspace = true }
 # 本机终端默认落在用户 home（local_shell）。
 dirs = { workspace = true }
 # 交互式 shell 通道要用到的 russh 类型。

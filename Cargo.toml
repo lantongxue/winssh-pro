@@ -214,6 +214,9 @@ tokio-util = { version = "0.7", features = ["rt", "compat"] }
 # 远端 mtime 是 Unix 时间戳，表格要按本地时区显示绝对时间。chrono 本来就在依赖树里
 # （`russh-sftp` 用它），这里只是把它变成直接依赖，不多编译一份东西。
 chrono = "0.4"
+# 本机 PTY 输出旁路采集 OSC 133 时包装 alacritty 的 EventedReadWrite（polling 本来
+# 就是 alacritty_terminal 的直接依赖，不多编译一份东西）。
+polling = "3"
 
 # `hosts.forwards` 那一列存的是一串端口转发规则（见 src/forward.rs）。一列存一个
 # 列表就得挑个编码，选 JSON：库文件用 sqlite3 打开时那一列还是读得懂的，加字段
@@ -694,6 +697,7 @@ cidr = { workspace = true }
 strum = { workspace = true }
 percent-encoding = { workspace = true }
 bytes = { workspace = true }
+regex = { workspace = true }
 reqwest = { workspace = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]

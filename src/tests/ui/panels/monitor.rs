@@ -6,6 +6,7 @@
             user: user.into(),
             cpu: 1.,
             mem: 2.,
+            rss_kb: 32_768,
             command: command.into(),
             state: "S".into(),
         }
