@@ -27,7 +27,7 @@ use gpui_kit::component::{
 use gpui_kit::{
     Anchor, AnyElement, AnyView, App, AppContext as _, Context, Entity, EntityId, FocusHandle,
     Focusable, InteractiveElement as _, IntoElement, MouseButton, ParentElement as _, Render,
-    Styled as _, WeakEntity, Window, actions, div, prelude::FluentBuilder as _, px,
+    SharedString, Styled as _, WeakEntity, Window, actions, div, prelude::FluentBuilder as _, px,
 };
 
 use crate::service::{
@@ -704,6 +704,30 @@ impl Workspace {
             return;
         };
         workspace.update(cx, |this, cx| this.toggle_tool(tool, window, cx));
+    }
+
+    /// 从终端命令块直接发起一次助手提问，并确保助手右栏保持打开。
+    pub(crate) fn ask_assistant(
+        command: SharedString,
+        output: SharedString,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let Some(workspace) = Self::in_window(window, cx) else {
+            return;
+        };
+        let assistant = workspace.update(cx, |this, cx| {
+            this.right_tool = SessionTool::Assistant;
+            this.right_open = true;
+            this.sync_shown_tool(window, cx);
+            cx.notify();
+            this.assistant.clone()
+        });
+        // 助手发送流程会查询工作区里的主机目录。先结束上面的 Workspace 更新，
+        // 再更新助手实体，避免两个实体在同一段可变借用中互相回读。
+        assistant.update(cx, |assistant, cx| {
+            assistant.ask_command_block(command, output, window, cx);
+        });
     }
 
     pub(crate) fn collapse_session_tools(window: &mut Window, cx: &mut App) {

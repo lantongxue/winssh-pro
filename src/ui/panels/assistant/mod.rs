@@ -910,6 +910,31 @@ impl AssistantPanel {
         cx.notify();
     }
 
+    /// 将终端命令块作为一次新的提问直接发送给助手。
+    pub(crate) fn ask_command_block(
+        &mut self,
+        command: SharedString,
+        output: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.refresh_open_sessions(window, cx);
+        self.bind_active_terminal(window, cx);
+        let prompt: SharedString = format!(
+            "{}\n\n{}\n```sh\n{}\n```\n\n{}\n```text\n{}\n```",
+            t!("assistant.command_block_prompt"),
+            t!("assistant.command_block_command"),
+            command,
+            t!("assistant.command_block_output"),
+            output,
+        )
+        .into();
+        self.composer.update(cx, |input, cx| {
+            input.set_value(prompt, window, cx);
+        });
+        self.send(window, cx);
+    }
+
     // ─── 消息快照与虚拟列表 ──────────────────────────────────────────────────
 
     fn set_messages(&mut self, messages: Vec<ChatMessage>, cx: &mut Context<Self>) {

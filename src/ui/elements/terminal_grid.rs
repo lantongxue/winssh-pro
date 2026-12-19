@@ -29,7 +29,9 @@
 use std::rc::Rc;
 
 use alacritty_terminal::{index::Direction, term::search::Match, vte::ansi::CursorShape};
-use gpui_kit::component::{ActiveTheme as _, Icon, IconName, Sizable as _, tooltip::Tooltip};
+use gpui_kit::component::{
+    ActiveTheme as _, Icon, IconName, Sizable as _, tooltip::Tooltip,
+};
 use gpui_kit::{
     AnyElement, App, AvailableSpace, BorderStyle, Bounds, Corners, CursorStyle, Edges, Element,
     ElementId, Entity, Font, FontFeatures, FontStyle, FontWeight, GlobalElementId, Hitbox,
@@ -298,6 +300,7 @@ pub enum GridBlockAction {
     CopyOutput(u64),
     CopyCommand(u64),
     CopyBoth(u64),
+    AskAssistant(u64),
     ScrollToBlock(u64),
 }
 
@@ -878,7 +881,8 @@ impl TerminalGridElement {
                 }
                 GridBlockAction::CopyOutput(_)
                 | GridBlockAction::CopyCommand(_)
-                | GridBlockAction::CopyBoth(_) => {}
+                | GridBlockAction::CopyBoth(_)
+                | GridBlockAction::AskAssistant(_) => {}
             }
         }
     }
@@ -1303,6 +1307,47 @@ impl TerminalGridElement {
             SharedString::from(t!("command_blocks.copy_both")),
             GridBlockAction::CopyBoth(id),
         );
+        let ask_ai_btn = {
+            let emulator = self.emulator.clone();
+            let handler = self.on_block_action.clone();
+            let tip = SharedString::from(t!("command_blocks.ask_ai"));
+            let label = SharedString::from(t!("command_blocks.ask_ai"));
+            let mut btn = div()
+                .id(("terminal-fold-ask-ai", id))
+                .debug_selector(move || format!("terminal-fold-ask-ai-{id}"))
+                .h(btn_h)
+                .px(if compact { px(4.) } else { px(6.) })
+                .flex()
+                .items_center()
+                .gap(px(4.))
+                .rounded(px(4.))
+                .font_family(ui_font.clone())
+                .text_size(px(11.))
+                .line_height(px(13.))
+                .text_color(idle_fg)
+                .hover(move |this| this.bg(hover_bg).text_color(hover_fg))
+                .cursor_pointer()
+                .tooltip(move |window, cx| Tooltip::new(tip.clone()).build(window, cx))
+                .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                })
+                .on_click(move |_, window, cx| {
+                    cx.stop_propagation();
+                    Self::dispatch_block_action(
+                        &emulator,
+                        &handler,
+                        GridBlockAction::AskAssistant(id),
+                        window,
+                        cx,
+                    );
+                })
+                .child(Icon::new(AppIcon::Sparkles).with_size(icon_sz));
+            if !compact {
+                btn = btn.child(label);
+            }
+            btn
+        };
         let toggle_btn = icon_btn(
             "terminal-fold-dock-toggle",
             Icon::new(IconName::ChevronsUpDown)
@@ -1351,6 +1396,7 @@ impl TerminalGridElement {
             )
             .child(copy_cmd_btn)
             .child(copy_both_btn)
+            .child(ask_ai_btn)
             .child(toggle_btn)
             .into_any_element()
     }

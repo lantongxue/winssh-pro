@@ -264,6 +264,12 @@ pub enum TerminalPaneEvent {
     /// 这条 shell 里跑完了几条命令（shell 自己打的 OSC 133 标记，见
     /// [`crate::terminal`]）。窗格不知道自己是哪台主机，落库归标签页。
     CommandsRecorded(Vec<CommandRun>),
+    /// 用户请求助手分析一个已完成的命令块。命令和输出在窗格这里从终端快照中取出，
+    /// 再交给标签页转发到工作区，避免终端元素认识助手面板。
+    AskAssistant {
+        command: SharedString,
+        output: SharedString,
+    },
     /// 远端在等 rz / sz 的交代，该弹确认框了。开框要窗口，而窗格只有
     /// 面板那层给得到它 —— 和 [`Self::Notify`] 一个路子。
     ZmodemOffer,
@@ -1481,6 +1487,19 @@ impl TerminalPane {
             }
             GridBlockAction::CopyBoth(id) => {
                 self.copy_block_with_feedback(id, true, true, window, cx);
+            }
+            GridBlockAction::AskAssistant(id) => {
+                let Some(command) = emulator.read(cx).copy_block(id, true, false) else {
+                    return;
+                };
+                let Some(output) = emulator.read(cx).copy_block(id, false, true) else {
+                    return;
+                };
+                cx.emit(TerminalPaneEvent::AskAssistant {
+                    command: command.into(),
+                    output: output.into(),
+                });
+                cx.focus_self(window);
             }
             GridBlockAction::ScrollToBlock(id) => {
                 self.clear_hover_link(cx);

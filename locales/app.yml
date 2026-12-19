@@ -1565,6 +1565,9 @@ command_blocks.copy_command:
 command_blocks.copy_both:
   en: Copy Command & Output
   zh-CN: 复制命令和输出
+command_blocks.ask_ai:
+  en: Ask AI
+  zh-CN: 询问 AI
 command_blocks.lines_count:
   en: "%{count} lines"
   zh-CN: "%{count} 行"
@@ -6386,6 +6389,15 @@ assistant.auto_badge:
 assistant.composer:
   en: Ask about your servers…
   zh-CN: 询问服务器相关问题…
+assistant.command_block_prompt:
+  en: Analyze the terminal command and its output below. Explain what happened and suggest the next step when useful.
+  zh-CN: 请分析下面的终端命令及其输出，解释发生了什么，并在有必要时给出下一步建议。
+assistant.command_block_command:
+  en: Command
+  zh-CN: 命令
+assistant.command_block_output:
+  en: Output
+  zh-CN: 输出
 assistant.send:
   en: Send
   zh-CN: 发送

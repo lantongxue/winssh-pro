@@ -1134,6 +1134,16 @@ impl TerminalPanel {
             TerminalPaneEvent::CommandsRecorded(runs) => {
                 self.record_commands(runs.clone(), cx);
             }
+            TerminalPaneEvent::AskAssistant { command, output } => {
+                // 这个事件来自活动窗格的同步事件派发。助手会扫描中心区里的
+                // TerminalPanel，当前回调尚未归还本面板的可变借用时直接扫描会触发
+                // GPUI 的重入保护，所以把工作区操作挪到当前事件轮次结束后执行。
+                let command = command.clone();
+                let output = output.clone();
+                window.defer(cx, move |window, cx| {
+                    Workspace::ask_assistant(command, output, window, cx);
+                });
+            }
             TerminalPaneEvent::ZmodemOffer => {
                 // 远端 `rz` / `sz` 在等交代：弹出确认框。框开在窗口上，
                 // 所以归这层管（窗格够不到窗口）。
