@@ -768,9 +768,9 @@ flate2 = { workspace = true }
 # Wayland 用 `WgpuRenderer::unconfigure_surface` + 拆建 `wl_surface`/`xdg_toplevel`；
 # 不具备能力的平台（Headless / Web）保留默认回退。逐文件说明见各目录的 PATCHES.md。
 #
-# v1.0.0 的两个宏包仍含有 Rust 1.100 才稳定的 `str::trim_prefix`，本机工具链为
-# Rust 1.98，因此 `vendor/gpui-macros` 与 `vendor/gpui-pre-macros` 只做兼容性替换，
-# 详见对应 PATCHES.md。
+# v1.0.0 的两个宏包和 Linux 平台层仍含有 Rust 1.100 才稳定的 `str::trim_prefix`，
+# 本机工具链为 Rust 1.98，因此 `vendor/gpui-macros`、`vendor/gpui-pre-macros` 与
+# `vendor/gpui_platform_linux` 只做兼容性替换，详见对应 PATCHES.md。
 #
 # 官方 GPUI 0.3.0 的 macOS 平台层已彻底迁到 objc2 / block2，不再拖进旧版
 # `block 0.1.6`，原 `vendor/block` 补丁已退役移除。

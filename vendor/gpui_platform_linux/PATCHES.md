@@ -33,6 +33,10 @@
 | `src/linux/wayland/window.rs` | `WaylandSurfaceState` 与 `FrameLoop` 增加 `Hidden` 态；`surface` 改为 `Option<WlSurface>` 并保留重建元数据；`xdg_toplevel::Event::Close` 先释放 `callbacks` 借用；`initial_configure` 补设 `viewport.set_destination`；实现 `hide_window` / `show_window`。 |
 | `src/linux/wayland/client.rs` | `WaylandClientState` 新增 `hidden_windows` 及 `hide_window` / `show_window` / `drop_hidden_window`；`has_windows` 与 XDG Portal 外观/按钮布局更新覆盖隐藏窗口；`supports_window_hiding` 返回 `true`。 |
 | `src/linux/display_connection.rs` | 新增 `supports_window_hiding`，X11/Wayland 转发到连接，Headless 返回 `false`。 |
-| `src/linux/platform.rs` | `LinuxPlatform::supports_window_hiding` 转发给当前 `DisplayConnection`。 |
+| `src/linux/platform.rs` | `LinuxPlatform::supports_window_hiding` 转发给当前 `DisplayConnection`；将 `str::trim_prefix` 替换为稳定版 `strip_prefix(...).unwrap_or(...)`，保持 sysfs 十六进制设备 ID 的解析行为。 |
 
-其余文件与 crates.io 上的 0.3.0 逐字节相同。
+## Rust 工具链兼容
+
+上游在 `read_sysfs_hex_id` 中调用了尚未稳定的 `str::trim_prefix`。Linux Actions
+使用的稳定 Rust 工具链无法编译该调用，因此改用稳定的 `strip_prefix` 并在没有
+`0x` 前缀时保留原字符串。
