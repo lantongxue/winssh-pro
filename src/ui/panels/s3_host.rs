@@ -29,8 +29,10 @@ use gpui_kit::{
 };
 use rust_i18n::t;
 
+use super::file_diff::open_diff_after_host;
 use super::sftp_editor::open_after_host;
 use super::{SessionEvent, SftpPanel, SftpPanelEvent};
+use crate::ui::dialogs::FileCompareSessionTarget;
 use crate::{
     host::Host,
     service::{FileService, S3Service},
@@ -76,6 +78,7 @@ impl DockedS3Panel {
     ) -> Entity<Self> {
         cx.new(|cx| {
             let sftp_panel = SftpPanel::new(host.clone(), window, cx);
+            sftp_panel.update(cx, |panel, _| panel.bind_dock_area(dock_area.clone()));
             let mut this = Self {
                 host,
                 service_connected: false,
@@ -95,6 +98,20 @@ impl DockedS3Panel {
     /// 这条会话还活着吗：S3 通道开起来了就算连着。
     pub fn alive(&self, _cx: &App) -> bool {
         self.alive
+    }
+
+    pub(crate) fn file_compare_target(
+        &self,
+        exclude: Option<gpui_kit::EntityId>,
+        cx: &App,
+    ) -> Option<FileCompareSessionTarget> {
+        super::terminal::file_compare_target_for_service(
+            &self.host,
+            &self.sftp_panel,
+            self.alive,
+            exclude,
+            cx,
+        )
     }
 
     // ─── 拨号 ──────────────────────────────────────────────────────────────
@@ -176,6 +193,15 @@ impl DockedS3Panel {
                         &this.dock_area,
                         PanelId::from(cx.entity_id()),
                         editor.clone(),
+                        window,
+                        cx,
+                    );
+                }
+                SftpPanelEvent::OpenDiff(diff) => {
+                    open_diff_after_host(
+                        &this.dock_area,
+                        PanelId::from(cx.entity_id()),
+                        diff.clone(),
                         window,
                         cx,
                     );

@@ -1,0 +1,1976 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>WinSSH Pro — 远程文件差异对比 视觉设计稿 (V3 · 中缝逐块应用)</title>
+<style>
+  /* =========================================================
+     WinSSH Pro Design Tokens (synced with gpui-kit default-theme.json & src/ui/theme/palette.rs)
+     ========================================================= */
+  :root {
+    --teal: #43c1a0;
+    --blue: #0c64c0;
+    --blue-hover: #1a73d1;
+    --sky: #4c8dc0;
+    --coral: #c27e65;
+    --magenta: #e42b87;
+    --green: #29c231;
+    --amber: #d9a03c;
+    --on-accent: #ffffff;
+
+    --seam-w: 46px;
+    --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Segoe UI", system-ui, sans-serif;
+    --font-mono: "JetBrains Mono", "SF Mono", "Fira Code", Menlo, Consolas, monospace;
+  }
+
+  html[data-theme="dark"] {
+    --bg: #0a0a0a;
+    --bg-recessed: #0a0a0a;
+    --titlebar-bg: #171717;
+    --tabbar-bg: #171717;
+    --tab-active-bg: #0a0a0a;
+    --sidebar-bg: #0a0a0a;
+    --surface: rgba(38, 38, 38, 0.45);
+    --surface-strong: rgba(38, 38, 38, 0.72);
+    --popover-bg: #111111;
+    --secondary-bg: #262626;
+    --border: #262626;
+    --input-border: #2f2f2f;
+    --row-border: rgba(38, 38, 38, 0.7);
+    --fg: #fafafa;
+    --fg-code: #caccca;
+    --fg-muted: #a3a3a3;
+    --fg-idle: rgba(163, 163, 163, 0.72);
+    --line-num: #7a7a7a;
+    --danger: #f87171;
+    --danger-bg: rgba(248, 113, 113, 0.12);
+    --danger-border: rgba(248, 113, 113, 0.30);
+    --selected-row: rgba(12, 100, 192, 0.25);
+
+    --seam-bg: #111113;
+    --seam-bg-active: #16181d;
+
+    --diff-add: #4ade80;
+    --diff-add-bg: rgba(12, 70, 25, 0.55);
+    --diff-add-inline: rgba(74, 222, 128, 0.30);
+    --diff-add-gutter: rgba(12, 70, 25, 0.35);
+    --diff-del: #f87171;
+    --diff-del-bg: rgba(70, 25, 12, 0.58);
+    --diff-del-inline: rgba(248, 113, 113, 0.30);
+    --diff-del-gutter: rgba(70, 25, 12, 0.38);
+    --diff-empty-cell: rgba(38, 38, 38, 0.32);
+    --diff-hunk-bg: rgba(38, 38, 38, 0.42);
+    --diff-merged-flash: rgba(67, 193, 160, 0.14);
+
+    --syn-kw: #7faef9;
+    --syn-str: #86efac;
+    --syn-num: #fbbf24;
+    --syn-cmt: #6b7280;
+
+    --canvas-bg: #050507;
+    --shadow-window: 0 28px 80px rgba(0, 0, 0, 0.72), 0 0 0 1px #2a2a2a;
+    --shadow-popover: 0 14px 38px rgba(0, 0, 0, 0.65), 0 0 0 1px #2f2f2f;
+  }
+
+  html[data-theme="light"] {
+    --bg: #ffffff;
+    --bg-recessed: #fafafa;
+    --titlebar-bg: #f8f8f8;
+    --tabbar-bg: #f5f5f5;
+    --tab-active-bg: #ffffff;
+    --sidebar-bg: #fafafa;
+    --surface: rgba(229, 229, 229, 0.42);
+    --surface-strong: rgba(229, 229, 229, 0.75);
+    --popover-bg: #ffffff;
+    --secondary-bg: #e5e5e5;
+    --border: #e5e5e5;
+    --input-border: #d4d4d4;
+    --row-border: rgba(229, 229, 229, 0.7);
+    --fg: #0a0a0a;
+    --fg-code: #1f2328;
+    --fg-muted: #737373;
+    --fg-idle: rgba(115, 115, 115, 0.80);
+    --line-num: #929292;
+    --danger: #dc2626;
+    --danger-bg: rgba(220, 38, 38, 0.08);
+    --danger-border: rgba(220, 38, 38, 0.25);
+    --selected-row: rgba(12, 100, 192, 0.16);
+
+    --seam-bg: #f7f8fa;
+    --seam-bg-active: #eef2f7;
+
+    --diff-add: #16a34a;
+    --diff-add-bg: rgba(22, 163, 74, 0.11);
+    --diff-add-inline: rgba(22, 163, 74, 0.26);
+    --diff-add-gutter: rgba(22, 163, 74, 0.07);
+    --diff-del: #dc2626;
+    --diff-del-bg: rgba(220, 38, 38, 0.10);
+    --diff-del-inline: rgba(220, 38, 38, 0.24);
+    --diff-del-gutter: rgba(220, 38, 38, 0.06);
+    --diff-empty-cell: rgba(245, 245, 245, 0.85);
+    --diff-hunk-bg: #f5f7fa;
+    --diff-merged-flash: rgba(22, 163, 74, 0.10);
+
+    --syn-kw: #0433ff;
+    --syn-str: #036a07;
+    --syn-num: #b45309;
+    --syn-cmt: #6b7280;
+
+    --canvas-bg: #e9ecf1;
+    --shadow-window: 0 24px 70px rgba(15, 23, 42, 0.18), 0 0 0 1px rgba(0, 0, 0, 0.08);
+    --shadow-popover: 0 14px 36px rgba(15, 23, 42, 0.16), 0 0 0 1px #e5e5e5;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: var(--font-sans);
+    background: var(--canvas-bg);
+    color: var(--fg);
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 18px 20px 44px;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  /* =========================================================
+     Floating Review Switcher
+     ========================================================= */
+  .review-bar {
+    width: 100%;
+    max-width: 1340px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 14px;
+    padding: 8px 14px;
+    background: var(--titlebar-bg);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    flex-wrap: wrap;
+  }
+  .review-brand { display: flex; align-items: center; gap: 10px; }
+  .review-badge {
+    font-size: 11px;
+    font-weight: 600;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: rgba(67, 193, 160, 0.14);
+    color: var(--teal);
+    border: 1px solid rgba(67, 193, 160, 0.30);
+    letter-spacing: 0.02em;
+  }
+  .review-title { font-size: 13px; font-weight: 600; color: var(--fg); }
+  .review-tabs {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    background: var(--bg);
+    padding: 3px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+  }
+  .review-tab {
+    border: none;
+    background: transparent;
+    color: var(--fg-muted);
+    font-size: 12px;
+    font-weight: 500;
+    padding: 5px 11px;
+    border-radius: 6px;
+    cursor: pointer;
+    transition: all 0.14s ease;
+    font-family: inherit;
+  }
+  .review-tab:hover { color: var(--fg); background: var(--surface); }
+  .review-tab.active { background: var(--blue); color: #fff; }
+  .review-actions { display: flex; align-items: center; gap: 8px; }
+  .theme-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    border: 1px solid var(--border);
+    background: var(--bg);
+    color: var(--fg);
+    font-size: 12px;
+    padding: 5px 10px;
+    border-radius: 6px;
+    cursor: pointer;
+    font-family: inherit;
+  }
+  .theme-toggle:hover { background: var(--surface); }
+
+  /* =========================================================
+     Scene Container
+     ========================================================= */
+  .scene { display: none; width: 100%; max-width: 1340px; }
+  .scene.active { display: block; }
+  .scene-caption {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 10px;
+    font-size: 12px;
+    color: var(--fg-muted);
+    padding: 0 2px;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .scene-caption strong { color: var(--fg); font-weight: 600; }
+  .kbd {
+    font-family: var(--font-mono);
+    font-size: 10.5px;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: var(--secondary-bg);
+    border: 1px solid var(--border);
+    color: var(--fg-muted);
+  }
+
+  /* =========================================================
+     WinSSH Pro App Window Frame
+     ========================================================= */
+  .app-window {
+    width: 100%;
+    height: 780px;
+    background: var(--bg);
+    border-radius: 11px;
+    overflow: hidden;
+    box-shadow: var(--shadow-window);
+    display: flex;
+    flex-direction: column;
+    position: relative;
+  }
+
+  .titlebar {
+    height: 34px;
+    flex-shrink: 0;
+    background: var(--titlebar-bg);
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 12px;
+    user-select: none;
+  }
+  .traffic-lights { display: flex; align-items: center; gap: 8px; width: 120px; }
+  .tl { width: 12px; height: 12px; border-radius: 50%; }
+  .tl-red { background: #ff5f56; }
+  .tl-yellow { background: #ffbd2e; }
+  .tl-green { background: #27c93f; }
+
+  .command-bar {
+    width: 320px;
+    height: 24px;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background: var(--bg);
+    display: flex;
+    align-items: center;
+    overflow: hidden;
+  }
+  .command-search {
+    flex: 1;
+    height: 22px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 8px;
+    font-size: 11.5px;
+    color: var(--fg-idle);
+  }
+  .command-search-left { display: flex; align-items: center; gap: 6px; }
+  .command-divider { width: 1px; height: 14px; background: var(--border); }
+  .command-shell { width: 34px; height: 22px; display: flex; align-items: center; justify-content: center; color: var(--fg-muted); }
+  .titlebar-right { width: 120px; display: flex; justify-content: flex-end; align-items: center; font-size: 11px; color: var(--fg-idle); }
+
+  .app-body { flex: 1; min-height: 0; display: flex; }
+
+  .activity-bar {
+    width: 48px;
+    flex-shrink: 0;
+    background: var(--sidebar-bg);
+    border-right: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 8px 0;
+    gap: 6px;
+  }
+  .activity-pill {
+    width: 36px;
+    height: 36px;
+    border-radius: 8px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--fg-idle);
+    position: relative;
+    cursor: pointer;
+  }
+  .activity-pill:hover { background: var(--surface); color: var(--fg); }
+  .activity-pill.active { background: var(--surface-strong); color: var(--teal); }
+  .activity-pill.active::before {
+    content: "";
+    position: absolute;
+    left: -6px;
+    top: 6px;
+    width: 3px;
+    height: 24px;
+    border-radius: 0 2px 2px 0;
+    background: var(--blue);
+  }
+  .activity-spacer { flex: 1; }
+  .activity-sep { width: 24px; height: 1px; background: var(--border); margin: 2px 0; }
+
+  .right-activity-bar {
+    width: 38px;
+    flex-shrink: 0;
+    background: var(--sidebar-bg);
+    border-left: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 8px 0;
+    gap: 6px;
+  }
+  .right-pill { width: 28px; height: 28px; border-radius: 6px; display: flex; align-items: center; justify-content: center; color: var(--fg-idle); }
+
+  .dock-area { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--bg); }
+
+  .dock-tabs {
+    height: 33px;
+    flex-shrink: 0;
+    background: var(--tabbar-bg);
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: stretch;
+    padding-left: 4px;
+    gap: 1px;
+    user-select: none;
+  }
+  .dock-tab {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding: 0 10px 0 11px;
+    font-size: 12px;
+    color: var(--fg-muted);
+    border-right: 1px solid var(--border);
+    cursor: pointer;
+    max-width: 250px;
+    position: relative;
+  }
+  .dock-tab:hover { color: var(--fg); }
+  .dock-tab.active { background: var(--tab-active-bg); color: var(--fg); font-weight: 500; }
+  .dock-tab.active::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 1px; background: var(--tab-active-bg); }
+  .dock-tab-dot { width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; }
+  .dock-tab-close { opacity: 0.5; margin-left: 4px; display: inline-flex; padding: 2px; border-radius: 4px; }
+  .dock-tab:hover .dock-tab-close { opacity: 0.9; }
+  .dock-tab-label { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  /* =========================================================
+     FileDiffPanel Top Control Bar (28px)
+     ========================================================= */
+  .diff-toolbar {
+    height: 28px;
+    flex-shrink: 0;
+    background: var(--bg-recessed);
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 8px;
+    gap: 8px;
+    font-size: 11.5px;
+    color: var(--fg-idle);
+    user-select: none;
+  }
+  .tb-group { display: flex; align-items: center; gap: 5px; min-width: 0; }
+  .tb-sep { width: 1px; height: 13px; background: var(--border); flex-shrink: 0; margin: 0 2px; }
+  .stat-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 1px 7px;
+    border-radius: 4px;
+    background: var(--surface);
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 600;
+  }
+  .stat-add { color: var(--diff-add); }
+  .stat-del { color: var(--diff-del); }
+  .change-counter { font-size: 11px; color: var(--fg-muted); font-variant-numeric: tabular-nums; }
+  .lang-badge { padding: 1px 6px; border-radius: 4px; background: var(--secondary-bg); color: var(--fg); font-size: 10.5px; font-family: var(--font-mono); }
+
+  .btn-xs {
+    height: 20px;
+    padding: 0 6px;
+    border-radius: 4px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--fg-muted);
+    font-size: 11px;
+    font-family: inherit;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: all 0.12s ease;
+  }
+  .btn-xs:hover:not(:disabled) { background: var(--surface-strong); color: var(--fg); }
+  .btn-xs:disabled { opacity: 0.35; cursor: not-allowed; }
+  .btn-xs.outline { border-color: var(--border); background: var(--bg); }
+  .btn-xs.primary { background: var(--blue); color: var(--on-accent); font-weight: 500; padding: 0 8px; }
+  .btn-xs.primary:hover:not(:disabled) { background: var(--blue-hover); }
+  .btn-xs.teal-outline { border-color: rgba(67, 193, 160, 0.35); color: var(--teal); background: rgba(67, 193, 160, 0.08); }
+  .btn-xs.teal-outline:hover:not(:disabled) { background: rgba(67, 193, 160, 0.18); }
+
+  .segmented {
+    display: inline-flex;
+    align-items: center;
+    background: var(--tabbar-bg);
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    padding: 1px;
+    height: 21px;
+  }
+  .seg-btn {
+    border: none;
+    background: transparent;
+    color: var(--fg-muted);
+    font-size: 11px;
+    padding: 0 7px;
+    height: 17px;
+    border-radius: 3.5px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-family: inherit;
+  }
+  .seg-btn.active { background: var(--secondary-bg); color: var(--fg); font-weight: 500; }
+
+  .dropdown-wrap { position: relative; }
+  .popover-menu {
+    display: none;
+    position: absolute;
+    right: 0;
+    top: 25px;
+    width: 224px;
+    background: var(--popover-bg);
+    border-radius: 8px;
+    box-shadow: var(--shadow-popover);
+    padding: 4px;
+    z-index: 40;
+    font-size: 12px;
+    color: var(--fg);
+  }
+  .popover-menu.open { display: block; }
+  .pm-item { display: flex; align-items: center; justify-content: space-between; padding: 5px 8px; border-radius: 5px; cursor: pointer; gap: 8px; }
+  .pm-item:hover { background: var(--surface-strong); }
+  .pm-left { display: flex; align-items: center; gap: 7px; }
+  .pm-sep { height: 1px; background: var(--border); margin: 4px 2px; }
+  .pm-label { font-size: 10.5px; color: var(--fg-idle); padding: 4px 8px 2px; font-weight: 500; }
+  .pm-check { color: var(--teal); font-weight: 700; font-size: 11px; }
+
+  /* =========================================================
+     Dual Source Header Bar (36px — Strictly aligned with 1fr | 46px Seam | 1fr!)
+     ========================================================= */
+  .source-bar {
+    height: 36px;
+    flex-shrink: 0;
+    background: var(--tabbar-bg);
+    border-bottom: 1px solid var(--border);
+    display: grid;
+    grid-template-columns: 1fr var(--seam-w) 1fr;
+    align-items: stretch;
+    user-select: none;
+  }
+  .source-side {
+    min-width: 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 10px;
+    gap: 6px;
+    transition: background 0.15s ease;
+  }
+  .source-side.dirty { background: rgba(217, 160, 60, 0.08); }
+  .source-seam-head {
+    background: var(--seam-bg);
+    border-left: 1px solid var(--border);
+    border-right: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .swap-btn {
+    width: 28px;
+    height: 22px;
+    border-radius: 5px;
+    border: 1px solid var(--border);
+    background: var(--bg);
+    color: var(--fg-muted);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    transition: all 0.12s ease;
+  }
+  .swap-btn:hover { color: var(--teal); border-color: rgba(67, 193, 160, 0.55); background: var(--tabbar-bg); }
+
+  .source-info { display: flex; align-items: center; gap: 5px; min-width: 0; font-size: 11.5px; }
+  .side-tag { font-size: 10px; font-weight: 600; padding: 1px 5px; border-radius: 3px; flex-shrink: 0; letter-spacing: 0.02em; }
+  .side-tag.base { background: rgba(248, 113, 113, 0.14); color: var(--diff-del); border: 1px solid rgba(248, 113, 113, 0.25); }
+  .side-tag.target { background: rgba(74, 222, 128, 0.14); color: var(--diff-add); border: 1px solid rgba(74, 222, 128, 0.25); }
+  .dirty-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 10.5px;
+    font-weight: 600;
+    color: var(--amber);
+    padding: 1px 6px;
+    border-radius: 999px;
+    background: rgba(217, 160, 60, 0.14);
+    border: 1px solid rgba(217, 160, 60, 0.30);
+    flex-shrink: 0;
+  }
+  .source-host { font-weight: 600; color: var(--fg); flex-shrink: 0; }
+  .source-addr { font-family: var(--font-mono); font-size: 10.5px; color: var(--fg-idle); flex-shrink: 0; }
+  .source-path {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--fg-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    cursor: pointer;
+  }
+  .source-path:hover { color: var(--fg); text-decoration: underline; }
+  .source-meta { display: flex; align-items: center; gap: 5px; flex-shrink: 0; font-size: 10.5px; color: var(--fg-idle); }
+
+  .source-bar.unified { display: flex; padding: 0 12px; align-items: center; justify-content: space-between; }
+  .source-bar.unified .unified-pair { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 11.5px; }
+
+  .merged-banner {
+    display: none;
+    align-items: center;
+    justify-content: space-between;
+    padding: 7px 14px;
+    background: rgba(67, 193, 160, 0.11);
+    border-bottom: 1px solid rgba(67, 193, 160, 0.28);
+    font-size: 12px;
+    color: var(--fg);
+  }
+  .merged-banner.show { display: flex; }
+
+  /* =========================================================
+     gpui-kit Diff Surface (Vendor-Patched Split Seam Column!)
+     ========================================================= */
+  .diff-viewport {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    background: var(--bg);
+    font-family: var(--font-mono);
+    font-size: 12.5px;
+    line-height: 22px;
+    color: var(--fg-code);
+  }
+
+  .diff-hunk {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    height: 26px;
+    padding: 0 12px;
+    background: var(--diff-hunk-bg);
+    border-top: 1px solid var(--border);
+    border-bottom: 1px solid var(--border);
+    font-size: 11px;
+    color: var(--fg-muted);
+    user-select: none;
+  }
+  .hunk-meta { display: flex; align-items: center; gap: 8px; }
+  .hunk-range { color: var(--sky); }
+  .hunk-expand-btns { display: flex; align-items: center; gap: 6px; }
+  .expand-btn {
+    border: 1px solid var(--border);
+    background: var(--bg);
+    color: var(--fg-muted);
+    font-family: var(--font-sans);
+    font-size: 10.5px;
+    padding: 1px 7px;
+    border-radius: 4px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .expand-btn:hover { color: var(--fg); border-color: var(--sky); }
+
+  /* 3-Column Split Row: Original | 46px Center Seam | Modified */
+  .split-row {
+    display: grid;
+    grid-template-columns: 1fr var(--seam-w) 1fr;
+    min-height: 22px;
+  }
+  .split-row.active-change { box-shadow: inset 2px 0 0 var(--teal); }
+  .split-row.just-merged, .uni-row.just-merged { animation: mergeFlash 0.9s ease; }
+  @keyframes mergeFlash {
+    0% { background: var(--diff-merged-flash); }
+    100% { background: transparent; }
+  }
+
+  .split-cell { display: flex; min-width: 0; align-items: center; }
+  .split-cell.del { background: var(--diff-del-bg); }
+  .split-cell.add { background: var(--diff-add-bg); }
+  .split-cell.empty {
+    background: var(--diff-empty-cell);
+    background-image: repeating-linear-gradient(
+      -45deg, transparent, transparent 5px, rgba(128, 128, 128, 0.05) 5px, rgba(128, 128, 128, 0.05) 6px
+    );
+  }
+
+  /* Dedicated Center Split Seam Cell (rendered by vendor/gpui-component render_split_seam!) */
+  .seam-cell {
+    width: var(--seam-w);
+    background: var(--seam-bg);
+    border-left: 1px solid var(--border);
+    border-right: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    padding: 0 3px;
+    user-select: none;
+  }
+  .seam-cell.changed { background: var(--seam-bg-active); }
+  .seam-cell.changed-bar-mid {
+    position: relative;
+  }
+  .seam-cell.changed-bar-mid::after {
+    content: "";
+    width: 2px;
+    height: 100%;
+    background: var(--border);
+    border-radius: 1px;
+    opacity: 0.55;
+  }
+
+  .seam-btn {
+    width: 18px;
+    height: 18px;
+    border-radius: 4px;
+    border: 1px solid transparent;
+    background: transparent;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    padding: 0;
+    font-size: 11.5px;
+    line-height: 1;
+    transition: all 0.12s ease;
+  }
+  .seam-btn.to-right {
+    color: var(--teal);
+    background: rgba(67, 193, 160, 0.13);
+    border-color: rgba(67, 193, 160, 0.30);
+  }
+  .seam-btn.to-right:hover {
+    background: var(--teal);
+    color: #071914;
+    transform: translateX(1px);
+  }
+  .seam-btn.to-left {
+    color: var(--sky);
+    background: rgba(76, 141, 192, 0.15);
+    border-color: rgba(76, 141, 192, 0.34);
+  }
+  .seam-btn.to-left:hover {
+    background: var(--sky);
+    color: #ffffff;
+    transform: translateX(-1px);
+  }
+  .seam-btn.remove-right {
+    color: var(--danger);
+    background: rgba(248, 113, 113, 0.12);
+    border-color: rgba(248, 113, 113, 0.30);
+  }
+  .seam-btn.remove-right:hover {
+    background: var(--danger);
+    color: #ffffff;
+  }
+  .seam-slot-empty { width: 18px; height: 18px; }
+
+  /* Unified Mode Row */
+  .uni-row { display: flex; min-height: 22px; align-items: center; }
+  .uni-row.del { background: var(--diff-del-bg); }
+  .uni-row.add { background: var(--diff-add-bg); }
+  .uni-row.active-change { box-shadow: inset 2px 0 0 var(--teal); }
+
+  .gutter-num {
+    width: 42px;
+    flex-shrink: 0;
+    text-align: right;
+    padding-right: 7px;
+    color: var(--line-num);
+    font-size: 11px;
+    user-select: none;
+    align-self: stretch;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+  }
+  .split-cell.del .gutter-num, .uni-row.del .gutter-num { background: var(--diff-del-gutter); color: var(--diff-del); }
+  .split-cell.add .gutter-num, .uni-row.add .gutter-num { background: var(--diff-add-gutter); color: var(--diff-add); }
+
+  /* Unified fallback marker lane */
+  .marker-lane {
+    width: 22px;
+    height: 22px;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    user-select: none;
+  }
+
+  .gutter-sign { width: 18px; flex-shrink: 0; text-align: center; user-select: none; font-weight: 600; }
+  .sign-del { color: var(--diff-del); }
+  .sign-add { color: var(--diff-add); }
+
+  .code-line { flex: 1; min-width: 0; padding: 0 10px 0 2px; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+  .diff-viewport.wrap .code-line { white-space: pre-wrap; word-break: break-all; }
+  .diff-viewport.no-nums .gutter-num { display: none; }
+
+  .hl-del { background: var(--diff-del-inline); border-radius: 2px; padding: 0 1px; }
+  .hl-add { background: var(--diff-add-inline); border-radius: 2px; padding: 0 1px; }
+  .kw { color: var(--syn-kw); }
+  .str { color: var(--syn-str); }
+  .num { color: var(--syn-num); }
+  .cmt { color: var(--syn-cmt); font-style: italic; }
+
+  /* Bottom Status Bar (26px) */
+  .status-bar {
+    height: 26px;
+    flex-shrink: 0;
+    background: var(--bg-recessed);
+    border-top: 1px solid var(--border);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 10px;
+    font-size: 11px;
+    color: var(--fg-idle);
+    user-select: none;
+  }
+  .status-left, .status-right { display: flex; align-items: center; gap: 12px; }
+  .status-item { display: inline-flex; align-items: center; gap: 5px; }
+
+  /* =========================================================
+     Scene 2: SFTP Dual Pane + Context Menu + FileCompareDialog
+     ========================================================= */
+  .sftp-demo-layout { flex: 1; min-height: 0; display: flex; flex-direction: column; position: relative; }
+  .terminal-stub { height: 200px; flex-shrink: 0; background: var(--bg); border-bottom: 1px solid var(--border); padding: 10px 14px; font-family: var(--font-mono); font-size: 12px; color: var(--fg-code); display: flex; flex-direction: column; gap: 4px; }
+  .term-prompt { color: var(--teal); }
+  .sftp-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--bg); }
+  .sftp-nav { height: 32px; border-bottom: 1px solid var(--border); background: var(--tabbar-bg); display: flex; align-items: center; justify-content: space-between; padding: 0 10px; font-size: 11.5px; gap: 8px; }
+  .sftp-baseline-banner { height: 28px; background: rgba(67, 193, 160, 0.10); border-bottom: 1px solid rgba(67, 193, 160, 0.25); padding: 0 12px; display: flex; align-items: center; justify-content: space-between; font-size: 11.5px; color: var(--fg); }
+  .sftp-panes { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 1.25fr; }
+  .sftp-pane { display: flex; flex-direction: column; min-width: 0; }
+  .sftp-pane.local { border-right: 1px solid var(--border); }
+  .pane-header { height: 28px; border-bottom: 1px solid var(--border); padding: 0 10px; display: flex; align-items: center; justify-content: space-between; font-size: 11.5px; background: var(--bg-recessed); color: var(--fg-muted); }
+  .file-table { flex: 1; font-size: 12px; }
+  .ft-head, .ft-row { display: grid; padding: 0 10px; align-items: center; border-bottom: 1px solid var(--row-border); }
+  .ft-head { height: 24px; font-size: 11px; color: var(--fg-idle); background: var(--bg-recessed); }
+  .ft-row { height: 26px; color: var(--fg); }
+  .ft-row.selected { background: var(--selected-row); }
+  .local .ft-head, .local .ft-row { grid-template-columns: 1fr 70px 115px; }
+  .remote .ft-head, .remote .ft-row { grid-template-columns: 1fr 70px 80px 115px; }
+  .ft-name { display: flex; align-items: center; gap: 6px; min-width: 0; }
+  .ft-muted { color: var(--fg-muted); font-family: var(--font-mono); font-size: 11px; }
+
+  .context-menu { position: absolute; left: 118px; top: 196px; width: 226px; background: var(--popover-bg); border-radius: 8px; box-shadow: var(--shadow-popover); padding: 4px; z-index: 25; font-size: 12px; }
+  .cm-item { display: flex; align-items: center; justify-content: space-between; padding: 5px 8px; border-radius: 5px; color: var(--fg); cursor: pointer; }
+  .cm-item:hover { background: var(--surface-strong); }
+  .cm-item.new-feature { background: rgba(67, 193, 160, 0.11); border: 1px solid rgba(67, 193, 160, 0.28); }
+  .cm-left { display: flex; align-items: center; gap: 8px; }
+  .cm-badge { font-size: 9.5px; padding: 0 5px; border-radius: 3px; background: rgba(67, 193, 160, 0.18); color: var(--teal); font-weight: 600; }
+
+  .dialog-overlay { position: absolute; inset: 0; background: rgba(0, 0, 0, 0.48); backdrop-filter: blur(2px); display: flex; align-items: center; justify-content: flex-end; padding-right: 42px; z-index: 30; }
+  .dialog-card { width: 500px; background: var(--popover-bg); border: 1px solid var(--border); border-radius: 10px; box-shadow: var(--shadow-popover); overflow: hidden; }
+  .dialog-header { padding: 14px 18px 10px; border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; }
+  .dialog-title-wrap { display: flex; align-items: center; gap: 9px; }
+  .dialog-icon-box { width: 28px; height: 28px; border-radius: 7px; background: rgba(67, 193, 160, 0.14); color: var(--teal); display: flex; align-items: center; justify-content: center; }
+  .dialog-title { font-size: 14px; font-weight: 600; color: var(--fg); }
+  .dialog-sub { font-size: 11.5px; color: var(--fg-muted); margin-top: 1px; }
+  .dialog-body { padding: 14px 18px 16px; display: flex; flex-direction: column; gap: 13px; }
+  .source-preview-box { padding: 9px 11px; border-radius: 7px; background: var(--surface); border: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; font-size: 12px; }
+  .mode-tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; background: var(--bg); padding: 3px; border-radius: 7px; border: 1px solid var(--border); }
+  .mode-tab { border: none; background: transparent; color: var(--fg-muted); font-size: 12px; padding: 6px 8px; border-radius: 5px; cursor: pointer; font-family: inherit; display: flex; align-items: center; justify-content: center; gap: 5px; }
+  .mode-tab.active { background: var(--secondary-bg); color: var(--fg); font-weight: 500; }
+  .field-group { display: flex; flex-direction: column; gap: 5px; }
+  .field-label { font-size: 11.5px; color: var(--fg-muted); font-weight: 500; }
+  .fake-select, .fake-input { height: 32px; border-radius: 6px; border: 1px solid var(--input-border); background: var(--bg); color: var(--fg); padding: 0 10px; font-size: 12px; display: flex; align-items: center; justify-content: space-between; }
+  .fake-input { font-family: var(--font-mono); }
+  .field-hint { font-size: 11px; color: var(--fg-idle); }
+  .dialog-footer { padding: 11px 18px; border-top: 1px solid var(--border); background: var(--bg-recessed); display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+  .btn-md { height: 30px; padding: 0 14px; border-radius: 6px; border: 1px solid var(--border); background: transparent; color: var(--fg); font-size: 12px; font-family: inherit; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; }
+  .btn-md:hover { background: var(--surface); }
+  .btn-md.primary { border-color: transparent; background: var(--blue); color: #fff; font-weight: 500; }
+  .btn-md.primary:hover { background: var(--blue-hover); }
+
+  /* Scene 4 Edge States */
+  .states-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+  .state-card { background: var(--bg); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; display: flex; flex-direction: column; height: 410px; box-shadow: var(--shadow-popover); }
+  .state-card-head { height: 34px; padding: 0 12px; background: var(--tabbar-bg); border-bottom: 1px solid var(--border); display: flex; align-items: center; justify-content: space-between; font-size: 12px; font-weight: 600; }
+  .state-card-body { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 24px 20px; text-align: center; gap: 10px; }
+  .state-circle { width: 44px; height: 44px; border-radius: 12px; display: flex; align-items: center; justify-content: center; }
+  .hash-box { width: 100%; margin-top: 6px; border: 1px solid var(--border); border-radius: 7px; background: var(--bg-recessed); padding: 9px 11px; text-align: left; font-family: var(--font-mono); font-size: 10.5px; display: flex; flex-direction: column; gap: 6px; }
+  .hash-row { display: flex; justify-content: space-between; gap: 8px; }
+  .error-banner { width: 100%; padding: 9px 11px; border-radius: 6px; background: var(--danger-bg); border: 1px solid var(--danger-border); color: var(--danger); font-size: 11.5px; text-align: left; display: flex; align-items: flex-start; gap: 7px; }
+
+  .toast {
+    position: fixed;
+    right: 24px;
+    bottom: 24px;
+    background: var(--popover-bg);
+    border: 1px solid var(--border);
+    color: var(--fg);
+    padding: 8px 14px;
+    border-radius: 8px;
+    font-size: 12px;
+    box-shadow: var(--shadow-popover);
+    opacity: 0;
+    transform: translateY(8px);
+    transition: all 0.18s ease;
+    pointer-events: none;
+    z-index: 99;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+  }
+  .toast.show { opacity: 1; transform: translateY(0); }
+
+  svg.ic { width: 14px; height: 14px; stroke: currentColor; fill: none; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; }
+  svg.ic-xs { width: 12px; height: 12px; }
+  svg.ic-lg { width: 18px; height: 18px; }
+</style>
+</head>
+<body>
+
+<!-- ==================== Top Design Review Bar ==================== -->
+<div class="review-bar">
+  <div class="review-brand">
+    <span class="review-badge">视觉设计稿 V3 · 中缝列 (Vendor 补丁)</span>
+    <span class="review-title">WinSSH Pro · 远程文件差异对比（gpui-kit Diff）</span>
+  </div>
+  <div class="review-tabs" role="tablist">
+    <button class="review-tab active" data-scene="diff-main">1. 对比主视图 (中缝 → / ←)</button>
+    <button class="review-tab" data-scene="entry-dialog">2. SFTP 入口与选择弹窗</button>
+    <button class="review-tab" data-scene="editor-diff">3. 编辑器未保存对比</button>
+    <button class="review-tab" data-scene="edge-states">4. 边界状态设计</button>
+  </div>
+  <div class="review-actions">
+    <button class="theme-toggle" id="themeBtn">
+      <svg class="ic ic-xs" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+      <span id="themeLabel">深色主题 (Default Dark)</span>
+    </button>
+  </div>
+</div>
+
+<!-- ==================== SCENE 1: Main FileDiffPanel ==================== -->
+<section class="scene active" id="scene-diff-main">
+  <div class="scene-caption">
+    <div><strong>中缝操作列（46px，由 <code>vendor/gpui-component</code> 新增原生 <code>render_split_seam</code> 插槽）</strong> — 每块差异首行中缝并排展示 <span style="color: var(--teal); font-weight: 700;">→</span>（A→B）与 <span style="color: var(--sky); font-weight: 700;">←</span>（B→A），纯新增行（第 4 行）同样双键直达（<span style="color: var(--danger); font-weight: 700;">✕</span> 移除右侧 / <span style="color: var(--sky); font-weight: 700;">←</span> 复制到左）！</div>
+    <div>零遮挡代码 · 120fps 随虚拟列表同步滚动 · <span class="kbd">⌘Z</span> 撤销</div>
+  </div>
+
+  <div class="app-window">
+    <!-- TitleBar -->
+    <div class="titlebar">
+      <div class="traffic-lights"><span class="tl tl-red"></span><span class="tl tl-yellow"></span><span class="tl tl-green"></span></div>
+      <div class="command-bar">
+        <div class="command-search">
+          <div class="command-search-left">
+            <svg class="ic ic-xs" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+            <span>搜索主机、命令或操作…</span>
+          </div>
+          <span class="kbd">⌘K</span>
+        </div>
+        <div class="command-divider"></div>
+        <div class="command-shell"><svg class="ic" viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/></svg></div>
+      </div>
+      <div class="titlebar-right"><span>WinSSH Pro</span></div>
+    </div>
+
+    <!-- App Body -->
+    <div class="app-body">
+      <!-- Left Activity Bar -->
+      <div class="activity-bar">
+        <div class="activity-pill active" title="主机"><svg class="ic ic-lg" viewBox="0 0 24 24"><rect width="20" height="8" x="2" y="2" rx="2"/><rect width="20" height="8" x="2" y="14" rx="2"/><line x1="6" x2="6.01" y1="6" y2="6"/><line x1="6" x2="6.01" y1="18" y2="18"/></svg></div>
+        <div class="activity-pill" title="凭据保险箱"><svg class="ic ic-lg" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg></div>
+        <div class="activity-pill" title="命令片段"><svg class="ic ic-lg" viewBox="0 0 24 24"><path d="m18 16 4-4-4-4"/><path d="m6 8-4 4 4 4"/><path d="m14.5 4-5 16"/></svg></div>
+        <div class="activity-pill" title="端口转发"><svg class="ic ic-lg" viewBox="0 0 24 24"><circle cx="6" cy="19" r="3"/><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"/><circle cx="18" cy="5" r="3"/></svg></div>
+        <div class="activity-spacer"></div>
+        <div class="activity-sep"></div>
+        <div class="activity-pill" title="设置"><svg class="ic ic-lg" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></div>
+      </div>
+
+      <!-- Center Dock -->
+      <div class="dock-area">
+        <!-- Dock Tabs -->
+        <div class="dock-tabs">
+          <div class="dock-tab"><span class="dock-tab-dot" style="background: var(--green);"></span><span class="dock-tab-label">prod-web-01</span><span class="dock-tab-close">×</span></div>
+          <div class="dock-tab active">
+            <svg class="ic" style="color: var(--teal);" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M9 10h6"/><path d="M12 7v6"/><path d="M9 17h6"/></svg>
+            <span class="dock-tab-label">nginx.conf · 差异对比</span>
+            <span class="dock-tab-dot" id="tabDirtyDot" style="background: var(--amber); display: none;"></span>
+            <span class="dock-tab-close">×</span>
+          </div>
+          <div class="dock-tab"><span class="dock-tab-dot" style="background: var(--green);"></span><span class="dock-tab-label">staging-web-01</span><span class="dock-tab-close">×</span></div>
+        </div>
+
+        <!-- 28px Control Bar (Clean — no redundant "current chunk" clutter needed in Split!) -->
+        <div class="diff-toolbar">
+          <div class="tb-group">
+            <span class="stat-pill">
+              <span class="stat-add" id="statAdd">+10</span>
+              <span class="stat-del" id="statDel">−5</span>
+            </span>
+            <span class="change-counter" id="hunkCounter">第 1 / 4 处变更</span>
+            <div class="tb-sep"></div>
+            <button class="btn-xs" id="prevHunkBtn" title="上一处变更 (Shift+F7)">
+              <svg class="ic ic-xs" viewBox="0 0 24 24"><path d="m18 15-6-6-6 6"/></svg>
+              <span>上一处</span>
+            </button>
+            <button class="btn-xs" id="nextHunkBtn" title="下一处变更 (F7)">
+              <svg class="ic ic-xs" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg>
+              <span>下一处</span>
+            </button>
+            <div class="tb-sep"></div>
+            <button class="btn-xs" id="undoBtn" disabled title="撤销上一次差异应用 (⌘Z)">
+              <svg class="ic ic-xs" viewBox="0 0 24 24"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>
+              <span>撤销</span>
+            </button>
+            <button class="btn-xs" id="redoBtn" disabled title="重做 (⌘⇧Z)">
+              <svg class="ic ic-xs" viewBox="0 0 24 24"><path d="M21 7v6h-6"/><path d="M3 17a9 9 0 0 1 9-9 9 9 0 0 1 6 2.3l3 2.7"/></svg>
+            </button>
+          </div>
+
+          <div class="tb-group">
+            <div class="segmented" role="group" aria-label="Diff mode">
+              <button class="seg-btn active" data-diff-mode="split">
+                <svg class="ic ic-xs" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M12 3v18"/></svg>
+                <span>并排</span>
+              </button>
+              <button class="seg-btn" data-diff-mode="unified">
+                <svg class="ic ic-xs" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 12h18"/></svg>
+                <span>单列</span>
+              </button>
+            </div>
+            <span class="lang-badge">nginx</span>
+            <button class="btn-xs" id="encodingBtn" title="切换文本编码">UTF-8 ▾</button>
+
+            <div class="dropdown-wrap">
+              <button class="btn-xs outline" id="optionsBtn">
+                <svg class="ic ic-xs" viewBox="0 0 24 24"><path d="M20 7h-9"/><path d="M14 17H5"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/></svg>
+                <span>选项</span>
+              </button>
+              <div class="popover-menu" id="optionsMenu">
+                <div class="pm-label">视图与排版</div>
+                <div class="pm-item" data-opt="wrap"><div class="pm-left"><span>自动换行 (Soft Wrap)</span></div><span class="pm-check" id="chk-wrap"></span></div>
+                <div class="pm-item" data-opt="nums"><div class="pm-left"><span>显示行号</span></div><span class="pm-check" id="chk-nums">✓</span></div>
+                <div class="pm-item" data-opt="ws"><div class="pm-left"><span>忽略行尾空白 / CRLF</span></div><span class="pm-check" id="chk-ws">✓</span></div>
+                <div class="pm-sep"></div>
+                <div class="pm-label">行内高亮粒级</div>
+                <div class="pm-item"><div class="pm-left"><span>按词对比 (Word)</span></div><span class="pm-check">✓</span></div>
+                <div class="pm-item"><div class="pm-left"><span>按字符对比 (Character)</span></div></div>
+                <div class="pm-sep"></div>
+                <div class="pm-item" id="optExpandAll"><div class="pm-left"><span>展开全部未变更行</span></div></div>
+                <div class="pm-item" id="optCollapseAll"><div class="pm-left"><span>折叠为 3 行上下文</span></div></div>
+              </div>
+            </div>
+
+            <button class="btn-xs" id="resetDemoBtn" title="重置演示状态">
+              <svg class="ic ic-xs" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>
+            </button>
+
+            <div class="dropdown-wrap">
+              <button class="btn-xs outline" id="syncBtn"><span>全部应用 ▾</span></button>
+              <div class="popover-menu" id="syncMenu" style="width: 244px;">
+                <div class="pm-label">整文件批量合并（仍需点保存才写远端）</div>
+                <div class="pm-item" id="applyAllToRight"><div class="pm-left"><span style="color: var(--teal); font-weight: 600;">A → B</span><span>全部采用左侧到右侧</span></div></div>
+                <div class="pm-item" id="applyAllToLeft"><div class="pm-left"><span style="color: var(--sky); font-weight: 600;">B → A</span><span>全部采用右侧到左侧</span></div></div>
+                <div class="pm-sep"></div>
+                <div class="pm-item" onclick="showToast('已复制 Unified Diff Patch 到剪贴板')"><div class="pm-left"><span>复制 Unified Diff Patch</span></div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 36px Dual Source Header: Strictly 1fr | 46px Seam | 1fr -->
+        <div class="source-bar" id="sourceBarSplit">
+          <div class="source-side left" id="leftSourceSide">
+            <div class="source-info">
+              <span class="side-tag base">A · 基准</span>
+              <svg class="ic ic-xs" style="color: var(--sky);" viewBox="0 0 24 24"><rect width="20" height="8" x="2" y="2" rx="2"/><rect width="20" height="8" x="2" y="14" rx="2"/></svg>
+              <span class="source-host" id="leftHost">prod-web-01</span>
+              <span class="source-addr" id="leftAddr">root@10.0.1.12</span>
+              <span style="color: var(--border);">|</span>
+              <span class="source-path" title="点击复制路径" onclick="showToast('已复制路径：/etc/nginx/nginx.conf')">/etc/nginx/nginx.conf</span>
+              <span class="dirty-pill" id="leftDirtyBadge" style="display: none;">● 未保存</span>
+            </div>
+            <div class="source-meta" id="leftActionsNormal">
+              <span id="leftMeta">4.2 KB · 10:24</span>
+              <button class="btn-xs" title="在内置编辑器打开左侧" onclick="showToast('已在 SftpEditorPanel 打开 prod-web-01:/etc/nginx/nginx.conf')">
+                <svg class="ic ic-xs" style="color: var(--sky);" viewBox="0 0 24 24"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>
+              </button>
+              <button class="btn-xs" onclick="switchScene('entry-dialog')">更换</button>
+            </div>
+            <div class="source-meta" id="leftActionsDirty" style="display: none;">
+              <button class="btn-xs" onclick="revertSide('left')">还原</button>
+              <button class="btn-xs primary" onclick="saveSide('left')">保存左侧</button>
+            </div>
+          </div>
+
+          <!-- Center Seam Header Cell (aligned flush with 46px seam column below!) -->
+          <div class="source-seam-head">
+            <button class="swap-btn" id="swapBtn" title="交换左右两侧对比位置">
+              <svg class="ic ic-xs" viewBox="0 0 24 24"><path d="m16 3 4 4-4 4"/><path d="M20 7H4"/><path d="m8 21-4-4 4-4"/><path d="M4 17h16"/></svg>
+            </button>
+          </div>
+
+          <div class="source-side right" id="rightSourceSide">
+            <div class="source-info">
+              <span class="side-tag target">B · 目标</span>
+              <svg class="ic ic-xs" style="color: var(--teal);" viewBox="0 0 24 24"><rect width="20" height="8" x="2" y="2" rx="2"/><rect width="20" height="8" x="2" y="14" rx="2"/></svg>
+              <span class="source-host" id="rightHost">staging-web-01</span>
+              <span class="source-addr" id="rightAddr">root@10.0.2.18</span>
+              <span style="color: var(--border);">|</span>
+              <span class="source-path" title="点击复制路径" onclick="showToast('已复制路径：/etc/nginx/nginx.conf')">/etc/nginx/nginx.conf</span>
+              <span class="dirty-pill" id="rightDirtyBadge" style="display: none;">● 未保存</span>
+            </div>
+            <div class="source-meta" id="rightActionsNormal">
+              <span id="rightMeta">4.5 KB · 14:08</span>
+              <button class="btn-xs" title="在内置编辑器打开右侧" onclick="showToast('已在 SftpEditorPanel 打开 staging-web-01:/etc/nginx/nginx.conf')">
+                <svg class="ic ic-xs" style="color: var(--sky);" viewBox="0 0 24 24"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>
+              </button>
+              <button class="btn-xs" onclick="switchScene('entry-dialog')">更换</button>
+            </div>
+            <div class="source-meta" id="rightActionsDirty" style="display: none;">
+              <button class="btn-xs" onclick="revertSide('right')">还原</button>
+              <button class="btn-xs primary" onclick="saveSide('right')">保存右侧</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 36px Unified Source Header -->
+        <div class="source-bar unified" id="sourceBarUnified" style="display: none;">
+          <div class="unified-pair">
+            <span class="side-tag base">A</span>
+            <span class="source-host" id="uniLeftHost">prod-web-01</span>
+            <span class="source-path">/etc/nginx/nginx.conf</span>
+            <span class="dirty-pill" id="uniLeftDirty" style="display: none;">● 未保存</span>
+            <span style="color: var(--teal); font-weight: 700;">↔</span>
+            <span class="side-tag target">B</span>
+            <span class="source-host" id="uniRightHost">staging-web-01</span>
+            <span class="source-path">/etc/nginx/nginx.conf</span>
+            <span class="dirty-pill" id="uniRightDirty" style="display: none;">● 未保存</span>
+          </div>
+          <div class="source-meta">
+            <button class="btn-xs primary" id="uniSaveLeft" style="display: none;" onclick="saveSide('left')">保存左侧</button>
+            <button class="btn-xs primary" id="uniSaveRight" style="display: none;" onclick="saveSide('right')">保存右侧</button>
+            <button class="btn-xs" onclick="toggleSwap()">⇄ 交换</button>
+          </div>
+        </div>
+
+        <!-- Merged Banner -->
+        <div class="merged-banner" id="mergedBanner">
+          <div class="tb-group">
+            <svg class="ic" style="color: var(--teal);" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>
+            <strong>所有差异块均已合入，两侧内容现在完全一致。</strong>
+            <span style="color: var(--fg-muted);" id="mergedHint">请点击上方高亮侧的「保存」写回远端，或按 ⌘Z 撤销。</span>
+          </div>
+          <div class="tb-group">
+            <button class="btn-xs outline" onclick="undo()">↶ 撤销一步</button>
+            <button class="btn-xs outline" onclick="resetDemo()">重置演示</button>
+          </div>
+        </div>
+
+        <!-- gpui-kit Diff Component Surface -->
+        <div class="diff-viewport" id="diffViewport"></div>
+
+        <!-- Bottom Status Bar -->
+        <div class="status-bar">
+          <div class="status-left">
+            <span class="status-item">
+              <span class="dock-tab-dot" style="background: var(--teal);"></span>
+              <span>SFTP ↔ SFTP 跨主机对比</span>
+            </span>
+            <span>行尾符：LF / LF</span>
+            <span style="color: var(--fg-muted);">中缝点击 → / ← / ✕ 逐块合入（内存暂存，点保存写回远端）</span>
+          </div>
+          <div class="status-right">
+            <span>⌘Z 撤销 · F7 下一处变更</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Right Session Activity Bar -->
+      <div class="right-activity-bar">
+        <div class="right-pill" title="资源监控"><svg class="ic" viewBox="0 0 24 24"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg></div>
+        <div class="right-pill" title="端口转发"><svg class="ic" viewBox="0 0 24 24"><circle cx="6" cy="19" r="3"/><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"/><circle cx="18" cy="5" r="3"/></svg></div>
+        <div class="right-pill" title="命令历史"><svg class="ic" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg></div>
+        <div class="right-pill" title="智能助手"><svg class="ic" viewBox="0 0 24 24"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/></svg></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ==================== SCENE 2: SFTP Entry + FileCompareDialog ==================== -->
+<section class="scene" id="scene-entry-dialog">
+  <div class="scene-caption">
+    <div><strong>入口设计 & FileCompareDialog（500px，与 RemoteCopyDialog 同构）</strong> — 左侧可见 SFTP 双栏右键菜单新增项与「已设基准」轻提示条；右侧为弹出的目标选择框，可点击三个 Tab 切换对比模式。</div>
+    <div>支持 0 弹窗直达：多选 2 文件右键对比 / 同名文件一键对比</div>
+  </div>
+
+  <div class="app-window">
+    <div class="titlebar">
+      <div class="traffic-lights"><span class="tl tl-red"></span><span class="tl tl-yellow"></span><span class="tl tl-green"></span></div>
+      <div class="command-bar">
+        <div class="command-search"><div class="command-search-left"><svg class="ic ic-xs" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg><span>搜索主机、命令或操作…</span></div><span class="kbd">⌘K</span></div>
+        <div class="command-divider"></div>
+        <div class="command-shell"><svg class="ic" viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/></svg></div>
+      </div>
+      <div class="titlebar-right"><span>WinSSH Pro</span></div>
+    </div>
+
+    <div class="app-body">
+      <div class="activity-bar">
+        <div class="activity-pill active"><svg class="ic ic-lg" viewBox="0 0 24 24"><rect width="20" height="8" x="2" y="2" rx="2"/><rect width="20" height="8" x="2" y="14" rx="2"/></svg></div>
+        <div class="activity-pill"><svg class="ic ic-lg" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/></svg></div>
+      </div>
+
+      <div class="dock-area">
+        <div class="dock-tabs">
+          <div class="dock-tab active"><span class="dock-tab-dot" style="background: var(--green);"></span><span class="dock-tab-label">prod-web-01</span><span class="dock-tab-close">×</span></div>
+          <div class="dock-tab"><span class="dock-tab-dot" style="background: var(--green);"></span><span class="dock-tab-label">staging-web-01</span><span class="dock-tab-close">×</span></div>
+        </div>
+
+        <div class="sftp-demo-layout">
+          <div class="terminal-stub">
+            <div><span class="term-prompt">root@prod-web-01:/etc/nginx#</span> nginx -t</div>
+            <div>nginx: the configuration file /etc/nginx/nginx.conf syntax is ok</div>
+            <div>nginx: configuration file /etc/nginx/nginx.conf test is successful</div>
+            <div><span class="term-prompt">root@prod-web-01:/etc/nginx#</span> ls -la</div>
+            <div style="color: var(--fg-muted);">-rw-r--r-- 1 root root 4280 Dec 21 10:24 nginx.conf</div>
+          </div>
+
+          <div class="sftp-panel">
+            <div class="sftp-nav">
+              <div class="tb-group">
+                <span style="padding: 1px 6px; border-radius: 4px; background: rgba(67,193,160,0.14); color: var(--teal); font-weight: 600; font-size: 10.5px;">SFTP</span>
+                <span style="font-weight: 600;">prod-web-01</span>
+                <span style="color: var(--fg-idle); font-family: var(--font-mono);">/etc/nginx</span>
+              </div>
+              <div class="tb-group"><span class="btn-xs outline">双栏</span><span class="btn-xs">显示隐藏文件</span></div>
+            </div>
+
+            <div class="sftp-baseline-banner">
+              <div class="tb-group">
+                <svg class="ic ic-xs" style="color: var(--teal);" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M9 10h6"/><path d="M12 7v6"/><path d="M9 17h6"/></svg>
+                <span>已选对比基准：</span>
+                <strong style="font-family: var(--font-mono); font-size: 11px;">prod-web-01:/etc/nginx/nginx.conf</strong>
+                <span style="color: var(--fg-muted);">— 在任意会话或目录右键另一文件即可「与已选基准对比」</span>
+              </div>
+              <button class="btn-xs" onclick="showToast('已清除对比基准')">清除</button>
+            </div>
+
+            <div class="sftp-panes">
+              <div class="sftp-pane local">
+                <div class="pane-header"><div class="tb-group"><span>本地 · ~/ops/nginx</span></div><span>4 项</span></div>
+                <div class="file-table">
+                  <div class="ft-head"><span>名称</span><span>大小</span><span>修改时间</span></div>
+                  <div class="ft-row"><span class="ft-name">📁 conf.d</span><span class="ft-muted">—</span><span class="ft-muted">12-20 18:10</span></div>
+                  <div class="ft-row"><span class="ft-name">📄 nginx.conf</span><span class="ft-muted">4.1 KB</span><span class="ft-muted">12-21 09:42</span></div>
+                  <div class="ft-row"><span class="ft-name">📄 proxy_params</span><span class="ft-muted">612 B</span><span class="ft-muted">11-05 14:20</span></div>
+                </div>
+              </div>
+              <div class="sftp-pane remote">
+                <div class="pane-header"><div class="tb-group"><span>远端 · /etc/nginx</span></div><span>5 项</span></div>
+                <div class="file-table">
+                  <div class="ft-head"><span>名称</span><span>大小</span><span>权限</span><span>修改时间</span></div>
+                  <div class="ft-row"><span class="ft-name">📁 conf.d</span><span class="ft-muted">—</span><span class="ft-muted">0755</span><span class="ft-muted">12-21 10:20</span></div>
+                  <div class="ft-row selected"><span class="ft-name">📄 nginx.conf</span><span class="ft-muted">4.2 KB</span><span class="ft-muted">0644</span><span class="ft-muted">12-21 10:24</span></div>
+                  <div class="ft-row"><span class="ft-name">📄 nginx.conf.bak</span><span class="ft-muted">3.9 KB</span><span class="ft-muted">0644</span><span class="ft-muted">12-18 22:15</span></div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="context-menu">
+            <div class="cm-item"><div class="cm-left"><span style="color: var(--sky);">✎</span><span>编辑</span></div></div>
+            <div class="cm-item"><div class="cm-left"><span style="color: var(--teal);">↓</span><span>下载</span></div></div>
+            <div class="pm-sep"></div>
+            <div class="cm-item new-feature"><div class="cm-left"><span style="color: var(--teal);">⇄</span><span>对比差异…</span></div><span class="cm-badge">新增</span></div>
+            <div class="cm-item new-feature"><div class="cm-left"><span style="color: var(--teal);">◫</span><span>与本地同名文件对比</span></div><span class="cm-badge">直达</span></div>
+            <div class="cm-item new-feature"><div class="cm-left"><span style="color: var(--sky);">◎</span><span>设为对比基准</span></div><span class="cm-badge">跨会话</span></div>
+            <div class="pm-sep"></div>
+            <div class="cm-item"><div class="cm-left"><span style="color: var(--teal);">⇄</span><span>复制到其他会话…</span></div></div>
+            <div class="cm-item"><div class="cm-left"><span style="color: var(--fg-idle);">⎘</span><span>复制路径</span></div></div>
+            <div class="pm-sep"></div>
+            <div class="cm-item"><div class="cm-left" style="color: var(--danger);"><span>🗑</span><span>删除</span></div></div>
+          </div>
+
+          <div class="dialog-overlay">
+            <div class="dialog-card">
+              <div class="dialog-header">
+                <div class="dialog-title-wrap">
+                  <div class="dialog-icon-box">
+                    <svg class="ic" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M9 10h6"/><path d="M12 7v6"/><path d="M9 17h6"/></svg>
+                  </div>
+                  <div>
+                    <div class="dialog-title">文件差异对比</div>
+                    <div class="dialog-sub">选择右侧目标文件，在新标签页中并排查看并中缝按块合并</div>
+                  </div>
+                </div>
+                <span style="color: var(--fg-idle); cursor: pointer;">✕</span>
+              </div>
+
+              <div class="dialog-body">
+                <div class="field-group">
+                  <span class="field-label">左侧基准文件 (A)</span>
+                  <div class="source-preview-box">
+                    <div class="tb-group">
+                      <svg class="ic ic-xs" style="color: var(--sky);" viewBox="0 0 24 24"><rect width="20" height="8" x="2" y="2" rx="2"/><rect width="20" height="8" x="2" y="14" rx="2"/></svg>
+                      <strong>prod-web-01</strong>
+                      <span style="color: var(--fg-muted); font-family: var(--font-mono); font-size: 11.5px;">/etc/nginx/nginx.conf</span>
+                    </div>
+                    <span style="font-size: 11px; color: var(--fg-idle);">4.2 KB</span>
+                  </div>
+                </div>
+
+                <div class="field-group">
+                  <span class="field-label">右侧对比目标 (B)</span>
+                  <div class="mode-tabs" id="dialogModeTabs">
+                    <button class="mode-tab active" data-dmode="session">另一台已连接会话</button>
+                    <button class="mode-tab" data-dmode="samehost">同主机其他文件</button>
+                    <button class="mode-tab" data-dmode="local">本地文件</button>
+                  </div>
+                </div>
+
+                <div id="dialogFormArea">
+                  <div class="field-group" style="margin-bottom: 11px;">
+                    <span class="field-label">目标会话（仅列出当前已连接的文件会话）</span>
+                    <div class="fake-select">
+                      <div class="tb-group">
+                        <span class="dock-tab-dot" style="background: var(--green);"></span>
+                        <span>staging-web-01</span>
+                        <span style="color: var(--fg-idle); font-family: var(--font-mono); font-size: 11px;">root@10.0.2.18</span>
+                      </div>
+                      <span style="color: var(--fg-idle);">▾</span>
+                    </div>
+                  </div>
+                  <div class="field-group">
+                    <span class="field-label">目标文件路径</span>
+                    <div class="fake-input">
+                      <span>/etc/nginx/nginx.conf</span>
+                      <span style="font-size: 10.5px; color: var(--teal); font-family: var(--font-sans);">已自动填充同名路径</span>
+                    </div>
+                    <span class="field-hint">默认预填与左侧相同的绝对路径，方便对比集群同名配置。</span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="dialog-footer">
+                <button class="btn-md" onclick="switchScene('diff-main')">取消</button>
+                <button class="btn-md primary" onclick="switchScene('diff-main'); showToast('已打开跨主机差异对比标签页')"><span>开始对比</span></button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ==================== SCENE 3: Editor Unsaved Changes Diff ==================== -->
+<section class="scene" id="scene-editor-diff">
+  <div class="scene-caption">
+    <div><strong>编辑器内「未保存改动审阅」模式</strong> — 同样使用中缝列：点击中缝 <span style="color: var(--teal); font-weight: 700;">→</span> 即可单独将右侧某块未保存误改还原回远端原版！</div>
+    <div>零额外网络请求：左侧直接复用编辑器加载时缓存的 <code>bytes</code> 快照</div>
+  </div>
+
+  <div class="app-window" style="height: 620px;">
+    <div class="titlebar">
+      <div class="traffic-lights"><span class="tl tl-red"></span><span class="tl tl-yellow"></span><span class="tl tl-green"></span></div>
+      <div class="command-bar">
+        <div class="command-search"><div class="command-search-left"><span>搜索主机、命令或操作…</span></div><span class="kbd">⌘K</span></div>
+        <div class="command-divider"></div>
+        <div class="command-shell"><svg class="ic" viewBox="0 0 24 24"><polyline points="4 17 10 11 4 5"/><line x1="12" x2="20" y1="19" y2="19"/></svg></div>
+      </div>
+      <div class="titlebar-right"><span>WinSSH Pro</span></div>
+    </div>
+
+    <div class="app-body">
+      <div class="activity-bar">
+        <div class="activity-pill active"><svg class="ic ic-lg" viewBox="0 0 24 24"><rect width="20" height="8" x="2" y="2" rx="2"/><rect width="20" height="8" x="2" y="14" rx="2"/></svg></div>
+      </div>
+
+      <div class="dock-area">
+        <div class="dock-tabs">
+          <div class="dock-tab"><span class="dock-tab-dot" style="background: var(--green);"></span><span>prod-web-01</span><span class="dock-tab-close">×</span></div>
+          <div class="dock-tab active">
+            <svg class="ic" style="color: var(--sky);" viewBox="0 0 24 24"><path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/></svg>
+            <span>docker-compose.yml</span>
+            <span class="dock-tab-dot" style="background: var(--amber);"></span>
+            <span class="dock-tab-close">×</span>
+          </div>
+        </div>
+
+        <div class="diff-toolbar">
+          <div class="tb-group">
+            <svg class="ic ic-xs" style="color: var(--sky);" viewBox="0 0 24 24"><rect width="20" height="8" x="2" y="2" rx="2"/><rect width="20" height="8" x="2" y="14" rx="2"/></svg>
+            <strong style="color: var(--fg);">prod-web-01</strong>
+            <span style="font-family: var(--font-mono);">root@10.0.1.12</span>
+            <span style="color: var(--border);">|</span>
+            <span style="font-family: var(--font-mono); color: var(--fg-muted);">/opt/app/docker-compose.yml</span>
+            <span class="lang-badge">yaml</span>
+            <span style="color: var(--amber); font-size: 11px;">● 未保存改动 (+3 −2)</span>
+          </div>
+          <div class="tb-group">
+            <button class="btn-xs teal-outline" onclick="showToast('切换回代码编辑模式')">返回编辑</button>
+            <button class="btn-xs primary" onclick="showToast('已确认改动并保存至 prod-web-01')">保存 (⌘S)</button>
+          </div>
+        </div>
+
+        <div class="source-bar">
+          <div class="source-side left">
+            <div class="source-info"><span class="side-tag base">远端原版</span><span style="color: var(--fg-muted);">上次加载快照（14:02）</span></div>
+            <span class="source-meta">只读基准</span>
+          </div>
+          <div class="source-seam-head"><span style="font-size: 10px; color: var(--fg-idle);">还原</span></div>
+          <div class="source-side right dirty">
+            <div class="source-info"><span class="side-tag target">本地草稿</span><span style="color: var(--amber);">当前编辑器未保存内容</span></div>
+            <span class="source-meta">确认后点击右上角保存</span>
+          </div>
+        </div>
+
+        <div class="diff-viewport">
+          <div class="diff-hunk">
+            <div class="hunk-meta"><span class="hunk-range">@@ -12,9 +12,10 @@</span><span>services.api</span></div>
+            <div class="hunk-expand-btns"><button class="expand-btn">展开上方 11 行</button></div>
+          </div>
+          <div class="split-row">
+            <div class="split-cell"><span class="gutter-num">12</span><span class="gutter-sign"></span><span class="code-line">  <span class="kw">api</span>:</span></div>
+            <div class="seam-cell"></div>
+            <div class="split-cell"><span class="gutter-num">12</span><span class="gutter-sign"></span><span class="code-line">  <span class="kw">api</span>:</span></div>
+          </div>
+          <div class="split-row">
+            <div class="split-cell del"><span class="gutter-num">13</span><span class="gutter-sign sign-del">−</span><span class="code-line">    <span class="kw">image</span>: <span class="str">registry.internal/api:<span class="hl-del">v2.4.1</span></span></span></div>
+            <div class="seam-cell changed"><button class="seam-btn to-right" title="将右侧此行还原回远端原版 v2.4.1" onclick="showToast('已将第 13 行还原为远端原版 v2.4.1')">→</button></div>
+            <div class="split-cell add"><span class="gutter-num">13</span><span class="gutter-sign sign-add">+</span><span class="code-line">    <span class="kw">image</span>: <span class="str">registry.internal/api:<span class="hl-add">v2.5.0</span></span></span></div>
+          </div>
+          <div class="split-row">
+            <div class="split-cell"><span class="gutter-num">14</span><span class="gutter-sign"></span><span class="code-line">    <span class="kw">restart</span>: <span class="str">unless-stopped</span></span></div>
+            <div class="seam-cell"></div>
+            <div class="split-cell"><span class="gutter-num">14</span><span class="gutter-sign"></span><span class="code-line">    <span class="kw">restart</span>: <span class="str">unless-stopped</span></span></div>
+          </div>
+          <div class="split-row">
+            <div class="split-cell del"><span class="gutter-num">15</span><span class="gutter-sign sign-del">−</span><span class="code-line">    <span class="kw">mem_limit</span>: <span class="num"><span class="hl-del">1g</span></span></span></div>
+            <div class="seam-cell changed"><button class="seam-btn to-right" title="将右侧资源配置还原回远端原版" onclick="showToast('已还原 mem_limit / cpus 修改')">→</button></div>
+            <div class="split-cell add"><span class="gutter-num">15</span><span class="gutter-sign sign-add">+</span><span class="code-line">    <span class="kw">mem_limit</span>: <span class="num"><span class="hl-add">2g</span></span></span></div>
+          </div>
+          <div class="split-row">
+            <div class="split-cell empty"><span class="gutter-num"></span><span class="gutter-sign"></span><span class="code-line"></span></div>
+            <div class="seam-cell changed changed-bar-mid"></div>
+            <div class="split-cell add"><span class="gutter-num">16</span><span class="gutter-sign sign-add">+</span><span class="code-line">    <span class="kw">cpus</span>: <span class="num">2.0</span></span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ==================== SCENE 4: Edge States ==================== -->
+<section class="scene" id="scene-edge-states">
+  <div class="scene-caption">
+    <div><strong>边界状态与异常兜底</strong> — 覆盖「内容完全一致」「二进制文件哈希比对」「单侧读取/编码失败」，均与 WinSSH Pro 既有视觉语言一致。</div>
+    <div>均保留顶部工具栏与来源栏，可随时换编码 / 重载 / 更换目标</div>
+  </div>
+
+  <div class="states-grid">
+    <div class="state-card">
+      <div class="state-card-head"><span>状态 A · 两份文件完全一致</span><span style="color: var(--diff-add); font-size: 11px;">0 处差异</span></div>
+      <div class="state-card-body">
+        <div class="state-circle" style="background: rgba(74, 222, 128, 0.14); color: var(--diff-add);"><svg class="ic ic-lg" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg></div>
+        <div style="font-size: 14px; font-weight: 600;">文件内容完全一致</div>
+        <div style="font-size: 12px; color: var(--fg-muted); line-height: 1.55;"><code>prod-web-01</code> 与 <code>staging-web-01</code> 上的 <code>/etc/nginx/nginx.conf</code> 逐字节相同，无需同步。</div>
+        <div class="hash-box">
+          <div class="hash-row"><span style="color: var(--fg-idle);">文件大小</span><span>4,280 字节 (4.2 KB)</span></div>
+          <div class="hash-row"><span style="color: var(--fg-idle);">SHA-256</span><span style="color: var(--teal);">9f86d081…4e2b91a0</span></div>
+          <div class="hash-row"><span style="color: var(--fg-idle);">行尾符</span><span>LF / LF</span></div>
+        </div>
+        <div class="tb-group" style="margin-top: 8px;">
+          <button class="btn-md" onclick="showToast('调用 DiffFile::unchanged 渲染只读原文')">查看完整原文</button>
+          <button class="btn-md" onclick="showToast('重新从两侧拉取对比')">重新检查</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="state-card">
+      <div class="state-card-head"><span>状态 B · 二进制文件对比</span><span style="color: var(--amber); font-size: 11px;">Binary</span></div>
+      <div class="state-card-body">
+        <div class="state-circle" style="background: rgba(217, 160, 60, 0.15); color: var(--amber);"><svg class="ic ic-lg" viewBox="0 0 24 24"><rect width="14" height="14" x="5" y="5" rx="2"/><path d="M9 9h.01"/><path d="M15 9h.01"/><path d="M9 15h6"/></svg></div>
+        <div style="font-size: 14px; font-weight: 600;">二进制文件不同</div>
+        <div style="font-size: 12px; color: var(--fg-muted); line-height: 1.55;">检测到 NUL 字节，不支持逐行文本差异；已为您比对大小与 SHA-256 摘要。</div>
+        <div class="hash-box">
+          <div class="hash-row"><span style="color: var(--diff-del);">A · prod-web-01</span><span>1.82 MB</span></div>
+          <div class="hash-row"><span style="color: var(--fg-idle);">SHA-256</span><span>a3f190c2…8810de4b</span></div>
+          <div class="pm-sep"></div>
+          <div class="hash-row"><span style="color: var(--diff-add);">B · staging-web-01</span><span>1.86 MB (+41 KB)</span></div>
+          <div class="hash-row"><span style="color: var(--fg-idle);">SHA-256</span><span style="color: var(--amber);">7c02be99…1144fa21</span></div>
+        </div>
+        <div class="tb-group" style="margin-top: 8px;"><button class="btn-md" onclick="showToast('确认覆盖同步二进制文件')">用 A 覆盖 B</button></div>
+      </div>
+    </div>
+
+    <div class="state-card">
+      <div class="state-card-head"><span>状态 C · 读取 / 编码失败</span><span style="color: var(--danger); font-size: 11px;">Error</span></div>
+      <div class="state-card-body" style="justify-content: flex-start; padding-top: 16px;">
+        <div class="error-banner">
+          <span>▲</span>
+          <div><strong>右侧文件无法按 UTF-8 解码</strong><br /><span style="opacity: 0.9;">staging-web-01:/opt/legacy/app.ini 包含非 UTF-8 字节序列。已保留原始字节，切换编码即可重试。</span></div>
+        </div>
+        <div class="hash-box" style="margin-top: 8px;">
+          <div class="hash-row"><span style="color: var(--diff-add);">● A · prod-web-01</span><span>已就绪 (UTF-8 · 3.1 KB)</span></div>
+          <div class="hash-row"><span style="color: var(--danger);">● B · staging-web-01</span><span>解码失败 (3.1 KB)</span></div>
+        </div>
+        <div class="tb-group" style="margin-top: auto;">
+          <button class="btn-md primary" onclick="showToast('已切换为 GBK 并重新解码对比')">切换编码为 GBK</button>
+          <button class="btn-md">重试读取</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<div class="toast" id="toast"></div>
+
+<script>
+  const SECTIONS = [
+    {
+      id: 'sec-1',
+      header: '@@ -1,5 +1,6 @@  main',
+      collapsedAbove: 0,
+      items: [
+        { kind: 'ctx', html: '<span class="kw">worker_processes</span> <span class="str">auto</span>;' },
+        {
+          kind: 'change',
+          changeId: 'c1',
+          title: 'worker_connections 并发数',
+          left: [{ raw: '<span class="kw">worker_connections</span> <span class="num">4096</span>;', hl: '<span class="kw">worker_connections</span> <span class="num"><span class="hl-del">4096</span></span>;' }],
+          right: [{ raw: '<span class="kw">worker_connections</span> <span class="num">8192</span>;', hl: '<span class="kw">worker_connections</span> <span class="num"><span class="hl-add">8192</span></span>;' }]
+        },
+        { kind: 'ctx', html: '<span class="kw">error_log</span> /var/log/nginx/error.log <span class="str">warn</span>;' },
+        {
+          kind: 'change',
+          changeId: 'c2',
+          title: 'worker_rlimit_nofile（纯新增）',
+          left: [],
+          right: [{ raw: '<span class="kw">worker_rlimit_nofile</span> <span class="num">65535</span>;', hl: '<span class="kw">worker_rlimit_nofile</span> <span class="num">65535</span>;' }]
+        },
+        { kind: 'ctx', html: '<span class="kw">pid</span> /run/nginx.pid;' }
+      ]
+    },
+    {
+      id: 'sec-2',
+      header: '@@ -28,5 +29,7 @@  http { upstream api_backend }',
+      collapsedAbove: 23,
+      expandedLines: [
+        '    <span class="kw">sendfile</span>        <span class="str">on</span>;',
+        '    <span class="kw">tcp_nopush</span>      <span class="str">on</span>;',
+        '    <span class="kw">keepalive_timeout</span> <span class="num">65</span>;',
+        '    <span class="kw">gzip</span>            <span class="str">on</span>;'
+      ],
+      items: [
+        { kind: 'ctx', html: '    <span class="kw">upstream</span> api_backend {' },
+        {
+          kind: 'change',
+          changeId: 'c3',
+          title: 'upstream 节点列表与 keepalive',
+          left: [
+            { raw: '        <span class="kw">server</span> 10.0.1.21:<span class="num">8080</span> <span class="kw">weight</span>=<span class="num">3</span> <span class="kw">max_fails</span>=<span class="num">3</span>;',
+              hl: '        <span class="kw">server</span> 10.0.1.21:<span class="num">8080</span> <span class="kw">weight</span>=<span class="num"><span class="hl-del">3</span></span> <span class="kw">max_fails</span>=<span class="num">3</span>;' },
+            { raw: '        <span class="kw">server</span> 10.0.1.22:<span class="num">8080</span> <span class="kw">backup</span>;',
+              hl: '        <span class="kw">server</span> 10.0.1.22:<span class="num">8080</span> <span class="kw">backup</span>;' }
+          ],
+          right: [
+            { raw: '        <span class="kw">server</span> 10.0.1.21:<span class="num">8080</span> <span class="kw">weight</span>=<span class="num">5</span> <span class="kw">max_fails</span>=<span class="num">3</span>;',
+              hl: '        <span class="kw">server</span> 10.0.1.21:<span class="num">8080</span> <span class="kw">weight</span>=<span class="num"><span class="hl-add">5</span></span> <span class="kw">max_fails</span>=<span class="num">3</span>;' },
+            { raw: '        <span class="kw">server</span> 10.0.2.22:<span class="num">8080</span> <span class="kw">weight</span>=<span class="num">5</span> <span class="kw">max_fails</span>=<span class="num">3</span>;',
+              hl: '        <span class="kw">server</span> 10.0.2.22:<span class="num">8080</span> <span class="kw">weight</span>=<span class="num">5</span> <span class="kw">max_fails</span>=<span class="num">3</span>;' },
+            { raw: '        <span class="kw">server</span> 10.0.2.23:<span class="num">8080</span> <span class="kw">weight</span>=<span class="num">2</span> <span class="kw">backup</span>;',
+              hl: '        <span class="kw">server</span> 10.0.2.23:<span class="num">8080</span> <span class="kw">weight</span>=<span class="num">2</span> <span class="kw">backup</span>;' },
+            { raw: '        <span class="kw">keepalive</span> <span class="num">64</span>;',
+              hl: '        <span class="kw">keepalive</span> <span class="num">64</span>;' }
+          ]
+        },
+        { kind: 'ctx', html: '    }' }
+      ]
+    },
+    {
+      id: 'sec-3',
+      header: '@@ -64,6 +67,8 @@  server { location /api/ }',
+      collapsedAbove: 32,
+      expandedLines: [
+        '        <span class="kw">ssl_protocols</span> TLSv1.2 TLSv1.3;',
+        '        <span class="kw">ssl_prefer_server_ciphers</span> <span class="str">on</span>;',
+        '        <span class="cmt"># API reverse proxy routing</span>'
+      ],
+      items: [
+        { kind: 'ctx', html: '        <span class="kw">location</span> <span class="str">/api/</span> {' },
+        { kind: 'ctx', html: '            <span class="kw">proxy_pass</span> http://api_backend;' },
+        {
+          kind: 'change',
+          changeId: 'c4',
+          title: 'proxy 超时与 HTTP/1.1 透传头',
+          left: [
+            { raw: '            <span class="kw">proxy_read_timeout</span> <span class="num">30s</span>;',
+              hl: '            <span class="kw">proxy_read_timeout</span> <span class="num"><span class="hl-del">30s</span></span>;' },
+            { raw: '            <span class="kw">proxy_set_header</span> X-Env <span class="str">"production"</span>;',
+              hl: '            <span class="kw">proxy_set_header</span> X-Env <span class="str">"<span class="hl-del">production</span>"</span>;' }
+          ],
+          right: [
+            { raw: '            <span class="kw">proxy_read_timeout</span> <span class="num">60s</span>;',
+              hl: '            <span class="kw">proxy_read_timeout</span> <span class="num"><span class="hl-add">60s</span></span>;' },
+            { raw: '            <span class="kw">proxy_set_header</span> X-Env <span class="str">"staging"</span>;',
+              hl: '            <span class="kw">proxy_set_header</span> X-Env <span class="str">"<span class="hl-add">staging</span>"</span>;' },
+            { raw: '            <span class="kw">proxy_http_version</span> <span class="num">1.1</span>;',
+              hl: '            <span class="kw">proxy_http_version</span> <span class="num">1.1</span>;' },
+            { raw: '            <span class="kw">proxy_set_header</span> Connection <span class="str">""</span>;',
+              hl: '            <span class="kw">proxy_set_header</span> Connection <span class="str">""</span>;' }
+          ]
+        },
+        { kind: 'ctx', html: '        }' },
+        { kind: 'ctx', html: '    }' }
+      ]
+    }
+  ];
+
+  let diffMode = 'split';
+  let swapped = false;
+  let activeChangeIdx = 0;
+  let expandedSections = new Set();
+  let lastMergedId = null;
+
+  let resolutions = { c1: 'diff', c2: 'diff', c3: 'diff', c4: 'diff' };
+  let dirtyA = false;
+  let dirtyB = false;
+  let undoStack = [];
+  let redoStack = [];
+
+  function snapshot() { return { resolutions: { ...resolutions }, dirtyA, dirtyB }; }
+  function pushUndo() { undoStack.push(snapshot()); redoStack = []; }
+  function activeChangeList() {
+    const ids = [];
+    SECTIONS.forEach(s => s.items.forEach(it => {
+      if (it.kind === 'change' && resolutions[it.changeId] === 'diff') ids.push(it.changeId);
+    }));
+    return ids;
+  }
+
+  function applyChange(changeId, visualDir) {
+    if (resolutions[changeId] !== 'diff') return;
+    pushUndo();
+    const takeLogical = !swapped
+      ? (visualDir === 'to-right' ? 'use-a' : 'use-b')
+      : (visualDir === 'to-right' ? 'use-b' : 'use-a');
+    resolutions[changeId] = takeLogical;
+    if (takeLogical === 'use-a') dirtyB = true;
+    else dirtyA = true;
+    lastMergedId = changeId;
+
+    const remaining = activeChangeList();
+    if (activeChangeIdx >= remaining.length) activeChangeIdx = Math.max(0, remaining.length - 1);
+
+    const targetHost = (visualDir === 'to-right')
+      ? (swapped ? 'prod-web-01' : 'staging-web-01')
+      : (swapped ? 'staging-web-01' : 'prod-web-01');
+    renderAll();
+    showToast(`已将该差异块应用至 ${targetHost}（内存暂存，点「保存」后写回远端）`);
+  }
+
+  function applyAll(visualDir) {
+    const remaining = activeChangeList();
+    if (!remaining.length) return;
+    pushUndo();
+    const takeLogical = !swapped
+      ? (visualDir === 'to-right' ? 'use-a' : 'use-b')
+      : (visualDir === 'to-right' ? 'use-b' : 'use-a');
+    remaining.forEach(id => { resolutions[id] = takeLogical; });
+    if (takeLogical === 'use-a') dirtyB = true;
+    else dirtyA = true;
+    lastMergedId = null;
+    activeChangeIdx = 0;
+    renderAll();
+    showToast(`已将全部 ${remaining.length} 处差异合入内存缓冲，点击「保存」写回远端`);
+  }
+
+  function undo() {
+    if (!undoStack.length) return;
+    redoStack.push(snapshot());
+    const prev = undoStack.pop();
+    resolutions = prev.resolutions; dirtyA = prev.dirtyA; dirtyB = prev.dirtyB;
+    lastMergedId = null;
+    renderAll();
+    showToast('已撤销上一次差异应用');
+  }
+  function redo() {
+    if (!redoStack.length) return;
+    undoStack.push(snapshot());
+    const next = redoStack.pop();
+    resolutions = next.resolutions; dirtyA = next.dirtyA; dirtyB = next.dirtyB;
+    lastMergedId = null;
+    renderAll();
+    showToast('已重做差异应用');
+  }
+
+  function saveSide(visualSide) {
+    const isLogicalA = (visualSide === 'left' && !swapped) || (visualSide === 'right' && swapped);
+    if (isLogicalA) dirtyA = false;
+    else dirtyB = false;
+    const host = isLogicalA ? 'prod-web-01' : 'staging-web-01';
+    if (visualSide === 'left') document.getElementById('leftMeta').textContent = '4.4 KB · 刚刚保存';
+    else document.getElementById('rightMeta').textContent = '4.4 KB · 刚刚保存';
+    renderAll();
+    showToast(`✓ 已写回 ${host}:/etc/nginx/nginx.conf`);
+  }
+
+  function revertSide(visualSide) {
+    const isLogicalA = (visualSide === 'left' && !swapped) || (visualSide === 'right' && swapped);
+    pushUndo();
+    const targetRes = isLogicalA ? 'use-b' : 'use-a';
+    Object.keys(resolutions).forEach(k => { if (resolutions[k] === targetRes) resolutions[k] = 'diff'; });
+    if (isLogicalA) dirtyA = false;
+    else dirtyB = false;
+    renderAll();
+    showToast(`已放弃 ${isLogicalA ? 'prod-web-01' : 'staging-web-01'} 的未保存合并更改`);
+  }
+
+  function resetDemo() {
+    resolutions = { c1: 'diff', c2: 'diff', c3: 'diff', c4: 'diff' };
+    dirtyA = false; dirtyB = false; undoStack = []; redoStack = [];
+    activeChangeIdx = 0; lastMergedId = null;
+    renderAll();
+    showToast('已重置对比演示状态');
+  }
+
+  function renderAll() {
+    const remaining = activeChangeList();
+    const activeId = remaining[activeChangeIdx] || null;
+    const leftDirty = swapped ? dirtyB : dirtyA;
+    const rightDirty = swapped ? dirtyA : dirtyB;
+
+    document.getElementById('tabDirtyDot').style.display = (dirtyA || dirtyB) ? 'inline-block' : 'none';
+    document.getElementById('leftSourceSide').classList.toggle('dirty', leftDirty);
+    document.getElementById('rightSourceSide').classList.toggle('dirty', rightDirty);
+    document.getElementById('leftDirtyBadge').style.display = leftDirty ? 'inline-flex' : 'none';
+    document.getElementById('rightDirtyBadge').style.display = rightDirty ? 'inline-flex' : 'none';
+    document.getElementById('leftActionsNormal').style.display = leftDirty ? 'none' : 'flex';
+    document.getElementById('leftActionsDirty').style.display = leftDirty ? 'flex' : 'none';
+    document.getElementById('rightActionsNormal').style.display = rightDirty ? 'none' : 'flex';
+    document.getElementById('rightActionsDirty').style.display = rightDirty ? 'flex' : 'none';
+
+    document.getElementById('uniLeftDirty').style.display = leftDirty ? 'inline-flex' : 'none';
+    document.getElementById('uniRightDirty').style.display = rightDirty ? 'inline-flex' : 'none';
+    document.getElementById('uniSaveLeft').style.display = leftDirty ? 'inline-flex' : 'none';
+    document.getElementById('uniSaveRight').style.display = rightDirty ? 'inline-flex' : 'none';
+
+    document.getElementById('undoBtn').disabled = undoStack.length === 0;
+    document.getElementById('redoBtn').disabled = redoStack.length === 0;
+    document.getElementById('prevHunkBtn').disabled = remaining.length === 0;
+    document.getElementById('nextHunkBtn').disabled = remaining.length === 0;
+
+    document.getElementById('mergedBanner').classList.toggle('show', remaining.length === 0);
+    if (remaining.length === 0) {
+      document.getElementById('mergedHint').textContent = (dirtyA || dirtyB)
+        ? '请点击上方高亮侧的「保存」写回远端，或按 ⌘Z 撤销。'
+        : '所有修改已写回远端，两份文件现已同步。';
+    }
+
+    let totalAdd = 0, totalDel = 0;
+    let lLine = 1, rLine = 1;
+    let html = '';
+
+    SECTIONS.forEach((sec, sIdx) => {
+      if (sIdx === 1) { lLine = 28; rLine = 29; }
+      if (sIdx === 2) { lLine = 64; rLine = 67; }
+
+      const isExp = expandedSections.has(sec.id);
+      if (sec.collapsedAbove > 0 && !isExp) {
+        html += `<div class="diff-hunk">
+          <div class="hunk-meta"><span class="hunk-range">${sec.header}</span><span>· 已折叠 ${sec.collapsedAbove} 行未变更代码</span></div>
+          <div class="hunk-expand-btns"><button class="expand-btn" onclick="toggleExpand('${sec.id}')">↕ 展开未变更上下文</button></div>
+        </div>`;
+      } else {
+        html += `<div class="diff-hunk">
+          <div class="hunk-meta"><span class="hunk-range">${sec.header}</span>${sec.collapsedAbove > 0 ? '<span style="color:var(--teal);">· 已展开部分上下文</span>' : ''}</div>
+          ${sec.collapsedAbove > 0 ? `<div class="hunk-expand-btns"><button class="expand-btn" onclick="toggleExpand('${sec.id}')">收起上下文</button></div>` : ''}
+        </div>`;
+        if (sec.expandedLines && isExp) {
+          sec.expandedLines.forEach((code, idx) => {
+            html += renderCtxRow(lLine - sec.expandedLines.length + idx, rLine - sec.expandedLines.length + idx, code, false);
+          });
+        }
+      }
+
+      sec.items.forEach(item => {
+        if (item.kind === 'ctx') {
+          html += renderCtxRow(lLine++, rLine++, item.html, false);
+          return;
+        }
+
+        const res = resolutions[item.changeId];
+        const flash = lastMergedId === item.changeId;
+        if (res === 'use-a' || res === 'use-b') {
+          const lines = (res === 'use-a') ? item.left : item.right;
+          lines.forEach(line => { html += renderCtxRow(lLine++, rLine++, line.raw, flash); });
+          return;
+        }
+
+        const leftLines = swapped ? item.right : item.left;
+        const rightLines = swapped ? item.left : item.right;
+        const isAct = item.changeId === activeId;
+        const cid = item.changeId;
+        const isPureAdd = leftLines.length === 0 && rightLines.length > 0;
+        const isPureDel = rightLines.length === 0 && leftLines.length > 0;
+
+        totalDel += leftLines.length;
+        totalAdd += rightLines.length;
+
+        if (diffMode === 'split') {
+          const maxLen = Math.max(leftLines.length, rightLines.length);
+          for (let i = 0; i < maxLen; i++) {
+            const L = leftLines[i];
+            const R = rightLines[i];
+
+            // Build the 46px Center Seam cell!
+            let seamHtml;
+            if (i === 0) {
+              const leftBtn = isPureAdd
+                ? `<button class="seam-btn remove-right" title="以左侧为空为准：从右侧移除此新增块 (A → B)" onclick="applyChange('${cid}','to-right')">✕</button>`
+                : `<button class="seam-btn to-right" title="将左侧此块应用到右侧 (A → B)：${item.title}" onclick="applyChange('${cid}','to-right')">→</button>`;
+              const rightBtn = isPureDel
+                ? `<button class="seam-btn remove-right" title="以右侧为空为准：从左侧移除此删除块 (B → A)" onclick="applyChange('${cid}','to-left')">✕</button>`
+                : `<button class="seam-btn to-left" title="将右侧此块应用到左侧 (B → A)：${item.title}" onclick="applyChange('${cid}','to-left')">←</button>`;
+              seamHtml = `<div class="seam-cell changed">${leftBtn}${rightBtn}</div>`;
+            } else {
+              seamHtml = `<div class="seam-cell changed changed-bar-mid"></div>`;
+            }
+
+            const leftCell = L
+              ? `<div class="split-cell del"><span class="gutter-num">${lLine++}</span><span class="gutter-sign sign-del">−</span><span class="code-line">${L.hl}</span></div>`
+              : `<div class="split-cell empty"><span class="gutter-num"></span><span class="gutter-sign"></span><span class="code-line"></span></div>`;
+            const rightCell = R
+              ? `<div class="split-cell add"><span class="gutter-num">${rLine++}</span><span class="gutter-sign sign-add">+</span><span class="code-line">${R.hl}</span></div>`
+              : `<div class="split-cell empty"><span class="gutter-num"></span><span class="gutter-sign"></span><span class="code-line"></span></div>`;
+
+            html += `<div class="split-row${isAct ? ' active-change' : ''}" data-cid="${cid}">${leftCell}${seamHtml}${rightCell}</div>`;
+          }
+        } else {
+          // Unified mode cleanly falls back to gutter_markers
+          leftLines.forEach((L, i) => {
+            const m = i === 0 ? `<button class="seam-btn to-right" title="采用左侧 (A → B)" onclick="applyChange('${cid}','to-right')">→</button>` : '';
+            html += `<div class="uni-row del${isAct ? ' active-change' : ''}"><span class="gutter-num">${lLine++}</span><span class="gutter-num"></span><span class="marker-lane">${m}</span><span class="gutter-sign sign-del">−</span><span class="code-line">${L.hl}</span></div>`;
+          });
+          rightLines.forEach((R, i) => {
+            const m = i === 0 ? `<button class="seam-btn to-left" title="采用右侧 (B → A)" onclick="applyChange('${cid}','to-left')">←</button>` : '';
+            html += `<div class="uni-row add${isAct ? ' active-change' : ''}"><span class="gutter-num"></span><span class="gutter-num">${rLine++}</span><span class="marker-lane">${m}</span><span class="gutter-sign sign-add">+</span><span class="code-line">${R.hl}</span></div>`;
+          });
+        }
+      });
+    });
+
+    document.getElementById('diffViewport').innerHTML = html;
+    document.getElementById('statAdd').textContent = `+${totalAdd}`;
+    document.getElementById('statDel').textContent = `−${totalDel}`;
+    document.getElementById('hunkCounter').textContent = remaining.length > 0
+      ? `第 ${activeChangeIdx + 1} / ${remaining.length} 处变更`
+      : '0 处变更 (已同步)';
+  }
+
+  function renderCtxRow(ln, rn, codeHtml, flash) {
+    const fl = flash ? ' just-merged' : '';
+    if (diffMode === 'split') {
+      return `<div class="split-row${fl}">
+        <div class="split-cell"><span class="gutter-num">${ln}</span><span class="gutter-sign"></span><span class="code-line">${codeHtml}</span></div>
+        <div class="seam-cell"></div>
+        <div class="split-cell"><span class="gutter-num">${rn}</span><span class="gutter-sign"></span><span class="code-line">${codeHtml}</span></div>
+      </div>`;
+    }
+    return `<div class="uni-row${fl}"><span class="gutter-num">${ln}</span><span class="gutter-num">${rn}</span><span class="marker-lane"></span><span class="gutter-sign"></span><span class="code-line">${codeHtml}</span></div>`;
+  }
+
+  function toggleExpand(secId) {
+    if (expandedSections.has(secId)) expandedSections.delete(secId);
+    else expandedSections.add(secId);
+    renderAll();
+  }
+
+  function toggleSwap() {
+    swapped = !swapped;
+    const L = swapped ? { host: 'staging-web-01', addr: 'root@10.0.2.18', meta: '4.5 KB · 14:08' }
+                      : { host: 'prod-web-01', addr: 'root@10.0.1.12', meta: '4.2 KB · 10:24' };
+    const R = swapped ? { host: 'prod-web-01', addr: 'root@10.0.1.12', meta: '4.2 KB · 10:24' }
+                      : { host: 'staging-web-01', addr: 'root@10.0.2.18', meta: '4.5 KB · 14:08' };
+    document.getElementById('leftHost').textContent = L.host;
+    document.getElementById('leftAddr').textContent = L.addr;
+    document.getElementById('leftMeta').textContent = L.meta;
+    document.getElementById('rightHost').textContent = R.host;
+    document.getElementById('rightAddr').textContent = R.addr;
+    document.getElementById('rightMeta').textContent = R.meta;
+    document.getElementById('uniLeftHost').textContent = L.host;
+    document.getElementById('uniRightHost').textContent = R.host;
+    renderAll();
+    showToast(`已交换左右位置：${L.host} ↔ ${R.host}`);
+  }
+
+  function switchScene(sceneId) {
+    document.querySelectorAll('.scene').forEach(s => s.classList.remove('active'));
+    document.getElementById('scene-' + sceneId).classList.add('active');
+    document.querySelectorAll('.review-tab').forEach(t => t.classList.toggle('active', t.dataset.scene === sceneId));
+  }
+  document.querySelectorAll('.review-tab').forEach(btn => btn.addEventListener('click', () => switchScene(btn.dataset.scene)));
+
+  document.getElementById('themeBtn').addEventListener('click', () => {
+    const html = document.documentElement;
+    const next = html.getAttribute('data-theme') === 'dark' ? 'light' : 'dark';
+    html.setAttribute('data-theme', next);
+    document.getElementById('themeLabel').textContent = next === 'dark' ? '深色主题 (Default Dark)' : '浅色主题 (Default Light)';
+  });
+
+  document.querySelectorAll('[data-diff-mode]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      diffMode = btn.dataset.diffMode;
+      document.querySelectorAll('[data-diff-mode]').forEach(b => b.classList.toggle('active', b === btn));
+      document.getElementById('sourceBarSplit').style.display = diffMode === 'split' ? 'grid' : 'none';
+      document.getElementById('sourceBarUnified').style.display = diffMode === 'unified' ? 'flex' : 'none';
+      renderAll();
+    });
+  });
+
+  document.getElementById('swapBtn').addEventListener('click', toggleSwap);
+  document.getElementById('undoBtn').addEventListener('click', undo);
+  document.getElementById('redoBtn').addEventListener('click', redo);
+  document.getElementById('resetDemoBtn').addEventListener('click', resetDemo);
+
+  document.getElementById('prevHunkBtn').addEventListener('click', () => {
+    const rem = activeChangeList(); if (!rem.length) return;
+    activeChangeIdx = (activeChangeIdx - 1 + rem.length) % rem.length;
+    renderAll();
+  });
+  document.getElementById('nextHunkBtn').addEventListener('click', () => {
+    const rem = activeChangeList(); if (!rem.length) return;
+    activeChangeIdx = (activeChangeIdx + 1) % rem.length;
+    renderAll();
+  });
+  document.getElementById('applyAllToRight').addEventListener('click', () => applyAll('to-right'));
+  document.getElementById('applyAllToLeft').addEventListener('click', () => applyAll('to-left'));
+
+  document.addEventListener('keydown', e => {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
+      e.preventDefault();
+      if (e.shiftKey) redo(); else undo();
+    } else if (e.key === 'F7') {
+      e.preventDefault();
+      const rem = activeChangeList(); if (!rem.length) return;
+      activeChangeIdx = e.shiftKey ? (activeChangeIdx - 1 + rem.length) % rem.length : (activeChangeIdx + 1) % rem.length;
+      renderAll();
+    }
+  });
+
+  function toggleMenu(menuId, e) {
+    e.stopPropagation();
+    const menu = document.getElementById(menuId);
+    const wasOpen = menu.classList.contains('open');
+    document.querySelectorAll('.popover-menu').forEach(m => m.classList.remove('open'));
+    if (!wasOpen) menu.classList.add('open');
+  }
+  document.getElementById('optionsBtn').addEventListener('click', e => toggleMenu('optionsMenu', e));
+  document.getElementById('syncBtn').addEventListener('click', e => toggleMenu('syncMenu', e));
+  document.addEventListener('click', () => document.querySelectorAll('.popover-menu').forEach(m => m.classList.remove('open')));
+
+  document.querySelector('[data-opt="wrap"]').addEventListener('click', () => {
+    const vp = document.getElementById('diffViewport'); vp.classList.toggle('wrap');
+    document.getElementById('chk-wrap').textContent = vp.classList.contains('wrap') ? '✓' : '';
+  });
+  document.querySelector('[data-opt="nums"]').addEventListener('click', () => {
+    const vp = document.getElementById('diffViewport'); vp.classList.toggle('no-nums');
+    document.getElementById('chk-nums').textContent = vp.classList.contains('no-nums') ? '' : '✓';
+  });
+  document.querySelector('[data-opt="ws"]').addEventListener('click', () => {
+    const chk = document.getElementById('chk-ws'); chk.textContent = chk.textContent ? '' : '✓';
+    showToast(chk.textContent ? '已启用忽略行尾空白与 CRLF/LF 差异' : '已切换为严格空白对比');
+  });
+  document.getElementById('optExpandAll').addEventListener('click', () => { SECTIONS.forEach(s => expandedSections.add(s.id)); renderAll(); });
+  document.getElementById('optCollapseAll').addEventListener('click', () => { expandedSections.clear(); renderAll(); });
+
+  const dialogForms = {
+    session: `
+      <div class="field-group" style="margin-bottom: 11px;">
+        <span class="field-label">目标会话（仅列出当前已连接的文件会话）</span>
+        <div class="fake-select"><div class="tb-group"><span class="dock-tab-dot" style="background: var(--green);"></span><span>staging-web-01</span><span style="color: var(--fg-idle); font-family: var(--font-mono); font-size: 11px;">root@10.0.2.18</span></div><span style="color: var(--fg-idle);">▾</span></div>
+      </div>
+      <div class="field-group">
+        <span class="field-label">目标文件路径</span>
+        <div class="fake-input"><span>/etc/nginx/nginx.conf</span><span style="font-size: 10.5px; color: var(--teal); font-family: var(--font-sans);">已自动填充同名路径</span></div>
+        <span class="field-hint">默认预填与左侧相同的绝对路径，方便对比集群同名配置。</span>
+      </div>`,
+    samehost: `
+      <div class="field-group" style="margin-bottom: 11px;">
+        <span class="field-label">当前主机</span>
+        <div class="fake-select" style="opacity: 0.78;"><div class="tb-group"><span class="dock-tab-dot" style="background: var(--sky);"></span><span>prod-web-01 (同主机)</span></div></div>
+      </div>
+      <div class="field-group">
+        <span class="field-label">目标文件路径</span>
+        <div class="fake-input"><span>/etc/nginx/nginx.conf.bak</span><span style="font-size: 10.5px; color: var(--fg-idle); font-family: var(--font-sans);">同目录候选</span></div>
+        <span class="field-hint">支持输入当前服务器任意绝对路径，例如 .bak / .old 备份配置。</span>
+      </div>`,
+    local: `
+      <div class="field-group">
+        <span class="field-label">本地文件路径</span>
+        <div style="display: flex; gap: 6px;"><div class="fake-input" style="flex: 1;"><span>/Users/kali/ops/nginx/nginx.conf</span></div><button class="btn-md" onclick="showToast('调用系统文件选择框挑选本地文件')">浏览…</button></div>
+        <span class="field-hint">默认指向当前 SFTP 本地栏目录中的同名文件，也可手动浏览选取。</span>
+      </div>`
+  };
+  document.querySelectorAll('#dialogModeTabs .mode-tab').forEach(tab => {
+    tab.addEventListener('click', () => {
+      document.querySelectorAll('#dialogModeTabs .mode-tab').forEach(t => t.classList.toggle('active', t === tab));
+      document.getElementById('dialogFormArea').innerHTML = dialogForms[tab.dataset.dmode];
+    });
+  });
+
+  let toastTimer = null;
+  function showToast(msg) {
+    const el = document.getElementById('toast');
+    el.innerHTML = `<span style="color: var(--teal);">●</span><span>${msg}</span>`;
+    el.classList.add('show');
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove('show'), 2500);
+  }
+
+  renderAll();
+</script>
+</body>
+</html>

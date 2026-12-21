@@ -119,7 +119,9 @@ anyhow = "1"
 # 才真的高亮。代价是这些语法的 tree-sitter 语法是 C crate，首次要多编一会儿、二进制
 # 大几 MB —— 想瘦身就把这一行换成精选子集（如只留 tree-sitter-bash / -python / -yaml…），
 # 未知语言本就优雅退化为纯文本，改不改都不影响正确性。
-gpui-kit = { path = "refs/gpui-kit/crates/kit", version = "1.0.0", features = ["tree-sitter-languages"] }
+# 本地补丁副本见 `vendor/gpui-kit` 与 `vendor/gpui-component/PATCHES.md`（为 Diff 组件
+# 补充 Split 中缝操作列插槽，其余 base/assets 仍直接指向 `refs/gpui-kit` 零修改）。
+gpui-kit = { path = "vendor/gpui-kit", version = "1.0.0", features = ["tree-sitter-languages"] }
 
 # 帧率浮层（设置里那个"FPS 监控"开关点亮的那块 HUD）。读数来自 gpui 自己的
 # 帧追踪（`gpui::FrameTimingCollector`），量的是框架真正花在 `Window::draw`
@@ -336,6 +338,10 @@ reqwest-s3-tls = { package = "reqwest", version = "0.12", default-features = fal
 aes-gcm = "0.11.1"
 pbkdf2 = "0.13.0"
 sha2 = "0.11.0"
+# 远程文件差异对比（`winssh-service::file_diff_service`）用于生成全上下文 Unified Diff 与
+# 逐块变更坐标。`similar` 2.7 已在依赖树里（`gpui-component` 用它做行内 diff），这里只是
+# 提升为工作区直接依赖，不多编译一份。
+similar = { version = "2.7", features = ["unicode"] }
 # 更新包的签名验证（纯 Rust、零依赖的 minisign 校验器）。发版时 CI 用 minisign
 # 给每个产物出 `.minisig`，客户端下载后先验签再执行 —— 更新接口或下载源被换掉
 # 时，伪造的包过不了这一关。见 crates/winssh-updater/src/signature.rs。

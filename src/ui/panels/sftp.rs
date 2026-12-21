@@ -62,15 +62,19 @@ use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
 use tokio::sync::oneshot;
 use winssh_domain::settings::sftp::SftpLaunchMode;
 
+use super::file_diff::FileDiffPanel;
 use super::sftp_editor::{SavedHandler as SftpSavedHandler, ServerIdentity, SftpEditorPanel};
 use crate::ui::{
     dialogs::{
-        ChmodHandler, RemoteCopyDialog, RemoteCopyHandler, RemoteCopyRequest, RemoteTransferKind,
-        SftpChmodDialog, SftpFormDialog, SudoPasswordDialog,
+        ChmodHandler, DiffFileEndpoint, FileCompareDialog, RemoteCopyDialog, RemoteCopyHandler,
+        RemoteCopyRequest, RemoteTransferKind, SftpChmodDialog, SftpFormDialog,
+        SudoPasswordDialog, current_compare_baseline, set_compare_baseline,
     },
     drawers::{TransferQueueDrawer, TransferQueueEvent},
-    menus::{LocalEntryAction, LocalEntryActionHandler, LocalEntryMenu},
-    menus::{SftpEntryAction, SftpEntryActionHandler, SftpEntryMenu},
+    menus::{
+        LocalCompareMenuContext, LocalEntryAction, LocalEntryActionHandler, LocalEntryMenu,
+        SftpCompareMenuContext, SftpEntryAction, SftpEntryActionHandler, SftpEntryMenu,
+    },
     theme::AppIcon,
 };
 use crate::{
@@ -161,6 +165,8 @@ pub enum SftpPanelEvent {
     /// 面板自己够不到 `DockArea`（它嵌在终端标签页里），而中心区的标签页由宿主管，
     /// 所以把建好的编辑器面板发上去，由宿主 [`crate::ui::panels::TerminalPanel`] 挂。
     OpenEditor(Entity<SftpEditorPanel>),
+    /// 打开文件差异对比标签页：由宿主挂进中心区，紧跟在宿主标签页后面。
+    OpenDiff(Entity<FileDiffPanel>),
     /// 面板手上的主机记录改了**非表单字段**（目前是收藏夹），并且已经落库。
     ///
     /// 宿主（终端标签页）拿它换掉自己持有的那份 `Host` 快照 —— 那份快照会传给
@@ -564,6 +570,8 @@ pub struct LocalTableDelegate {
     /// 所以算一次存下来（见 [`DraggedLocalEntries`]）。
     selection_targets: Rc<Vec<FileEntry>>,
     pub row_handler: Option<RowPressHandler>,
+    /// 远端栏当前目录中的普通文件名集合，用于右键菜单瞬时判断是否显示「与远端同名文件对比」。
+    pub remote_file_names: HashSet<SharedString>,
 }
 
 impl LocalTableDelegate {
@@ -592,6 +600,7 @@ impl LocalTableDelegate {
             selected: HashSet::new(),
             selection_targets: Rc::new(Vec::new()),
             row_handler: None,
+            remote_file_names: HashSet::new(),
         }
     }
 
@@ -759,7 +768,17 @@ impl TableDelegate for LocalTableDelegate {
         let Some(handler) = self.menu_handler.clone() else {
             return menu;
         };
-        LocalEntryMenu::build(menu, &self.targets(row_ix), &handler, cx)
+        let targets = self.targets(row_ix);
+        let has_remote_match = matches!(
+            targets.as_slice(),
+            [entry] if !entry.kind.is_dir() && !entry.is_parent() && self.remote_file_names.contains(&entry.name)
+        );
+        let baseline_name = current_compare_baseline(cx).map(|b| b.name);
+        let compare = LocalCompareMenuContext {
+            has_remote_match,
+            baseline_name,
+        };
+        LocalEntryMenu::build(menu, &targets, &handler, &compare, cx)
     }
 
     fn render_empty(
@@ -812,6 +831,8 @@ pub struct RemoteTableDelegate {
     pub drop_handler: Option<RemoteDropHandler>,
     /// 这一栏（[`SftpPanel`]）的实体 id，写进拖拽载荷当来源标记。
     pub origin: Option<EntityId>,
+    /// 本地栏当前目录中的普通文件名集合，用于右键菜单瞬时判断是否显示「与本地同名文件对比」。
+    pub local_file_names: HashSet<SharedString>,
 }
 
 impl RemoteTableDelegate {
@@ -859,6 +880,7 @@ impl RemoteTableDelegate {
             row_handler: None,
             drop_handler: None,
             origin: None,
+            local_file_names: HashSet::new(),
         }
     }
 
@@ -1129,12 +1151,23 @@ impl TableDelegate for RemoteTableDelegate {
         let Some(handler) = self.menu_handler.clone() else {
             return menu;
         };
+        let targets = self.targets(row_ix);
+        let has_local_match = matches!(
+            targets.as_slice(),
+            [entry] if !entry.kind.is_dir() && !entry.is_parent() && self.local_file_names.contains(&entry.name)
+        );
+        let baseline_name = current_compare_baseline(cx).map(|b| b.name);
+        let compare = SftpCompareMenuContext {
+            has_local_match,
+            baseline_name,
+        };
         SftpEntryMenu::build(
             menu,
-            &self.targets(row_ix),
+            &targets,
             &handler,
             self.remote_copy_enabled,
             self.copy_to_directory_enabled,
+            &compare,
             cx,
         )
     }
@@ -2175,6 +2208,20 @@ impl SftpPanel {
 
         let local_entries = self.local.view.clone();
         let remote_entries = self.remote.view.clone();
+        let local_file_names: HashSet<SharedString> = self
+            .local
+            .entries
+            .iter()
+            .filter(|e| !e.kind.is_dir() && !e.is_parent())
+            .map(|e| e.name.clone())
+            .collect();
+        let remote_file_names: HashSet<SharedString> = self
+            .remote
+            .entries
+            .iter()
+            .filter(|e| !e.kind.is_dir() && !e.is_parent())
+            .map(|e| e.name.clone())
+            .collect();
         let local_selected = self.local.selected.clone();
         let remote_selected = self.remote.selected.clone();
         let local_menu = self.local_handler(cx);
@@ -2191,6 +2238,7 @@ impl SftpPanel {
         self.local_table.update(cx, |table, cx| {
             table.delegate_mut().menu_handler = Some(local_menu);
             table.delegate_mut().row_handler = Some(local_rows);
+            table.delegate_mut().remote_file_names = remote_file_names;
             table.delegate_mut().set_entries(local_entries);
             table.delegate_mut().set_selection(local_selected);
             table.refresh(cx);
@@ -2203,6 +2251,7 @@ impl SftpPanel {
             table.delegate_mut().copy_to_directory_enabled = copy_to_directory_enabled;
             table.delegate_mut().drop_handler = remote_drop;
             table.delegate_mut().origin = Some(panel_id);
+            table.delegate_mut().local_file_names = local_file_names;
             table.delegate_mut().set_entries(remote_entries);
             table.delegate_mut().set_selection(remote_selected);
             table.refresh(cx);
@@ -2701,7 +2750,7 @@ impl SftpPanel {
     }
 
     /// 重列当前这一格，但不清空旧条目：表格里有东西，只是要换成新的。
-    fn reload_in_place(&mut self, dir: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn reload_in_place(&mut self, dir: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(service) = self.service.clone() else {
             return;
         };
@@ -2768,6 +2817,201 @@ impl SftpPanel {
             panel
         });
         cx.emit(SftpPanelEvent::OpenEditor(editor));
+    }
+
+    // ------------------------------------------------------------------ 差异对比
+
+    fn remote_diff_endpoint(
+        &self,
+        entry: &FileEntry,
+        cx: &mut Context<Self>,
+    ) -> Option<DiffFileEndpoint> {
+        let service = self.service.clone()?;
+        let protocol = SharedString::from(service.label());
+        let directory = self.remote_path.clone();
+        let panel = cx.entity().downgrade();
+        let on_saved: SftpSavedHandler = Rc::new(move |window, app| {
+            if let Some(entity) = panel.upgrade() {
+                entity.update(app, |this, cx| this.reload_in_place(&directory, window, cx));
+            }
+        });
+        let modified = entry
+            .modified
+            .is_some()
+            .then(|| SharedString::from(entry.modified_label()));
+        Some(DiffFileEndpoint {
+            service: crate::service::EditorFileService::Remote(service),
+            path: entry.path.clone(),
+            name: entry.name.clone(),
+            host_name: self.host.name.clone(),
+            host_address: self.host.address().into(),
+            protocol,
+            is_local: false,
+            size: Some(entry.size),
+            modified,
+            session: self.session_target(),
+            on_saved: Some(on_saved),
+            owner_key: Some(self.editor_owner_key()),
+        })
+    }
+
+    fn local_diff_endpoint(
+        &self,
+        entry: &FileEntry,
+        cx: &mut Context<Self>,
+    ) -> DiffFileEndpoint {
+        let dir = self.local_dir.clone();
+        let panel = cx.entity().downgrade();
+        let on_saved: SftpSavedHandler = Rc::new(move |window, app| {
+            if let Some(entity) = panel.upgrade() {
+                entity.update(app, |this, cx| this.list_local(dir.clone(), window, cx));
+            }
+        });
+        let modified = entry
+            .modified
+            .is_some()
+            .then(|| SharedString::from(entry.modified_label()));
+        let mut endpoint = DiffFileEndpoint::local(entry.path.clone(), Some(entry.size), modified);
+        endpoint.on_saved = Some(on_saved);
+        endpoint
+    }
+
+    fn open_diff_pair(
+        &mut self,
+        left: DiffFileEndpoint,
+        right: DiffFileEndpoint,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(dock_area) = self.dock_area.clone() else {
+            return;
+        };
+        let local_hint = Some(SharedString::from(self.local_dir.to_string_lossy().to_string()));
+        let diff_panel =
+            cx.new(|cx| FileDiffPanel::new(left, right, dock_area, local_hint, window, cx));
+        cx.emit(SftpPanelEvent::OpenDiff(diff_panel));
+    }
+
+    fn open_compare_dialog(
+        &mut self,
+        source: DiffFileEndpoint,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let targets = self
+            .dock_area
+            .as_ref()
+            .and_then(|dock| dock.upgrade())
+            .map(|area| super::terminal::file_compare_targets(&area, Some(cx.entity_id()), cx))
+            .unwrap_or_default();
+        let default_local = SharedString::from(
+            self.local_dir
+                .join(source.name.as_str())
+                .to_string_lossy()
+                .to_string(),
+        );
+        let panel = cx.entity().downgrade();
+        let left = source.clone();
+        FileCompareDialog::open(
+            source,
+            targets,
+            default_local,
+            Rc::new(move |right, window, app| {
+                if let Some(entity) = panel.upgrade() {
+                    let left = left.clone();
+                    entity.update(app, |this, cx| this.open_diff_pair(left, right, window, cx));
+                }
+            }),
+            window,
+            cx,
+        );
+    }
+
+    fn select_for_compare(
+        &mut self,
+        endpoint: DiffFileEndpoint,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let name = endpoint.name.clone();
+        set_compare_baseline(Some(endpoint), cx);
+        window.push_notification(
+            SharedString::from(t!("sftp.baseline_set_toast", name => name)),
+            cx,
+        );
+    }
+
+    fn compare_with_baseline(
+        &mut self,
+        target: DiffFileEndpoint,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(baseline) = current_compare_baseline(cx) else {
+            return;
+        };
+        set_compare_baseline(None, cx);
+        self.open_diff_pair(baseline, target, window, cx);
+    }
+
+    fn render_baseline_banner(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let baseline = current_compare_baseline(cx)?;
+        Some(
+            h_flex()
+                .flex_shrink_0()
+                .h(px(28.))
+                .w_full()
+                .px_3()
+                .items_center()
+                .justify_between()
+                .gap_2()
+                .bg(palette::teal().opacity(0.10))
+                .border_b_1()
+                .border_color(palette::teal().opacity(0.25))
+                .text_xs()
+                .child(
+                    h_flex()
+                        .min_w_0()
+                        .items_center()
+                        .gap_1p5()
+                        .child(
+                            Icon::new(AppIcon::FileDiff)
+                                .with_size(px(12.))
+                                .text_color(palette::teal())
+                                .flex_shrink_0(),
+                        )
+                        .child(
+                            div()
+                                .flex_shrink_0()
+                                .text_color(cx.theme().foreground)
+                                .child(SharedString::from(t!("sftp.baseline_prefix"))),
+                        )
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .font_family(cx.theme().mono_font_family.clone())
+                                .font_semibold()
+                                .text_color(cx.theme().foreground)
+                                .child(baseline.display_ref()),
+                        )
+                        .child(
+                            div()
+                                .min_w_0()
+                                .truncate()
+                                .text_color(cx.theme().muted_foreground)
+                                .child(format!("— {}", t!("sftp.baseline_hint"))),
+                        ),
+                )
+                .child(
+                    Button::new("sftp-clear-compare-baseline")
+                        .ghost()
+                        .xsmall()
+                        .label(t!("sftp.baseline_clear"))
+                        .on_click(|_, _, cx| set_compare_baseline(None, cx)),
+                )
+                .into_any_element(),
+        )
     }
 
     // ------------------------------------------------------------------ 传输
@@ -3784,6 +4028,44 @@ impl SftpPanel {
         match action {
             SftpEntryAction::Edit => self.open_editor(&entry, window, cx),
             SftpEntryAction::Download => self.download_entries(entries, window, cx),
+            SftpEntryAction::CompareSelected => {
+                if let [first, second] = entries
+                    && let (Some(left), Some(right)) = (
+                        self.remote_diff_endpoint(first, cx),
+                        self.remote_diff_endpoint(second, cx),
+                    )
+                {
+                    self.open_diff_pair(left, right, window, cx);
+                }
+            }
+            SftpEntryAction::CompareDiff => {
+                if let Some(left) = self.remote_diff_endpoint(&entry, cx) {
+                    self.open_compare_dialog(left, window, cx);
+                }
+            }
+            SftpEntryAction::CompareLocalSameName => {
+                if let Some(local_match) = self
+                    .local
+                    .entries
+                    .iter()
+                    .find(|e| !e.kind.is_dir() && !e.is_parent() && e.name == entry.name)
+                    .cloned()
+                    && let Some(right) = self.remote_diff_endpoint(&entry, cx)
+                {
+                    let left = self.local_diff_endpoint(&local_match, cx);
+                    self.open_diff_pair(left, right, window, cx);
+                }
+            }
+            SftpEntryAction::CompareWithBaseline => {
+                if let Some(target) = self.remote_diff_endpoint(&entry, cx) {
+                    self.compare_with_baseline(target, window, cx);
+                }
+            }
+            SftpEntryAction::SelectForCompare => {
+                if let Some(endpoint) = self.remote_diff_endpoint(&entry, cx) {
+                    self.select_for_compare(endpoint, window, cx);
+                }
+            }
             SftpEntryAction::CopyToSession => self.open_remote_copy(entries, window, cx),
             SftpEntryAction::CopyToDirectory => self.open_copy_to_directory(entries, window, cx),
             SftpEntryAction::MoveToDirectory => self.open_move_to_directory(entries, window, cx),
@@ -3859,6 +4141,38 @@ impl SftpPanel {
             LocalEntryAction::OpenWithDefault => self.open_local_with_default(&entry, window, cx),
             // 同远端那一侧：".." 要由 `open_entry` 换成上级目录。
             LocalEntryAction::OpenFolder => self.open_entry(&entry, true, window, cx),
+            LocalEntryAction::CompareSelected => {
+                if let [first, second] = entries {
+                    let left = self.local_diff_endpoint(first, cx);
+                    let right = self.local_diff_endpoint(second, cx);
+                    self.open_diff_pair(left, right, window, cx);
+                }
+            }
+            LocalEntryAction::CompareDiff => {
+                let left = self.local_diff_endpoint(&entry, cx);
+                self.open_compare_dialog(left, window, cx);
+            }
+            LocalEntryAction::CompareRemoteSameName => {
+                if let Some(remote_match) = self
+                    .remote
+                    .entries
+                    .iter()
+                    .find(|e| !e.kind.is_dir() && !e.is_parent() && e.name == entry.name)
+                    .cloned()
+                    && let Some(right) = self.remote_diff_endpoint(&remote_match, cx)
+                {
+                    let left = self.local_diff_endpoint(&entry, cx);
+                    self.open_diff_pair(left, right, window, cx);
+                }
+            }
+            LocalEntryAction::CompareWithBaseline => {
+                let target = self.local_diff_endpoint(&entry, cx);
+                self.compare_with_baseline(target, window, cx);
+            }
+            LocalEntryAction::SelectForCompare => {
+                let endpoint = self.local_diff_endpoint(&entry, cx);
+                self.select_for_compare(endpoint, window, cx);
+            }
             LocalEntryAction::CopyPath => self.copy_paths(entries, cx),
             LocalEntryAction::Refresh => {
                 let dir = self.local_dir.clone();
@@ -4208,7 +4522,8 @@ impl Render for SftpPanel {
             .on_action(cx.listener(Self::on_extend_up))
             .on_action(cx.listener(Self::on_extend_down))
             .on_action(cx.listener(Self::on_open_selection))
-            .child(self.render_nav(cx));
+            .child(self.render_nav(cx))
+            .children(self.render_baseline_banner(cx));
 
         if !self.queue_drawer {
             panel = panel

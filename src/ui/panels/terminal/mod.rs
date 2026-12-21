@@ -66,6 +66,7 @@ use self::{
     smart_upload::{PaneUploadSlot, cancel_all_uploads, cancel_pane_upload, enqueue_pane_upload},
     split::{new_split_state, render_split},
 };
+use super::file_diff::{FileDiffPanel, open_diff_after_host};
 use super::sftp_editor::{SftpEditorPanel, open_after_host};
 use crate::{
     assistant::SessionTarget,
@@ -386,8 +387,19 @@ impl ActiveCenterPanel {
                         });
                     }
                 }
-            } else if let Ok(editor) = view.downcast::<SftpEditorPanel>()
+            } else if let Ok(editor) = view.clone().downcast::<SftpEditorPanel>()
                 && let Some(target) = editor
+                    .read(cx)
+                    .session_target()
+                    .filter(|target| !target.handle.is_closed())
+                && seen.insert(target.id.clone())
+            {
+                sessions.push(OpenTerminalSession {
+                    target,
+                    panel: None,
+                });
+            } else if let Ok(diff) = view.downcast::<FileDiffPanel>()
+                && let Some(target) = diff
                     .read(cx)
                     .session_target()
                     .filter(|target| !target.handle.is_closed())
@@ -437,6 +449,9 @@ impl ActiveCenterPanel {
                     .focus_handle(cx)
                     .contains_focused(window, cx);
                 pages.push((focused, Self::Editor(editor.read(cx).session_target())));
+            } else if let Ok(diff) = view.clone().downcast::<FileDiffPanel>() {
+                let focused = diff.read(cx).focus_handle(cx).contains_focused(window, cx);
+                pages.push((focused, Self::Editor(diff.read(cx).session_target())));
             } else if let Ok(container) = view.clone().downcast::<DockerContainerPanel>() {
                 // 容器详情页认回打开它的宿主终端；宿主没了就不进名单。
                 let Some(host_tab) = container.read(cx).host_tab() else {
@@ -566,6 +581,126 @@ pub(crate) fn remote_copy_target_for(
         login: format!("{}@{}", host.user, host.hostname).into(),
         server: format!("{}:{}", host.hostname, host.port).into(),
         channel,
+        panel: sftp_panel.downgrade(),
+    })
+}
+
+/// 本窗口里可供文件差异对比选择的已连接文件会话（覆盖 SSH/SFTP、独立 SFTP、FTP、S3、WebDAV、WSL）。
+pub(crate) fn file_compare_targets(
+    dock_area: &Entity<DockArea>,
+    exclude: Option<EntityId>,
+    cx: &App,
+) -> Vec<crate::ui::dialogs::FileCompareSessionTarget> {
+    let area = dock_area.read(cx);
+    let Some(tree) = area.layout(DockPlacement::Center) else {
+        return Vec::new();
+    };
+    let mut targets = Vec::new();
+    for panel_id in tree.panels() {
+        let Some(panel) = area.panel(panel_id) else {
+            continue;
+        };
+        let view = panel.view();
+        if let Ok(terminal) = view.clone().downcast::<TerminalPanel>() {
+            if let Some(target) = terminal.read(cx).file_compare_target(exclude, cx) {
+                targets.push(target);
+            }
+        } else if let Ok(group) = view.clone().downcast::<SessionGroupPanel>() {
+            for terminal in group.read(cx).member_sessions() {
+                if let Some(target) = terminal.read(cx).file_compare_target(exclude, cx) {
+                    targets.push(target);
+                }
+            }
+        } else if let Ok(sftp) = view.clone().downcast::<super::DockedSftpPanel>() {
+            if let Some(target) = sftp.read(cx).file_compare_target(exclude, cx) {
+                targets.push(target);
+            }
+        } else if let Ok(ftp) = view.clone().downcast::<super::DockedFtpPanel>() {
+            if let Some(target) = ftp.read(cx).file_compare_target(exclude, cx) {
+                targets.push(target);
+            }
+        } else if let Ok(s3) = view.clone().downcast::<super::DockedS3Panel>() {
+            if let Some(target) = s3.read(cx).file_compare_target(exclude, cx) {
+                targets.push(target);
+            }
+        } else if let Ok(webdav) = view.downcast::<super::DockedWebdavPanel>()
+            && let Some(target) = webdav.read(cx).file_compare_target(exclude, cx)
+        {
+            targets.push(target);
+        }
+    }
+    targets
+}
+
+/// SSH / SFTP（含 WSL）宿主的差异对比目标构造。
+pub(crate) fn file_compare_target_for(
+    host: &Host,
+    sftp_panel: &Entity<SftpPanel>,
+    ssh: Option<&SshSession>,
+    alive: bool,
+    opening: bool,
+    exclude: Option<EntityId>,
+    cx: &App,
+) -> Option<crate::ui::dialogs::FileCompareSessionTarget> {
+    if exclude == Some(sftp_panel.entity_id()) || !alive || opening {
+        return None;
+    }
+    let panel = sftp_panel.read(cx);
+    let (channel, protocol) = if let Some(service) = panel.file_service() {
+        let label = SharedString::from(service.label());
+        (crate::ui::dialogs::FileCompareChannel::Ready(service), label)
+    } else {
+        let ssh = ssh.filter(|s| !s.handle.is_closed())?;
+        (
+            crate::ui::dialogs::FileCompareChannel::Connect {
+                handle: ssh.handle.clone(),
+                launch: panel.launch(),
+            },
+            SharedString::from("SFTP"),
+        )
+    };
+    let session = ssh
+        .filter(|s| !s.handle.is_closed())
+        .map(|s| SessionTarget {
+            id: host.id.clone(),
+            name: host.name.clone(),
+            login: format!("{}@{}", host.user, host.hostname).into(),
+            platform: host.platform.clone(),
+            handle: s.handle.clone(),
+            sftp: panel.host_launch(),
+        });
+    Some(crate::ui::dialogs::FileCompareSessionTarget {
+        name: host.name.clone(),
+        login: host.address().into(),
+        protocol,
+        channel,
+        session,
+        owner_key: Some(panel.editor_owner_key()),
+        panel: sftp_panel.downgrade(),
+    })
+}
+
+/// FTP / S3 / WebDAV 独立文件宿主的差异对比目标构造。
+pub(crate) fn file_compare_target_for_service(
+    host: &Host,
+    sftp_panel: &Entity<SftpPanel>,
+    alive: bool,
+    exclude: Option<EntityId>,
+    cx: &App,
+) -> Option<crate::ui::dialogs::FileCompareSessionTarget> {
+    if exclude == Some(sftp_panel.entity_id()) || !alive {
+        return None;
+    }
+    let panel = sftp_panel.read(cx);
+    let service = panel.file_service()?;
+    let protocol = SharedString::from(service.label());
+    Some(crate::ui::dialogs::FileCompareSessionTarget {
+        name: host.name.clone(),
+        login: host.address().into(),
+        protocol,
+        channel: crate::ui::dialogs::FileCompareChannel::Ready(service),
+        session: None,
+        owner_key: Some(panel.editor_owner_key()),
         panel: sftp_panel.downgrade(),
     })
 }
@@ -1477,6 +1612,22 @@ impl TerminalPanel {
         )
     }
 
+    pub(crate) fn file_compare_target(
+        &self,
+        exclude: Option<EntityId>,
+        cx: &App,
+    ) -> Option<crate::ui::dialogs::FileCompareSessionTarget> {
+        file_compare_target_for(
+            &self.host,
+            &self.sftp_panel,
+            self.ssh.as_ref(),
+            self.alive(cx),
+            self.sftp_opening,
+            exclude,
+            cx,
+        )
+    }
+
     /// 活动窗格终端上最后 `lines` 行的文本（回卷区也算），智能助手的
     /// `read_terminal` 读的就是它。终端没开出来时是 `None`。
     ///
@@ -1685,6 +1836,15 @@ impl TerminalPanel {
                         &this.dock_area,
                         PanelId::from(cx.entity_id()),
                         editor.clone(),
+                        window,
+                        cx,
+                    );
+                }
+                SftpPanelEvent::OpenDiff(diff) => {
+                    open_diff_after_host(
+                        &this.dock_area,
+                        PanelId::from(cx.entity_id()),
+                        diff.clone(),
                         window,
                         cx,
                     );

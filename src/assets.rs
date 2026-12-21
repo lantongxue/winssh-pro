@@ -150,6 +150,10 @@ const OWNED: &[(&str, &[u8])] = &[
         include_bytes!("../assets/icons/arrow-down.svg"),
     ),
     (
+        "icons/arrow-left-right.svg",
+        include_bytes!("../assets/icons/arrow-left-right.svg"),
+    ),
+    (
         "icons/code-xml.svg",
         include_bytes!("../assets/icons/code-xml.svg"),
     ),
@@ -180,6 +184,10 @@ const OWNED: &[(&str, &[u8])] = &[
     (
         "icons/file-plus.svg",
         include_bytes!("../assets/icons/file-plus.svg"),
+    ),
+    (
+        "icons/file-diff.svg",
+        include_bytes!("../assets/icons/file-diff.svg"),
     ),
     (
         "icons/folder-plus.svg",

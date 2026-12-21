@@ -8835,3 +8835,404 @@ probe.col_uptime:
 probe.col_action:
   en: Action
   zh-CN: 操作
+
+# ── 远程文件差异对比（FileDiffPanel / FileCompareDialog / SFTP & Editor 入口） ──
+sftp_menu.compare_diff:
+  en: Compare diff…
+  zh-CN: 对比差异…
+sftp_menu.compare_local_same:
+  en: Compare with local file
+  zh-CN: 与本地同名文件对比
+sftp_menu.compare_selected:
+  en: Compare selected files
+  zh-CN: 对比选中的两个文件
+sftp_menu.select_for_compare:
+  en: Select for compare
+  zh-CN: 设为对比基准
+sftp_menu.compare_with_baseline:
+  en: "Compare with %{name}"
+  zh-CN: "与 %{name} 对比"
+local_menu.compare_diff:
+  en: Compare diff…
+  zh-CN: 对比差异…
+local_menu.compare_remote_same:
+  en: Compare with remote file
+  zh-CN: 与远端同名文件对比
+local_menu.compare_selected:
+  en: Compare selected files
+  zh-CN: 对比选中的两个文件
+local_menu.select_for_compare:
+  en: Select for compare
+  zh-CN: 设为对比基准
+local_menu.compare_with_baseline:
+  en: "Compare with %{name}"
+  zh-CN: "与 %{name} 对比"
+sftp.baseline_prefix:
+  en: "Compare baseline:"
+  zh-CN: 已选对比基准：
+sftp.baseline_hint:
+  en: "Right-click another file in any session or folder to compare"
+  zh-CN: 在任意会话或目录右键另一文件即可对比
+sftp.baseline_clear:
+  en: Clear
+  zh-CN: 清除
+sftp.baseline_set_toast:
+  en: "Selected %{name} as compare baseline"
+  zh-CN: "已将 %{name} 设为对比基准"
+file_compare.title:
+  en: Compare Files
+  zh-CN: 文件差异对比
+file_compare.subtitle:
+  en: Choose the target file to view side-by-side differences and merge hunks
+  zh-CN: 选择右侧目标文件，在新标签页中并排查看并中缝按块合并
+file_compare.replace_title:
+  en: Change Compare Target
+  zh-CN: 更换对比文件
+file_compare.replace_subtitle:
+  en: Pick another session, same-host path, or local file for this side
+  zh-CN: 为当前侧重新选择另一台会话、同主机路径或本地文件
+file_compare.left_source_label:
+  en: Left baseline file (A)
+  zh-CN: 左侧基准文件 (A)
+file_compare.right_target_label:
+  en: Right target (B)
+  zh-CN: 右侧对比目标 (B)
+file_compare.replace_target_label:
+  en: Target source
+  zh-CN: 新文件来源
+file_compare.tab_session:
+  en: Connected session
+  zh-CN: 另一台已连接会话
+file_compare.tab_same_host:
+  en: Same host file
+  zh-CN: 同主机其他文件
+file_compare.tab_local:
+  en: Local file
+  zh-CN: 本地文件
+file_compare.session_label:
+  en: Target session (connected file sessions only)
+  zh-CN: 目标会话（仅列出当前已连接的文件会话）
+file_compare.no_sessions:
+  en: No other connected file sessions available
+  zh-CN: 暂无其他已连接的文件会话
+file_compare.current_host_label:
+  en: Current host
+  zh-CN: 当前主机
+file_compare.current_host_suffix:
+  en: (same host)
+  zh-CN: (同主机)
+file_compare.remote_path_label:
+  en: Target file path
+  zh-CN: 目标文件路径
+file_compare.remote_path_placeholder:
+  en: /path/to/file
+  zh-CN: 输入远端文件绝对路径
+file_compare.session_path_hint:
+  en: Pre-filled with the same absolute path to compare configs across hosts.
+  zh-CN: 默认预填与左侧相同的绝对路径，方便对比集群同名配置。
+file_compare.same_host_path_hint:
+  en: Enter any file path on the current host, e.g. .bak or .old backups.
+  zh-CN: 支持输入当前服务器任意绝对路径，例如 .bak / .old 备份配置。
+file_compare.local_path_label:
+  en: Local file path
+  zh-CN: 本地文件路径
+file_compare.local_path_placeholder:
+  en: /path/to/local/file
+  zh-CN: 输入或浏览选择本地文件
+file_compare.local_path_hint:
+  en: Defaults to the matching filename in the current SFTP local folder.
+  zh-CN: 默认指向当前 SFTP 本地栏目录中的同名文件，也可手动浏览选取。
+file_compare.browse:
+  en: Browse…
+  zh-CN: 浏览…
+file_compare.browse_prompt:
+  en: Select file to compare
+  zh-CN: 选择要对比的本地文件
+file_compare.cancel:
+  en: Cancel
+  zh-CN: 取消
+file_compare.start:
+  en: Start Compare
+  zh-CN: 开始对比
+file_compare.confirm_replace:
+  en: Apply Target
+  zh-CN: 确认更换
+file_compare.connecting:
+  en: Connecting…
+  zh-CN: 连接中…
+file_compare.path_required:
+  en: Please enter a file path.
+  zh-CN: 请输入文件路径。
+file_compare.session_not_ready:
+  en: Target session file channel is not ready yet.
+  zh-CN: 目标会话的文件通道尚未就绪。
+file_compare.local_not_file:
+  en: The selected local path does not exist or is not a file.
+  zh-CN: 指定的本地文件不存在或不是普通文件。
+file_compare.same_file_error:
+  en: Cannot compare a file with itself on the same host.
+  zh-CN: 目标路径与当前文件相同，请选择另一份文件。
+file_diff.tab_title:
+  en: "%{name} · Diff"
+  zh-CN: "%{name} · 差异对比"
+file_diff.close_tab:
+  en: Close diff tab
+  zh-CN: 关闭差异对比标签页
+file_diff.change_counter:
+  en: "%{current} / %{total} changes"
+  zh-CN: "第 %{current} / %{total} 处变更"
+file_diff.zero_changes:
+  en: "0 changes (synced)"
+  zh-CN: "0 处变更 (已同步)"
+file_diff.prev_change:
+  en: Prev
+  zh-CN: 上一处
+file_diff.next_change:
+  en: Next
+  zh-CN: 下一处
+file_diff.prev_change_tooltip:
+  en: Previous change (Shift+F7)
+  zh-CN: 上一处变更 (Shift+F7)
+file_diff.next_change_tooltip:
+  en: Next change (F7)
+  zh-CN: 下一处变更 (F7)
+file_diff.undo:
+  en: Undo
+  zh-CN: 撤销
+file_diff.undo_tooltip:
+  en: Undo last applied change (Cmd/Ctrl+Z)
+  zh-CN: 撤销上一次差异应用 (⌘Z / Ctrl+Z)
+file_diff.redo_tooltip:
+  en: Redo (Cmd/Ctrl+Shift+Z)
+  zh-CN: 重做 (⌘⇧Z / Ctrl+Shift+Z)
+file_diff.mode_split:
+  en: Split
+  zh-CN: 并排
+file_diff.mode_unified:
+  en: Unified
+  zh-CN: 单列
+file_diff.options:
+  en: Options
+  zh-CN: 选项
+file_diff.opt_soft_wrap:
+  en: Soft wrap long lines
+  zh-CN: 自动换行 (Soft Wrap)
+file_diff.opt_line_numbers:
+  en: Show line numbers
+  zh-CN: 显示行号
+file_diff.opt_ignore_ws:
+  en: Ignore trailing whitespace / CRLF
+  zh-CN: 忽略行尾空白 / CRLF
+file_diff.opt_inline_word:
+  en: Inline diff by word
+  zh-CN: 行内对比：按词 (Word)
+file_diff.opt_inline_char:
+  en: Inline diff by character
+  zh-CN: 行内对比：按字符 (Character)
+file_diff.opt_inline_none:
+  en: Whole lines only
+  zh-CN: 行内对比：仅整行
+file_diff.opt_expand_all:
+  en: Expand all unchanged lines
+  zh-CN: 展开全部未变更行
+file_diff.opt_collapse_all:
+  en: Collapse to 3 context lines
+  zh-CN: 折叠为 3 行上下文
+file_diff.reload_tooltip:
+  en: Reload both files from remote/local
+  zh-CN: 重新从两侧读取并刷新对比
+file_diff.apply_all:
+  en: Apply All
+  zh-CN: 全部应用
+file_diff.apply_all_to_right:
+  en: "A → B  Apply all left to right"
+  zh-CN: "A → B  全部采用左侧到右侧"
+file_diff.apply_all_to_left:
+  en: "B → A  Apply all right to left"
+  zh-CN: "B → A  全部采用右侧到左侧"
+file_diff.copy_patch:
+  en: Copy Unified Diff Patch
+  zh-CN: 复制 Unified Diff Patch
+file_diff.patch_copied:
+  en: Unified diff patch copied to clipboard
+  zh-CN: 已复制 Unified Diff Patch 到剪贴板
+file_diff.side_a_tag:
+  en: A · Base
+  zh-CN: A · 基准
+file_diff.side_b_tag:
+  en: B · Target
+  zh-CN: B · 目标
+file_diff.unsaved_pill:
+  en: Unsaved
+  zh-CN: 未保存
+file_diff.edit_side_tooltip:
+  en: Open this file in editor
+  zh-CN: 在内置编辑器中打开此文件
+file_diff.change_side:
+  en: Change
+  zh-CN: 更换
+file_diff.swap_tooltip:
+  en: Swap left and right sides
+  zh-CN: 交换左右两侧对比位置
+file_diff.revert:
+  en: Revert
+  zh-CN: 还原
+file_diff.save_left:
+  en: Save Left
+  zh-CN: 保存左侧
+file_diff.save_right:
+  en: Save Right
+  zh-CN: 保存右侧
+file_diff.saving:
+  en: Saving…
+  zh-CN: 保存中…
+file_diff.saved_toast:
+  en: "Saved %{host}:%{path}"
+  zh-CN: "已写回 %{host}:%{path}"
+file_diff.save_failed:
+  en: "Save failed: %{error}"
+  zh-CN: "保存失败：%{error}"
+file_diff.apply_left_to_right_tip:
+  en: Apply left chunk to right (A → B)
+  zh-CN: 将左侧此块应用到右侧 (A → B)
+file_diff.apply_right_to_left_tip:
+  en: Apply right chunk to left (B → A)
+  zh-CN: 将右侧此块应用到左侧 (B → A)
+file_diff.remove_right_tip:
+  en: Remove this added chunk from right (A → B)
+  zh-CN: 以左侧为空为准：从右侧移除此新增块 (A → B)
+file_diff.remove_left_tip:
+  en: Remove this deleted chunk from left (B → A)
+  zh-CN: 以右侧为空为准：从左侧移除此删除块 (B → A)
+file_diff.applied_toast:
+  en: "Applied chunk to %{host} (staged in memory, click Save to write)"
+  zh-CN: "已将该差异块应用至 %{host}（内存暂存，点「保存」后写回）"
+file_diff.applied_all_toast:
+  en: "Staged all %{count} changes in memory. Click Save to write."
+  zh-CN: "已将全部 %{count} 处差异合入内存缓冲，点击「保存」写回。"
+file_diff.merged_banner_title:
+  en: All differences merged — both sides are now identical.
+  zh-CN: 所有差异块均已合入，两侧内容现在完全一致。
+file_diff.merged_banner_dirty:
+  en: Click Save on the highlighted side above to write back, or press Cmd/Ctrl+Z to undo.
+  zh-CN: 请点击上方高亮侧的「保存」写回远端，或按 ⌘Z 撤销。
+file_diff.merged_banner_clean:
+  en: All changes have been written back. Both files are synced.
+  zh-CN: 所有修改已写回，两份文件现已同步。
+file_diff.loading:
+  en: Loading files from both sides…
+  zh-CN: 正在并发读取两侧文件…
+file_diff.identical_title:
+  en: Files are identical
+  zh-CN: 文件内容完全一致
+file_diff.identical_desc:
+  en: "%{left} and %{right} have identical content. No synchronization needed."
+  zh-CN: "%{left} 与 %{right} 内容完全一致，无需同步。"
+file_diff.view_full_source:
+  en: View full source
+  zh-CN: 查看完整原文
+file_diff.recheck:
+  en: Recheck
+  zh-CN: 重新检查
+file_diff.binary_title_diff:
+  en: Binary files differ
+  zh-CN: 二进制文件不同
+file_diff.binary_title_same:
+  en: Binary files are identical
+  zh-CN: 二进制文件完全一致
+file_diff.binary_desc:
+  en: Detected NUL bytes — line-by-line text diff is unavailable. File sizes and SHA-256 digests are compared below.
+  zh-CN: 检测到二进制内容，不支持逐行文本差异；已为您比对大小与 SHA-256 摘要。
+file_diff.binary_overwrite_right:
+  en: Overwrite B with A
+  zh-CN: 用 A 覆盖 B
+file_diff.binary_overwrite_left:
+  en: Overwrite A with B
+  zh-CN: 用 B 覆盖 A
+file_diff.binary_overwrite_title:
+  en: Confirm binary file overwrite
+  zh-CN: 确认覆盖二进制文件
+file_diff.binary_overwrite_desc:
+  en: "Overwrite %{dst} with the binary content of %{src}?"
+  zh-CN: "确定用 %{src} 的二进制内容覆盖 %{dst} 吗？此操作不可撤销。"
+file_diff.confirm_overwrite:
+  en: Overwrite
+  zh-CN: 确认覆盖
+file_diff.meta_size:
+  en: File size
+  zh-CN: 文件大小
+file_diff.meta_sha256:
+  en: SHA-256
+  zh-CN: SHA-256
+file_diff.meta_eol:
+  en: Line endings
+  zh-CN: 行尾符
+file_diff.decode_failed_left:
+  en: "Cannot decode left file with %{encoding}. Raw bytes are cached — switch encoding to retry."
+  zh-CN: "左侧文件无法按 %{encoding} 解码。已保留原始字节，切换编码即可重试，无需重新下载。"
+file_diff.decode_failed_right:
+  en: "Cannot decode right file with %{encoding}. Raw bytes are cached — switch encoding to retry."
+  zh-CN: "右侧文件无法按 %{encoding} 解码。已保留原始字节，切换编码即可重试，无需重新下载。"
+file_diff.side_ready:
+  en: Ready
+  zh-CN: 已就绪
+file_diff.side_failed:
+  en: Failed
+  zh-CN: 失败
+file_diff.retry:
+  en: Retry
+  zh-CN: 重试读取
+file_diff.status_eol:
+  en: "EOL: %{left} / %{right}"
+  zh-CN: "行尾符：%{left} / %{right}"
+file_diff.status_hint:
+  en: Click → / ← / ✕ in the center seam to stage changes in memory
+  zh-CN: 中缝点击 → / ← / ✕ 逐块合入（内存暂存，点保存写回）
+file_diff.status_shortcuts:
+  en: "⌘Z Undo · F7 Next change"
+  zh-CN: "⌘Z 撤销 · F7 下一处变更"
+file_diff.close_dirty_title:
+  en: Unsaved diff changes
+  zh-CN: 存在未保存的合并修改
+file_diff.close_dirty_desc:
+  en: Some merged changes in this diff tab have not been saved yet. Discard and close?
+  zh-CN: 当前对比标签页中存在已合入但尚未写回的修改，放弃修改并关闭吗？
+file_diff.close_discard:
+  en: Discard & Close
+  zh-CN: 放弃并关闭
+file_diff.local_host:
+  en: Local
+  zh-CN: 本地
+file_diff.encoding_encode_failed:
+  en: "Cannot encode modified content with %{encoding}."
+  zh-CN: "无法按当前编码 %{encoding} 编码修改后的正文。"
+sftp_editor.diff_changes:
+  en: Diff changes
+  zh-CN: 对比改动
+sftp_editor.back_to_edit:
+  en: Back to edit
+  zh-CN: 返回编辑
+sftp_editor.diff_remote_snapshot:
+  en: Remote snapshot
+  zh-CN: 远端原版
+sftp_editor.diff_remote_snapshot_desc:
+  en: Loaded original snapshot (read-only baseline)
+  zh-CN: 上次加载快照（只读基准）
+sftp_editor.diff_local_draft:
+  en: Local draft
+  zh-CN: 本地草稿
+sftp_editor.diff_local_draft_desc:
+  en: Unsaved editor buffer · click Save to write back
+  zh-CN: 当前编辑器未保存内容 · 确认后点击右上角保存
+sftp_editor.diff_seam_revert:
+  en: Revert
+  zh-CN: 还原
+sftp_editor.diff_revert_hunk_tip:
+  en: Revert this hunk back to the loaded snapshot
+  zh-CN: 将右侧此块改动还原回远端原版
+sftp_editor.diff_no_changes:
+  en: Current editor buffer matches the loaded snapshot.
+  zh-CN: 当前编辑器正文与加载快照完全一致。
+sftp_editor.diff_reverted_hunk:
+  en: Reverted chunk back to loaded snapshot
+  zh-CN: 已将该块还原回远端原版

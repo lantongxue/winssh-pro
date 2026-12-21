@@ -14,6 +14,7 @@ mod docker_service;
 mod easytier;
 #[allow(dead_code)]
 mod event_log;
+mod file_diff;
 mod ftp_host;
 mod global_probe;
 mod monitor;
@@ -34,6 +35,7 @@ pub use docker_container::{ContainerDetailTab, DockerContainerPanel};
 pub use docker_node::DockerNodePanel;
 pub use docker_service::DockerServicePanel;
 pub use easytier::EasyTierPanel;
+pub use file_diff::{DiffNextChange, DiffPrevChange, DiffRedo, DiffReload, DiffUndo};
 pub use ftp_host::DockedFtpPanel;
 pub use global_probe::{GlobalProbePanel, GlobalProbePanelEvent, RegionFilter};
 pub use monitor::{MonitorEvent, MonitorPanel};
@@ -51,6 +53,7 @@ pub use sftp_host::DockedSftpPanel;
 // 主机"），不在生产代码里露脸。
 #[cfg(test)]
 pub use sftp_editor::SftpEditorPanel;
+pub(crate) use sftp_editor::SavedHandler as SftpSavedHandler;
 pub use sftp_editor::{CloseGoToLine, GoToLine, SaveFile};
 pub use terminal::{
     ActiveCenterPanel, BackTab, Clear, CloseSearch, CopySelection, Find, InputInterceptor,

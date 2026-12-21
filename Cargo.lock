@@ -15316,6 +15316,8 @@ dependencies = [
  "serde",
  "serde_json",
  "serialport",
+ "sha2 0.11.1",
+ "similar",
  "ssh-key",
  "suppaftp",
  "tokio",

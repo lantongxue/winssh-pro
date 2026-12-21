@@ -290,3 +290,61 @@ fn shebang_detects_interpreters() {
     assert_eq!(language_for_shebang("not a shebang"), None);
     assert_eq!(language_for_shebang("#!/unknown/thing"), None);
 }
+
+/// 编辑器内「未保存改动对比」零网络请求对比加载快照与草稿，并支持逐块还原。
+#[gpui_kit::test]
+fn unsaved_diff_mode_draws_seam_and_reverts_hunk(cx: &mut gpui_kit::TestAppContext) {
+    use gpui_kit::AppContext as _;
+
+    cx.update(gpui_kit::init);
+    let mut editor_holder = None;
+    let (_root, cx) = cx.add_window_view(|window, cx| {
+        let editor = cx.new(|cx| SftpEditorPanel::new_detached(None, cx));
+        editor_holder = Some(editor.clone());
+        gpui_kit::component::Root::new(editor, window, cx)
+    });
+    let editor_panel = editor_holder.expect("editor created");
+
+    let snapshot = "worker_processes auto;\nworker_connections 4096;\npid /run/nginx.pid;\n";
+    let draft = "worker_processes auto;\nworker_connections 8192;\npid /run/nginx.pid;\n";
+
+    cx.update(|window, cx| {
+        editor_panel.update(cx, |this, cx| {
+            this.bytes = Some(snapshot.as_bytes().to_vec());
+            this.install_text(snapshot.to_string(), window, cx);
+            let input = this.editor.clone().expect("editor installed");
+            input.update(cx, |state, cx| {
+                state.set_value(draft.to_string(), window, cx);
+            });
+            this.dirty = true;
+            this.toggle_unsaved_diff(window, cx);
+        });
+        window.draw(cx).clear(cx);
+    });
+
+    editor_panel.read_with(cx, |this, _| {
+        assert!(this.diff_open, "应处于未保存改动对比视图");
+        assert_eq!(this.diff_changes.len(), 1);
+        assert_eq!(this.diff_stats, (1, 1));
+    });
+
+    cx.update(|window, cx| {
+        editor_panel.update(cx, |this, cx| {
+            this.revert_unsaved_hunk(0, window, cx);
+        });
+        window.draw(cx).clear(cx);
+    });
+
+    editor_panel.read_with(cx, |this, cx| {
+        assert!(!this.dirty, "唯一改动块还原后应清除未保存状态");
+        assert!(this.diff_changes.is_empty());
+        let text = this
+            .editor
+            .as_ref()
+            .expect("editor exists")
+            .read(cx)
+            .value()
+            .to_string();
+        assert_eq!(text, snapshot);
+    });
+}

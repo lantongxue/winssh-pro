@@ -33,6 +33,10 @@ use gpui_kit::component::{
     WindowExt as _,
     button::{Button, ButtonVariants as _},
     dialog::DialogFooter,
+    diff::{
+        Diff, DiffChangeIndicator, DiffFile, DiffHoverHighlight, DiffInlineUnit, DiffLinePosition,
+        DiffMode, DiffSide, DiffSplitRow, DiffState,
+    },
     dock::{
         BasePanel, DockArea, DockPlacement, InsertTarget, PaneRef, Panel, PanelEvent, PanelId,
         TabGroup, panel_handle,
@@ -50,7 +54,11 @@ use gpui_kit::{
 };
 
 use crate::assistant::SessionTarget;
+use crate::service::{
+    ApplyDirection, DiffChangeGroup, DiffChangeKind, DiffOptions, apply_change, compute_text_diff,
+};
 use crate::ui::menus::{EditorEncodingMenu, TextEncoding};
+use crate::ui::panels::file_diff::{SPLIT_SEAM_WIDTH, seam_action_button};
 use crate::ui::theme::{AppIcon, palette};
 use rust_i18n::t;
 
@@ -185,6 +193,14 @@ pub struct SftpEditorPanel {
     focus_handle: FocusHandle,
     /// 盯着编辑器的改动。订阅要留住，掉了就不再收 [`InputEvent::Change`]。
     _change: Option<Subscription>,
+    /// 是否正处于「未保存改动对比」审阅视图（远端加载快照 vs 当前草稿）。
+    diff_open: bool,
+    /// 审阅视图复用的只读 `DiffState`（首次切换时懒建）。
+    diff_state: Option<Entity<DiffState>>,
+    /// 当前草稿相对加载快照的变更块列表（供中缝单向还原）。
+    diff_changes: Vec<DiffChangeGroup>,
+    /// `(additions, deletions)`，用于工具栏提示。
+    diff_stats: (usize, usize),
 }
 
 /// 把建好的编辑页挂进中心区，**紧跟在打开它的那个标签页后面**。
@@ -336,6 +352,10 @@ impl SftpEditorPanel {
             host_tab: None,
             focus_handle: cx.focus_handle(),
             _change: None,
+            diff_open: false,
+            diff_state: None,
+            diff_changes: Vec::new(),
+            diff_stats: (0, 0),
         };
         // 立刻去读。读不出来要在标签页里说清楚原因，只弹一条通知的话用户会以为文件是空的。
         this.start_read(window, cx);
@@ -415,6 +435,10 @@ impl SftpEditorPanel {
             host_tab: None,
             focus_handle: cx.focus_handle(),
             _change: None,
+            diff_open: false,
+            diff_state: None,
+            diff_changes: Vec::new(),
+            diff_stats: (0, 0),
         }
     }
 
@@ -489,8 +513,9 @@ impl SftpEditorPanel {
             None => {
                 self.editor = None;
                 self._change = None;
-                // 编辑器都没了，跳转框也别再露着。
+                // 编辑器都没了，跳转框和差异审阅也别再露着。
                 self.goto_open = false;
+                self.diff_open = false;
                 self.dirty = false;
                 self.read = Read::Failed(SharedString::from(t!(
                     "sftp_editor.decode_failed",
@@ -852,6 +877,9 @@ impl SftpEditorPanel {
                 match outcome {
                     Ok(()) => {
                         this.dirty = false;
+                        this.diff_open = false;
+                        this.diff_changes.clear();
+                        this.diff_stats = (0, 0);
                         this.bytes = Some(cached);
                         window.push_notification(t!("sftp_editor.saved", name => name), cx);
                         // 存完让 SFTP 面板重列目录，把新大小与时间画对。
@@ -883,6 +911,310 @@ impl SftpEditorPanel {
     /// 标签页一起没了；没有改动、或者压根没读出来过（读失败/加载中，`dirty` 都是 `false`），
     /// 就直接关。
     fn close(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.diff_open = false;
+        self.close_now_or_prompt(window, cx)
+    }
+
+    /// 在编辑视图与「未保存改动对比」之间切换。
+    fn toggle_unsaved_diff(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.diff_open {
+            self.diff_open = false;
+            if let Some(editor) = self.editor.clone() {
+                editor.update(cx, |state, cx| state.focus(window, cx));
+            }
+            cx.notify();
+            return;
+        }
+        if !matches!(self.read, Read::Ready) {
+            return;
+        }
+        self.goto_open = false;
+        self.diff_open = true;
+        self.refresh_unsaved_diff(None, cx);
+    }
+
+    /// 零网络请求：直接对比已缓存的远端加载快照 `self.bytes` 与编辑器当前正文。
+    fn refresh_unsaved_diff(&mut self, anchor_line: Option<usize>, cx: &mut Context<Self>) {
+        let (Some(bytes), Some(editor)) = (self.bytes.as_deref(), self.editor.as_ref()) else {
+            return;
+        };
+        let Some(snapshot) = self.encoding.decode(bytes) else {
+            return;
+        };
+        let draft = editor.read(cx).value().to_string();
+        let computed = compute_text_diff(
+            self.path.as_str(),
+            &snapshot,
+            &draft,
+            DiffOptions {
+                ignore_trailing_whitespace: false,
+            },
+        );
+        self.diff_stats = (computed.additions, computed.deletions);
+        self.diff_changes = computed.changes;
+
+        let files = if computed.identical {
+            Vec::new()
+        } else {
+            match DiffFile::parse(&computed.unified_patch) {
+                Ok(mut parsed) => {
+                    if let Some(lang) = &self.language {
+                        for file in &mut parsed {
+                            *file = file.clone().with_language(lang.clone());
+                        }
+                    }
+                    parsed
+                }
+                Err(_) => Vec::new(),
+            }
+        };
+        let path_for_scroll = files.first().map(|f| f.path().clone());
+
+        let state = self
+            .diff_state
+            .get_or_insert_with(|| {
+                cx.new(|cx| {
+                    DiffState::new([], cx)
+                        .with_mode(DiffMode::Split)
+                        .with_context_lines(Some(3))
+                        .with_inline_unit(Some(DiffInlineUnit::Word))
+                })
+            })
+            .clone();
+        state.update(cx, |state, cx| {
+            state.set_files(files, cx);
+            if let (Some(path), Some(line)) = (path_for_scroll, anchor_line) {
+                let pos = DiffLinePosition::new(path, DiffSide::Modified, line.max(1));
+                if state.has_line(&pos) {
+                    state.scroll_to_line(pos, cx);
+                }
+            }
+        });
+        cx.notify();
+    }
+
+    /// 在未保存对比的中缝点 `→` / `✕`：将草稿中这一块改动还原回远端原版。
+    fn revert_unsaved_hunk(
+        &mut self,
+        group_index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (Some(bytes), Some(editor), Some(group)) = (
+            self.bytes.as_deref(),
+            self.editor.clone(),
+            self.diff_changes.get(group_index).cloned(),
+        ) else {
+            return;
+        };
+        let Some(snapshot) = self.encoding.decode(bytes) else {
+            return;
+        };
+        let draft = editor.read(cx).value().to_string();
+        let anchor = group.first_right_line.or(group.first_left_line);
+        let (_, next_draft) = apply_change(&snapshot, &draft, &group, ApplyDirection::LeftToRight);
+        editor.update(cx, |state, cx| {
+            state.set_value(next_draft.clone(), window, cx);
+        });
+        self.dirty = next_draft != snapshot;
+        self.refresh_unsaved_diff(anchor, cx);
+        window.push_notification(t!("sftp_editor.diff_reverted_hunk"), cx);
+    }
+
+    fn render_unsaved_diff_body(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
+        let source_bar = h_flex()
+            .flex_shrink_0()
+            .h(px(36.))
+            .w_full()
+            .items_stretch()
+            .bg(cx.theme().tab_bar)
+            .border_b_1()
+            .border_color(cx.theme().border)
+            .text_xs()
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .px_2p5()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap_1p5()
+                            .child(
+                                div()
+                                    .px_1()
+                                    .py(px(1.))
+                                    .rounded(px(3.))
+                                    .bg(cx.theme().danger.opacity(0.14))
+                                    .border_1()
+                                    .border_color(cx.theme().danger.opacity(0.28))
+                                    .text_size(px(10.))
+                                    .font_semibold()
+                                    .text_color(cx.theme().danger)
+                                    .child(SharedString::from(t!(
+                                        "sftp_editor.diff_remote_snapshot"
+                                    ))),
+                            )
+                            .child(
+                                div()
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(SharedString::from(t!(
+                                        "sftp_editor.diff_remote_snapshot_desc"
+                                    ))),
+                            ),
+                    ),
+            )
+            .child(
+                div()
+                    .w(SPLIT_SEAM_WIDTH)
+                    .flex_shrink_0()
+                    .h_full()
+                    .bg(palette::recessed(cx))
+                    .border_l_1()
+                    .border_r_1()
+                    .border_color(cx.theme().border)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .text_size(px(10.))
+                    .text_color(palette::idle(cx))
+                    .child(SharedString::from(t!("sftp_editor.diff_seam_revert"))),
+            )
+            .child(
+                h_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .px_2p5()
+                    .items_center()
+                    .justify_between()
+                    .when(self.dirty, |this| this.bg(palette::amber().opacity(0.08)))
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .gap_1p5()
+                            .child(
+                                div()
+                                    .px_1()
+                                    .py(px(1.))
+                                    .rounded(px(3.))
+                                    .bg(cx.theme().success.opacity(0.14))
+                                    .border_1()
+                                    .border_color(cx.theme().success.opacity(0.28))
+                                    .text_size(px(10.))
+                                    .font_semibold()
+                                    .text_color(cx.theme().success)
+                                    .child(SharedString::from(t!("sftp_editor.diff_local_draft"))),
+                            )
+                            .child(
+                                div()
+                                    .text_color(palette::amber())
+                                    .child(SharedString::from(t!(
+                                        "sftp_editor.diff_local_draft_desc"
+                                    ))),
+                            ),
+                    ),
+            );
+
+        let body: gpui_kit::AnyElement = if self.diff_changes.is_empty() {
+            div()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_sm()
+                .text_color(cx.theme().muted_foreground)
+                .child(SharedString::from(t!("sftp_editor.diff_no_changes")))
+                .into_any_element()
+        } else if let Some(state) = &self.diff_state {
+            let changes = Rc::new(self.diff_changes.clone());
+            let panel_weak = cx.entity().downgrade();
+            div()
+                .flex_1()
+                .min_h_0()
+                .w_full()
+                .child(
+                    Diff::new(state)
+                        .w_full()
+                        .h(relative(1.))
+                        .border_0()
+                        .header_visible(false)
+                        .hover_highlight(DiffHoverHighlight::Line)
+                        .change_indicator(DiffChangeIndicator::Signs)
+                        .split_ratio(0.5)
+                        .split_seam_width(SPLIT_SEAM_WIDTH)
+                        .render_split_seam(move |row: &DiffSplitRow, _, cx| {
+                            let base = div()
+                                .w(SPLIT_SEAM_WIDTH)
+                                .h_full()
+                                .border_l_1()
+                                .border_r_1()
+                                .border_color(cx.theme().border)
+                                .flex()
+                                .items_center()
+                                .justify_center();
+                            if !row.is_changed() {
+                                return base.bg(palette::recessed(cx)).into_any_element();
+                            }
+                            let found = changes.iter().find(|g| {
+                                g.matches_split_first_row(
+                                    row.original_line(),
+                                    row.modified_line(),
+                                )
+                            });
+                            let Some(group) = found else {
+                                return base
+                                    .bg(palette::surface(cx))
+                                    .child(
+                                        div()
+                                            .w(px(2.))
+                                            .h_full()
+                                            .bg(cx.theme().border.opacity(0.65)),
+                                    )
+                                    .into_any_element();
+                            };
+                            let idx = group.index;
+                            let (glyph, tone) = match group.kind() {
+                                DiffChangeKind::PureAddition => ("✕", cx.theme().danger),
+                                _ => ("→", palette::teal()),
+                            };
+                            let panel = panel_weak.clone();
+                            base.bg(palette::surface(cx))
+                                .child(seam_action_button(
+                                    ("editor-diff-revert", idx),
+                                    glyph,
+                                    tone,
+                                    SharedString::from(t!("sftp_editor.diff_revert_hunk_tip")),
+                                    move |window, cx| {
+                                        if let Some(p) = panel.upgrade() {
+                                            p.update(cx, |this, cx| {
+                                                this.revert_unsaved_hunk(idx, window, cx)
+                                            });
+                                        }
+                                    },
+                                    cx,
+                                ))
+                                .into_any_element()
+                        }),
+                )
+                .into_any_element()
+        } else {
+            div().flex_1().into_any_element()
+        };
+
+        v_flex()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .child(source_bar)
+            .child(body)
+            .into_any_element()
+    }
+
+    fn close_now_or_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.dirty {
             self.confirm_close(window, cx);
         } else {
@@ -1255,15 +1587,56 @@ impl Render for SftpEditorPanel {
                             ),
                     )
                     .child(
-                        // 和信息栏右端那几颗动作同尺寸（`xsmall`），压在 26 高的条里不顶格。
-                        Button::new("sftp-editor-save")
-                            .primary()
-                            .xsmall()
-                            .label(t!("sftp_editor.save"))
-                            .tooltip(t!("sftp_editor.save_tooltip"))
-                            .disabled(!can_save)
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.save(false, window, cx)),
+                        h_flex()
+                            .flex_shrink_0()
+                            .items_center()
+                            .gap_1p5()
+                            .when(ready && (self.dirty || self.diff_open), |this| {
+                                this.when(self.diff_open, |row| {
+                                    row.child(
+                                        div()
+                                            .text_color(palette::amber())
+                                            .child(format!(
+                                                "● +{} −{}",
+                                                self.diff_stats.0, self.diff_stats.1
+                                            )),
+                                    )
+                                })
+                                .child(
+                                    Button::new("sftp-editor-diff-toggle")
+                                        .outline()
+                                        .xsmall()
+                                        .icon(
+                                            Icon::new(if self.diff_open {
+                                                AppIcon::Pencil
+                                            } else {
+                                                AppIcon::FileDiff
+                                            })
+                                            .with_size(ICON_SIZE)
+                                            .text_color(palette::teal()),
+                                        )
+                                        .label(if self.diff_open {
+                                            t!("sftp_editor.back_to_edit")
+                                        } else {
+                                            t!("sftp_editor.diff_changes")
+                                        })
+                                        .disabled(saving)
+                                        .on_click(cx.listener(|this, _, window, cx| {
+                                            this.toggle_unsaved_diff(window, cx)
+                                        })),
+                                )
+                            })
+                            .child(
+                                // 和信息栏右端那几颗动作同尺寸（`xsmall`），压在 26 高的条里不顶格。
+                                Button::new("sftp-editor-save")
+                                    .primary()
+                                    .xsmall()
+                                    .label(t!("sftp_editor.save"))
+                                    .tooltip(t!("sftp_editor.save_tooltip"))
+                                    .disabled(!can_save)
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.save(false, window, cx)
+                                    })),
                             ),
                     ),
             )
@@ -1303,7 +1676,10 @@ impl Render for SftpEditorPanel {
                         .child(SharedString::from(t!("sftp_editor.loading"))),
                 )
             })
-            .when(ready, |this| {
+            .when(ready && self.diff_open, |this| {
+                this.child(self.render_unsaved_diff_body(cx))
+            })
+            .when(ready && !self.diff_open, |this| {
                 // `ready` 蕴含 `editor` 是 `Some`（[`Self::install_text`] 里同时置的）。
                 let editor = self.editor.as_ref().expect("ready 时编辑器一定在");
                 this.child(

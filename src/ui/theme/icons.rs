@@ -44,6 +44,8 @@ pub enum AppIcon {
     Pause,
     /// 向下箭头：drain（Swarm 节点迁走任务）。默认图标集没带，自带一份。
     ArrowDown,
+    /// 左右双向箭头：对调左右对比文件。默认图标集没带，自带一份。
+    ArrowLeftRight,
     /// 竖着一分为二的方框：左右分屏。
     Columns2,
     /// 横着一分为二的方框：上下分屏。
@@ -61,6 +63,8 @@ pub enum AppIcon {
     FileCode,
     /// 带加号的文件：新建远端文件。
     FilePlus,
+    /// 带加减号的文件：远程文件差异对比。
+    FileDiff,
     /// 带加号的文件夹：新建目录。
     FolderPlus,
     /// 带同步箭头的文件夹：SFTP 传输。
@@ -155,6 +159,7 @@ impl IconNamed for AppIcon {
             Self::Docker => "icons/docker.svg",
             Self::Pause => "icons/pause.svg",
             Self::ArrowDown => "icons/arrow-down.svg",
+            Self::ArrowLeftRight => "icons/arrow-left-right.svg",
             Self::Columns2 => "icons/columns-2.svg",
             Self::Rows2 => "icons/rows-2.svg",
             Self::Grid2x2 => "icons/grid-2x2.svg",
@@ -163,6 +168,7 @@ impl IconNamed for AppIcon {
             Self::Download => "icons/download.svg",
             Self::FileCode => "icons/file-code.svg",
             Self::FilePlus => "icons/file-plus.svg",
+            Self::FileDiff => "icons/file-diff.svg",
             Self::FolderPlus => "icons/folder-plus.svg",
             Self::FolderSync => "icons/folder-sync.svg",
             Self::Gauge => "icons/gauge.svg",

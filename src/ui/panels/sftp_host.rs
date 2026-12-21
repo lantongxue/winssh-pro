@@ -43,6 +43,7 @@ use gpui_kit::{
 };
 use rust_i18n::t;
 
+use super::file_diff::open_diff_after_host;
 use super::sftp_editor::open_after_host;
 use super::{SessionEvent, SftpPanel, SftpPanelEvent};
 use crate::{
@@ -50,7 +51,10 @@ use crate::{
     service::{SftpService, SshService, TrustedHostService},
     trusted_host::{HostKeyInfo, TrustPolicy},
     ui::{
-        dialogs::{HostTrustDialog, RemoteCopyTarget, TrustDecision, TrustDecisionHandler},
+        dialogs::{
+            FileCompareSessionTarget, HostTrustDialog, RemoteCopyTarget, TrustDecision,
+            TrustDecisionHandler,
+        },
         theme::palette,
     },
 };
@@ -134,6 +138,22 @@ impl DockedSftpPanel {
             self.alive,
             self.connecting,
             source,
+            cx,
+        )
+    }
+
+    pub(crate) fn file_compare_target(
+        &self,
+        exclude: Option<gpui_kit::EntityId>,
+        cx: &App,
+    ) -> Option<FileCompareSessionTarget> {
+        super::terminal::file_compare_target_for(
+            &self.host,
+            &self.sftp_panel,
+            self.ssh.as_ref(),
+            self.alive,
+            self.connecting,
+            exclude,
             cx,
         )
     }
@@ -360,6 +380,15 @@ impl DockedSftpPanel {
                         &this.dock_area,
                         PanelId::from(cx.entity_id()),
                         editor.clone(),
+                        window,
+                        cx,
+                    );
+                }
+                SftpPanelEvent::OpenDiff(diff) => {
+                    open_diff_after_host(
+                        &this.dock_area,
+                        PanelId::from(cx.entity_id()),
+                        diff.clone(),
                         window,
                         cx,
                     );

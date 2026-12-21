@@ -54,6 +54,7 @@ pub mod clash_subscription_service;
 pub mod command_history_service;
 pub mod credential_service;
 pub mod docker_service;
+pub mod file_diff_service;
 pub mod file_service;
 pub mod forward_service;
 pub mod ftp_service;
@@ -81,6 +82,11 @@ pub use clash_subscription_service::ClashSubscriptionService;
 pub use command_history_service::CommandHistoryService;
 pub use credential_service::CredentialService;
 pub use docker_service::DockerService;
+pub use file_diff_service::{
+    ApplyDirection, ComputedDiff, DiffChangeGroup, DiffChangeKind, DiffOptions, FileDiffService,
+    LineEnding, apply_change, compute_text_diff, detect_line_ending, export_compact_unified_patch,
+    is_binary, sha256_hex, sha256_short,
+};
 pub use file_service::{EditorFileService, FileService};
 pub use forward_service::ForwardService;
 pub use ftp_service::FtpService;

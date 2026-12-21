@@ -19,6 +19,7 @@ mod docker_confirm;
 mod docker_input;
 mod docker_pull;
 mod docker_scale;
+mod file_compare;
 mod file_distribution;
 mod forward_form;
 mod host_trust;
@@ -49,6 +50,10 @@ pub use docker_confirm::DockerConfirmDialog;
 pub use docker_input::DockerInputDialog;
 pub use docker_pull::DockerPullDialog;
 pub use docker_scale::DockerScaleDialog;
+pub use file_compare::{
+    DiffFileEndpoint, FileCompareChannel, FileCompareDialog, FileCompareSessionTarget,
+    current_compare_baseline, set_compare_baseline,
+};
 pub use file_distribution::FileDistributionDialog;
 pub use forward_form::{ForwardFormDialog, ForwardSavedHandler};
 pub use host_trust::{HostTrustDialog, TrustDecision, TrustDecisionHandler};

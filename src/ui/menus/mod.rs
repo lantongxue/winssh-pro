@@ -25,14 +25,18 @@ pub use docker_container_menu::{
 pub use editor_encoding_menu::{EditorEncodingMenu, TextEncoding};
 pub use execution_mode_menu::{ExecutionMode, ExecutionModeMenu};
 pub use host_menu::{HostAction, HostActionHandler, HostMenu};
-pub use local_entry_menu::{LocalEntryAction, LocalEntryActionHandler, LocalEntryMenu};
+pub use local_entry_menu::{
+    LocalCompareMenuContext, LocalEntryAction, LocalEntryActionHandler, LocalEntryMenu,
+};
 pub use model_menu::{ModelGroup, ModelMenu};
 pub use probe_node_menu::{ProbeNodeAction, ProbeNodeActionHandler, ProbeNodeMenu};
 pub use session_group_menu::{SessionGroupAction, SessionGroupMenu};
 #[allow(unused_imports)]
 pub use settings_menu::SettingsMenuActionHandler;
 pub use settings_menu::{SettingsMenu, SettingsMenuAction};
-pub use sftp_entry_menu::{SftpEntryAction, SftpEntryActionHandler, SftpEntryMenu};
+pub use sftp_entry_menu::{
+    SftpCompareMenuContext, SftpEntryAction, SftpEntryActionHandler, SftpEntryMenu,
+};
 pub use terminal_menu::{
     TerminalAction, TerminalActionHandler, TerminalMenu, allowed as terminal_menu_allowed,
 };

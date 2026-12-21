@@ -51,9 +51,10 @@ use gpui_kit::{App, KeyBinding, NoAction};
 use views::FocusSearch;
 
 use panels::{
-    BackTab, Clear, CloseGoToLine, CloseSearch, CopySelection, ExitPaneZoom, ExtendSelectionDown,
-    ExtendSelectionUp, Find, GoToLine, OpenSelection, PasteClipboard, SaveFile, SelectAllEntries,
-    Tab, ToggleBroadcast, ToggleForwards, ToggleHistory, ToggleMonitor, ToggleSftp,
+    BackTab, Clear, CloseGoToLine, CloseSearch, CopySelection, DiffNextChange, DiffPrevChange,
+    DiffRedo, DiffReload, DiffUndo, ExitPaneZoom, ExtendSelectionDown, ExtendSelectionUp, Find,
+    GoToLine, OpenSelection, PasteClipboard, SaveFile, SelectAllEntries, Tab, ToggleBroadcast,
+    ToggleForwards, ToggleHistory, ToggleMonitor, ToggleSftp,
 };
 use workspace::{
     OpenLlmConfigWindow, OpenSettingsWindow, OpenTrustedHosts, OpenVaultWindow,
@@ -79,6 +80,9 @@ command_key!(CMD_A, "a");
 command_key!(CMD_G, "g");
 command_key!(CMD_C, "c");
 command_key!(CMD_F, "f");
+command_key!(CMD_Z, "z");
+command_key!(CMD_SHIFT_Z, "shift-z");
+command_key!(CMD_R, "r");
 
 /// VNC 面板的按键上下文，和 [`VncPanel`](panels::VncPanel) 里那句
 /// `key_context` 同一个名字。
@@ -131,6 +135,12 @@ fn bindings() -> Vec<KeyBinding> {
         // 上下文里生效；输入的 Esc 只在跳转框开着时被消费，关着时放行。
         KeyBinding::new(CMD_G, GoToLine, Some("SftpEditor")),
         KeyBinding::new("escape", CloseGoToLine, Some("SftpEditor")),
+        // 文件差异对比标签页快捷键：上一处 / 下一处变更、内存合入撤销 / 重做、重新读取。
+        KeyBinding::new("shift-f7", DiffPrevChange, Some("FileDiff")),
+        KeyBinding::new("f7", DiffNextChange, Some("FileDiff")),
+        KeyBinding::new(CMD_Z, DiffUndo, Some("FileDiff")),
+        KeyBinding::new(CMD_SHIFT_Z, DiffRedo, Some("FileDiff")),
+        KeyBinding::new(CMD_R, DiffReload, Some("FileDiff")),
         // 终端内的 Tab / Shift-Tab：必须在 `Terminal` 上下文中显式绑定并消费，
         // 否则会被 `Root` 的 `Tab`（焦点切换）抢走，终端永远收不到 `\x09` / `\x1b[Z`。
         KeyBinding::new("tab", Tab, Some("Terminal")),

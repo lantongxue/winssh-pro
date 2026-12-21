@@ -11,6 +11,8 @@ vendor/gpui-pre-macros/target
 vendor/gpui_platform_windows/target
 vendor/gpui_platform_macos/target
 vendor/gpui_platform_linux/target
+vendor/gpui-component/target
+vendor/gpui-kit/target
 # 两份 IronRDP 补丁副本单独跑测试 / 量尺（`cargo test --manifest-path vendor/...`）
 # 时同样会在自己目录下留 target。
 vendor/ironrdp-graphics/target
