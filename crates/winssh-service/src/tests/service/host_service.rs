@@ -1128,3 +1128,90 @@ fn host_tags_insert_update_and_duplicate() {
         assert_eq!(dup_in_db.tags, duplicated.tags);
     });
 }
+
+/// 跳板机引用：新增、读回、修改、清空与复制都必须原样保留，空白串一律归一化为 `None`。
+#[test]
+fn jump_host_id_survives_insert_update_readback_clear_and_duplicate() {
+    db::runtime().block_on(async {
+        let service = service().await;
+        let bastion1 = service.insert_host("生产", draft("bastion-1")).await.unwrap();
+        let bastion2 = service.insert_host("生产", draft("bastion-2")).await.unwrap();
+
+        let mut app_draft = draft("app-01");
+        app_draft.jump_host_id = Some(bastion1.id.to_string());
+        let app = service.insert_host("生产", app_draft).await.unwrap();
+        assert_eq!(app.jump_host_id.as_deref(), Some(bastion1.id.as_ref()));
+
+        // 读回走 stitch：数据库必须真的存下来了。
+        let loaded = service
+            .load_groups()
+            .await
+            .unwrap()
+            .into_iter()
+            .flat_map(|g| g.hosts)
+            .find(|h| h.id == app.id)
+            .unwrap();
+        assert_eq!(loaded.jump_host_id.as_deref(), Some(bastion1.id.as_ref()));
+
+        // 复制出的主机继承跳板机设置。
+        let copy = service.duplicate_host(&app.id).await.unwrap();
+        assert_eq!(copy.jump_host_id.as_deref(), Some(bastion1.id.as_ref()));
+
+        // 换成另一台跳板机再改回直连（纯空白也归一化为 None）。
+        let mut switched = draft("app-01");
+        switched.jump_host_id = Some(bastion2.id.to_string());
+        service.update_host(&app.id, "生产", switched).await.unwrap();
+        let loaded = service
+            .load_groups()
+            .await
+            .unwrap()
+            .into_iter()
+            .flat_map(|g| g.hosts)
+            .find(|h| h.id == app.id)
+            .unwrap();
+        assert_eq!(loaded.jump_host_id.as_deref(), Some(bastion2.id.as_ref()));
+
+        let mut cleared = draft("app-01");
+        cleared.jump_host_id = Some("   ".into());
+        service.update_host(&app.id, "生产", cleared).await.unwrap();
+        let loaded = service
+            .load_groups()
+            .await
+            .unwrap()
+            .into_iter()
+            .flat_map(|g| g.hosts)
+            .find(|h| h.id == app.id)
+            .unwrap();
+        assert_eq!(loaded.jump_host_id, None);
+    });
+}
+
+/// 服务层解析多级跳板链，并拒绝已删除、非 SSH 或会成环的更新。
+#[test]
+fn resolve_jump_chain_loads_multi_hop_and_rejects_broken_references() {
+    db::runtime().block_on(async {
+        let service = service().await;
+        let outer = service.insert_host("生产", draft("outer")).await.unwrap();
+
+        let mut inner_draft = draft("inner");
+        inner_draft.jump_host_id = Some(outer.id.to_string());
+        let inner = service.insert_host("生产", inner_draft).await.unwrap();
+
+        let mut target_draft = draft("target");
+        target_draft.jump_host_id = Some(inner.id.to_string());
+        let target = service.insert_host("生产", target_draft).await.unwrap();
+
+        let chain = service.resolve_jump_chain(&target).await.unwrap();
+        let ids: Vec<&str> = chain.iter().map(|h| h.id.as_ref()).collect();
+        assert_eq!(ids, vec![outer.id.as_ref(), inner.id.as_ref()]);
+
+        // 企图让 outer 反向指回 target：必须被服务层拒掉，不能把环路写进库里。
+        let mut cyclic = draft("outer");
+        cyclic.jump_host_id = Some(target.id.to_string());
+        assert!(service.update_host(&outer.id, "生产", cyclic).await.is_err());
+
+        // 删掉外层跳板后，解析必须报错而不是悄悄退回直连。
+        service.delete_host(&outer.id).await.unwrap();
+        assert!(service.resolve_jump_chain(&target).await.is_err());
+    });
+}

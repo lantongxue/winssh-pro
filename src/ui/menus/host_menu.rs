@@ -15,10 +15,7 @@
 //! 两个入口共用同一份菜单项（[`HostMenu::items_for`]）：⋮ 按钮把它挂成下拉菜单，
 //! 卡片把它挂成右键菜单。项一旦在这里改，两处一起变。
 
-use std::{
-    rc::Rc,
-    sync::{Arc, Mutex},
-};
+use std::rc::Rc;
 
 use gpui_kit::component::{
     ActiveTheme as _, Icon, IconName, Sizable as _,
@@ -36,7 +33,6 @@ use crate::{
     host::Host,
     service::{SshService, TrustedHostService},
     ssh::tmux::{PersistentSession, SessionList},
-    trusted_host::{HostKeyInfo, TrustPolicy},
 };
 use rust_i18n::t;
 
@@ -172,34 +168,24 @@ fn persistent_session_submenu(
 }
 
 async fn load_persistent_sessions(host: Host) -> SessionMenuState {
-    let hostname = host.hostname.to_string();
-    let port = host.port;
-    let finger = match TrustedHostService::open()
-        .fingerprint_for(&hostname, port)
-        .await
-    {
-        Ok(Some(finger)) => finger,
-        // 菜单不是第一次信任主机的地方。若在这里直接用 CaptureAndAbort 连接，
-        // 用户会先看到信任框，但确认后原菜单已被收起，会话列表反而看不见。
+    let plan = match SshService::new().prepare_verified_dial_trust(&host).await {
+        Ok(Some(plan)) => plan,
+        // 菜单不是第一次信任主机的地方。若链上任一跳板机或目标尚未建档，
         // 让正常连接/新建会话走完整的终端信任流程，之后菜单就能直接读取。
         Ok(None) => return SessionMenuState::NeedsTrust,
         Err(_) => return SessionMenuState::Failed,
     };
 
-    let capture: Arc<Mutex<Option<HostKeyInfo>>> = Arc::new(Mutex::new(None));
     let session = SshService::new()
-        .connect_session_trusted(
-            &host,
-            TrustPolicy::Verify {
-                expected: finger,
-                capture,
-            },
-        )
+        .connect_session_trusted_via(&host, plan.target, plan.jumps)
         .await;
     let Ok(session) = session else {
         return SessionMenuState::Failed;
     };
-    TrustedHostService::open().touch(&hostname, port).await.ok();
+    let trusted = TrustedHostService::open();
+    for (hostname, port) in &plan.endpoints {
+        trusted.touch(hostname, *port).await.ok();
+    }
 
     match SshService::new().list_persistent_sessions(&session).await {
         Ok(SessionList::Ready(sessions)) => SessionMenuState::Ready(sessions),

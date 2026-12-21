@@ -576,3 +576,57 @@ fn temp_dir(tag: &str) -> PathBuf {
         std::process::id()
     ))
 }
+
+struct VecAsyncWriter(Vec<u8>);
+
+impl tokio::io::AsyncWrite for VecAsyncWriter {
+    fn poll_write(
+        mut self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+        bytes: &[u8],
+    ) -> std::task::Poll<std::io::Result<usize>> {
+        self.0.extend_from_slice(bytes);
+        std::task::Poll::Ready(Ok(bytes.len()))
+    }
+
+    fn poll_flush(
+        self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::task::Poll::Ready(Ok(()))
+    }
+
+    fn poll_shutdown(
+        self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::task::Poll::Ready(Ok(()))
+    }
+}
+
+#[test]
+fn rewrite_line_stream_preserves_lf_and_crlf_across_chunks() {
+    let input = b"one\r\ntwo\nthree".to_vec();
+    let replacements = vec![(1, b"changed".to_vec()), (2, b"last".to_vec())];
+    let mut reader = std::io::Cursor::new(input);
+    let mut writer = VecAsyncWriter(Vec::new());
+
+    winssh_db::runtime().block_on(async {
+        rewrite_line_stream(&mut reader, &mut writer, &replacements)
+            .await
+            .expect("流式替换行");
+    });
+
+    assert_eq!(writer.0, b"one\r\nchanged\nlast");
+}
+
+#[test]
+fn rewrite_line_stream_rejects_a_line_outside_the_file() {
+    let mut reader = std::io::Cursor::new(b"only\n".to_vec());
+    let mut writer = VecAsyncWriter(Vec::new());
+
+    let error = winssh_db::runtime().block_on(async {
+        rewrite_line_stream(&mut reader, &mut writer, &[(2, b"missing".to_vec())]).await
+    });
+    assert!(error.is_err(), "超出文件范围的替换必须失败");
+}

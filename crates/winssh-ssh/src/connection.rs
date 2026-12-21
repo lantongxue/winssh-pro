@@ -9,14 +9,16 @@
 //! 接到目标主机，之后的每一步都在那条流上原样发生（见 [`dial`]）。SSH 协议
 //! 本身对此一无所知 —— 代理换掉的只是它下面那条字节流。
 
+use std::pin::Pin;
 use std::sync::Arc;
+use std::task::{Context as TaskContext, Poll};
 use std::time::Duration;
 
 use anyhow::{Context as _, Result, anyhow, bail};
 use russh::client::{self, Handle, Msg as ClientMsg};
 use russh::keys::{Error as KeyError, PrivateKey, PrivateKeyWithHashAlg, decode_secret_key};
 use russh::{Channel, Disconnect, Pty};
-use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::TcpStream;
 
 use winssh_domain::host::Host;
@@ -51,6 +53,19 @@ pub struct SshConnection {
     pub channel: Channel<ClientMsg>,
 }
 
+/// 跳板链里的一跳：这一跳的 SSH 主机配置与它的主机密钥信任策略。
+///
+/// 多级跳板按**从外到内**排列（下标 0 是从本机最先拨出的那台跳板机）：
+/// - 第一跳按它自己的代理/组网配置从本机拨出；
+/// - 后续每一跳与最终目标都经由前一跳已认证会话上的 `direct-tcpip` 通道拨出；
+/// - 每一跳的 `SshSession` 都被绑定在下一跳的传输流上，确保整个连接期间不断开，
+///   目标断开时按由内到外的顺序自动释放，不留孤儿连接。
+#[derive(Clone, Debug)]
+pub struct JumpHop {
+    pub host: Host,
+    pub trust: TrustPolicy,
+}
+
 impl SshConnection {
     /// 这条连接本身。终端之外要用它的都拿这个：监控采集、SFTP、端口转发，
     /// 以及分屏出来的第二个 shell。
@@ -77,7 +92,21 @@ impl SshConnection {
         window: WindowSize,
         trust: TrustPolicy,
     ) -> Result<Self> {
-        let session = dial_authenticated(host, trust).await?;
+        Self::connect_trusted_via(host, window, trust, &[]).await
+    }
+
+    /// 经由跳板链（`jumps`，从外到内排列）拨号并完成认证与交互式 Shell 建立。
+    ///
+    /// `jumps` 为空时与 [`Self::connect_trusted`] 等价。非空时先逐级连上跳板机，
+    /// 再经由最后一跳上的 `direct-tcpip` 通道把目标主机接进来 —— 目标地址原样交给
+    /// 跳板机去解析，本机不解析内网目标名。
+    pub async fn connect_trusted_via(
+        host: &Host,
+        window: WindowSize,
+        trust: TrustPolicy,
+        jumps: &[JumpHop],
+    ) -> Result<Self> {
+        let session = dial_authenticated_via(host, trust, jumps).await?;
         let channel = shell_channel(&session.handle, window).await?;
         Ok(Self { session, channel })
     }
@@ -86,7 +115,16 @@ impl SshConnection {
     /// 把已认证的会话直接交出来：监控可以没有终端，只有 SFTP 的服务器
     /// （[`winssh_domain::host::HostKind::Sftp`]）也是，它们要的只是 `session` 本身。
     pub async fn connect_session_trusted(host: &Host, trust: TrustPolicy) -> Result<SshSession> {
-        dial_authenticated(host, trust).await
+        Self::connect_session_trusted_via(host, trust, &[]).await
+    }
+
+    /// 与 [`Self::connect_trusted_via`] 同一趟经跳板链的拨号与认证，但**不开交互式 Shell**。
+    pub async fn connect_session_trusted_via(
+        host: &Host,
+        trust: TrustPolicy,
+        jumps: &[JumpHop],
+    ) -> Result<SshSession> {
+        dial_authenticated_via(host, trust, jumps).await
     }
 
     /// 按 [`Host`] 拨号，不做主机密钥校验（本机 Shell 测试等场景）。
@@ -172,6 +210,45 @@ impl WindowSize {
     }
 }
 
+/// 沿跳板链逐级拨号并认证，最终连上 `host`。
+///
+/// `jumps` 按从外到内排列：第一跳从本机拨出（遵循它自己的代理/组网设置），
+/// 之后的每一跳和最终目标都在前一跳的 `direct-tcpip` 通道上完成 SSH 握手与认证。
+async fn dial_authenticated_via(
+    host: &Host,
+    trust: TrustPolicy,
+    jumps: &[JumpHop],
+) -> Result<SshSession> {
+    let mut current: Option<(&Host, SshSession)> = None;
+
+    for hop in jumps {
+        let session = match current {
+            None => dial_authenticated(&hop.host, hop.trust.clone()).await,
+            Some((prev_host, prev_session)) => {
+                dial_authenticated_through(prev_host, prev_session, &hop.host, hop.trust.clone())
+                    .await
+            }
+        }
+        .with_context(|| {
+            t!(
+                "ssh.jump_connect_failed",
+                jump => hop.host.name,
+                host => hop.host.hostname,
+                port => hop.host.port,
+            )
+            .to_string()
+        })?;
+        current = Some((&hop.host, session));
+    }
+
+    match current {
+        None => dial_authenticated(host, trust).await,
+        Some((prev_host, prev_session)) => {
+            dial_authenticated_through(prev_host, prev_session, host, trust).await
+        }
+    }
+}
+
 /// 拨号 + 认证，拿回会话凭据。
 ///
 /// [`SshConnection::connect_trusted`] 与 [`SshConnection::connect_session_trusted`]
@@ -179,6 +256,66 @@ impl WindowSize {
 /// 一模一样，分开写迟早会有一边漏对一步。
 async fn dial_authenticated(host: &Host, trust: TrustPolicy) -> Result<SshSession> {
     let config = build_config();
+    // 拨号自己带上下文（直连和走代理该说的话不一样），所以这一层不再包一遍。
+    let stream = dial(host, config.nodelay).await?;
+    connect_over_stream(host, config, stream, trust).await
+}
+
+/// 经由已认证的上一跳 SSH 会话开一条 `direct-tcpip` 通道，并在通道流上完成下一跳的
+/// SSH 握手与认证。
+///
+/// `jump_session` 移交给 [`JumpStream`] 保活：只要内层连接还在跑，`russh` 的内层会话
+/// 任务就握着这条流，上一跳的 `Handle` 不会被 drop；内层断线或被释放时，流随会话任务
+/// 一起丢弃，按声明顺序先收通道再收上一跳会话。
+async fn dial_authenticated_through(
+    jump_host: &Host,
+    jump_session: SshSession,
+    target: &Host,
+    trust: TrustPolicy,
+) -> Result<SshSession> {
+    let channel = jump_session
+        .handle
+        .channel_open_direct_tcpip(
+            target.hostname.to_string(),
+            u32::from(target.port),
+            "127.0.0.1".to_string(),
+            0,
+        )
+        .await
+        .map_err(|error| {
+            let reason = match &error {
+                russh::Error::ChannelOpenFailure(failure) => {
+                    super::forward::describe_rejection(failure)
+                }
+                _ => error.to_string(),
+            };
+            anyhow!(
+                "{}",
+                t!(
+                    "ssh.jump_forward_failed",
+                    jump => jump_host.name,
+                    host => target.hostname,
+                    port => target.port,
+                    reason => reason,
+                )
+            )
+        })?;
+
+    let stream: Box<dyn Transport> = Box::new(JumpStream {
+        stream: channel.into_stream(),
+        _jump_session: jump_session,
+    });
+    connect_over_stream(target, build_config(), stream, trust).await
+}
+
+/// 在已建立的底层字节流（TCP、SOCKS5 或跳板机 `direct-tcpip` 通道）上完成 SSH 握手、
+/// 主机密钥校验与用户认证。
+async fn connect_over_stream(
+    host: &Host,
+    config: client::Config,
+    stream: Box<dyn Transport>,
+    trust: TrustPolicy,
+) -> Result<SshSession> {
     // 登记处要在建连之前就造好：Handler 会被 `russh` 拿走，之后再没有
     // 途径拿回它，所以这里留一份克隆，两边指向同一张表。
     let forwards = ForwardRegistry::default();
@@ -186,8 +323,6 @@ async fn dial_authenticated(host: &Host, trust: TrustPolicy) -> Result<SshSessio
     let handler = SshHandler::new(forwards.clone(), host_addr, trust);
     let user = host.user.to_string();
 
-    // 拨号自己带上下文（直连和走代理该说的话不一样），所以这一层不再包一遍。
-    let stream = dial(host, config.nodelay).await?;
     let mut handle = client::connect_stream(Arc::new(config), stream, handler)
         .await
         .with_context(|| {
@@ -252,6 +387,46 @@ async fn shell_channel(
 trait Transport: AsyncRead + AsyncWrite + Unpin + Send {}
 
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> Transport for T {}
+
+/// 跑在上一跳 SSH 会话 `direct-tcpip` 通道上的字节流。
+///
+/// 字段顺序不可调换：Rust 按声明顺序 drop 字段，先丢弃 `stream`（关闭转发通道）
+/// 再丢弃 `_jump_session`（释放上一跳 `Arc<Handle>`，递归收尾多级跳板）。
+struct JumpStream<S> {
+    stream: S,
+    _jump_session: SshSession,
+}
+
+impl<S: AsyncRead + Unpin> AsyncRead for JumpStream<S> {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut TaskContext<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.stream).poll_read(cx, buf)
+    }
+}
+
+impl<S: AsyncWrite + Unpin> AsyncWrite for JumpStream<S> {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut TaskContext<'_>,
+        buf: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        Pin::new(&mut self.stream).poll_write(cx, buf)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.stream).poll_flush(cx)
+    }
+
+    fn poll_shutdown(
+        mut self: Pin<&mut Self>,
+        cx: &mut TaskContext<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.stream).poll_shutdown(cx)
+    }
+}
 
 /// 拨到目标主机：直连，或者请一台 SOCKS5 代理替我们接过去。
 ///
@@ -403,6 +578,8 @@ pub enum SshChannelEvent {
     Closed,
 }
 
-// 连接层的单元测试（含“经代理拨号”“经组网拨号”）是跨 ssh + proxy + easytier +
-// db 的集成测试，留在根包（`src/tests/ssh/connection.rs`，从根包的 `src/ssh/mod.rs`
-// 桩挂回）—— 那边能同时拿到这几个 crate，本 crate 只依赖 proxy 而不该反向依赖它们。
+// 跨 proxy + easytier + db 的连接层集成测试留在根包（`src/tests/ssh/connection.rs`）；
+// 仅依赖本 crate 的 ProxyJump 端到端测试挂在下方。
+#[cfg(test)]
+#[path = "tests/ssh/connection.rs"]
+mod tests;

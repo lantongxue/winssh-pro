@@ -20,8 +20,10 @@
 //! gpui 的前台线程上。
 
 use std::collections::HashMap;
+use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context as _, Result, anyhow, bail};
 use rust_i18n::t;
@@ -263,6 +265,31 @@ impl WslFs {
             })
     }
 
+    /// 按字节范围读取文件，返回的数据长度最多为 `length`。
+    pub async fn read_range(&self, target: &str, offset: u64, length: usize) -> Result<Vec<u8>> {
+        let target = path::normalize(target);
+        let this = self.clone();
+        let label = target.clone();
+        let closure_target = target.clone();
+        let error_label = target;
+        blocking(move || {
+            let windows = this.windows_path(&closure_target)?;
+            let mut file = std::fs::File::open(&windows)
+                .with_context(|| t!("sftp_err.action_read_file", path => label).to_string())?;
+            file.seek(SeekFrom::Start(offset))?;
+            let mut bytes = Vec::with_capacity(length.min(256 * 1024));
+            file.take(length as u64).read_to_end(&mut bytes)?;
+            Ok(bytes)
+        })
+        .await
+        .map_err(|error| {
+            failed(
+                t!("sftp_err.action_read_file", path => error_label).to_string(),
+                error,
+            )
+        })
+    }
+
     /// 整篇覆盖写回（字节已经由调用方按目标编码编好）。
     pub async fn write_bytes(&self, target: &str, bytes: Vec<u8>) -> Result<()> {
         let target = path::normalize(target);
@@ -276,6 +303,31 @@ impl WslFs {
                     error,
                 )
             })
+    }
+
+    /// 以流式方式重建文件，只替换给出的零起始行号，行尾沿用原文件。
+    pub async fn rewrite_lines(
+        &self,
+        target: &str,
+        replacements: Vec<(u64, Vec<u8>)>,
+    ) -> Result<()> {
+        if replacements.is_empty() {
+            return Ok(());
+        }
+        let target = path::normalize(target);
+        let this = self.clone();
+        let label = target.clone();
+        blocking(move || {
+            let path = this.windows_path(&target)?;
+            rewrite_lines_blocking(&path, replacements)
+        })
+        .await
+        .map_err(|error| {
+            failed(
+                t!("sftp_err.action_save_file", path => label).to_string(),
+                error,
+            )
+        })
     }
 
     /// 把共享根探定。首次调用会碰文件系统（还可能把发行版拉起来），所以从
@@ -572,6 +624,119 @@ where
             .with_context(|| t!("wslfs.err.interrupted").to_string())?
     })
     .await
+}
+
+fn rewrite_lines_blocking(
+    path: &std::path::Path,
+    mut replacements: Vec<(u64, Vec<u8>)>,
+) -> Result<()> {
+    replacements.sort_by_key(|(line, _)| *line);
+    let mut source = std::fs::File::open(path)?;
+    let temp = temporary_path(path);
+    let outcome = (|| {
+        let mut target = std::fs::File::create(&temp)?;
+        let mut input = [0u8; 64 * 1024];
+        let mut line = Vec::new();
+        let mut line_number = 0u64;
+        let mut replacement_index = 0usize;
+        let mut ended_with_newline = false;
+
+        loop {
+            let read = source.read(&mut input)?;
+            if read == 0 {
+                break;
+            }
+            for byte in &input[..read] {
+                if *byte == b'\n' {
+                    write_replaced_line(
+                        &mut target,
+                        &line,
+                        true,
+                        line_number,
+                        &replacements,
+                        &mut replacement_index,
+                    )?;
+                    line.clear();
+                    line_number += 1;
+                    ended_with_newline = true;
+                } else {
+                    line.push(*byte);
+                    ended_with_newline = false;
+                }
+            }
+        }
+
+        if !ended_with_newline || line_number == 0 {
+            write_replaced_line(
+                &mut target,
+                &line,
+                false,
+                line_number,
+                &replacements,
+                &mut replacement_index,
+            )?;
+        }
+        if replacement_index != replacements.len() {
+            bail!("line replacement is outside the file");
+        }
+        target.flush()?;
+        drop(target);
+        std::fs::remove_file(path)?;
+        std::fs::rename(&temp, path)?;
+        Ok(())
+    })();
+    if outcome.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    outcome
+}
+
+fn write_replaced_line(
+    target: &mut std::fs::File,
+    original: &[u8],
+    has_newline: bool,
+    line_number: u64,
+    replacements: &[(u64, Vec<u8>)],
+    replacement_index: &mut usize,
+) -> Result<()> {
+    if replacements
+        .get(*replacement_index)
+        .is_some_and(|(line, _)| *line < line_number)
+    {
+        bail!("line replacements must be sorted and unique");
+    }
+    let replacement = replacements
+        .get(*replacement_index)
+        .filter(|(line, _)| *line == line_number)
+        .map(|(_, bytes)| bytes.as_slice());
+    if let Some(bytes) = replacement {
+        target.write_all(bytes)?;
+        *replacement_index += 1;
+    } else if has_newline && original.last() == Some(&b'\r') {
+        target.write_all(&original[..original.len() - 1])?;
+    } else {
+        target.write_all(original)?;
+    }
+    if has_newline {
+        target.write_all(if original.last() == Some(&b'\r') {
+            b"\r\n"
+        } else {
+            b"\n"
+        })?;
+    }
+    Ok(())
+}
+
+fn temporary_path(path: &std::path::Path) -> PathBuf {
+    let stamp = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or_default();
+    let name = path
+        .file_name()
+        .map(|name| name.to_string_lossy())
+        .unwrap_or_else(|| "file".into());
+    path.with_file_name(format!(".{name}.winssh-{stamp}.part"))
 }
 
 /// 问发行版要一次家目录。问不到给 `/`，理由见 [`WslFs::home`]。

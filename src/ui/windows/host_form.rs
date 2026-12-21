@@ -14,10 +14,8 @@
 //! - [`HostFormWindow`]：开这一扇窗、把 [`HostForm`] 的字段部件嵌进 Settings 分页、
 //!   底部「取消 / 创建（保存）」与提交收尾。
 //!
-//! 认证那几格是连接层真的会用的：密码、私钥（整份 PEM 文本）与私钥密码都跟着
-//! [`HostDraft`] 落库，开会话时由 [`crate::ssh`] 拿去认证。跳板机选择与标签还只是
-//! 界面上的东西 —— 模型里没有它们的位置，提交时也就无处可去，等各自的连接层/展示层
-//! 落地后再接线。
+//! 认证那几格是连接层真的会用的：密码、私钥（整份 PEM 文本）、私钥密码与跳板机都跟着
+//! [`HostDraft`] 落库，开会话时由 [`crate::service::SshService`] 拿去建连与认证。
 //!
 //! 提交之后去哪儿由"新建还是编辑"决定，收尾则归 [`HostExplorerView`]：新建完跳到目标
 //! 分组并选中新主机，编辑完刷新列表与右侧的信息面板。落库是事务式的 —— 新建时那条
@@ -277,6 +275,20 @@ fn proxy_modes() -> Vec<SharedString> {
     ProxyMode::ALL.map(|mode| mode.label()).to_vec()
 }
 
+/// 跳板机下拉的候选：头一行是"直接连接(不经跳板)"，其余是所有可作为跳板的 SSH 主机。
+fn bastion_labels(bastions: &[Host]) -> Vec<SharedString> {
+    let mut labels = vec![SharedString::from(t!("host_form.bastion_none"))];
+    labels.extend(bastions.iter().map(|host| {
+        t!(
+            "host_form.bastion_item",
+            name => host.name,
+            hostname => host.hostname,
+        )
+        .into()
+    }));
+    labels
+}
+
 /// "经组网"那个下拉的候选：每台组网主机一行，名字后面跟它的网络名称 ——
 /// 两台主机进同一张网（比如一台用户态、一台虚拟网卡）时靠名字分辨。
 fn network_labels(networks: &[Host]) -> Vec<SharedString> {
@@ -492,7 +504,12 @@ pub struct HostForm {
     sftp_mode: Entity<SelectState<Vec<SharedString>>>,
     sftp_run_as: Entity<InputState>,
     sftp_command: Entity<InputState>,
+    /// 可作为跳板机的 SSH 主机列表（已排除自身与会成环的机器），下标 + 1 对着 [`Self::proxy_jump`]。
+    bastions: Vec<Host>,
     proxy_jump: Entity<SelectState<Vec<SharedString>>>,
+    /// 编辑已有主机时，原存的 `jump_host_id` 已不存在或不再是 SSH 主机：
+    /// 下拉回落到"直接连接"，并在底下给一句提醒。
+    missing_jump_host: bool,
     /// 走不走 SOCKS5 代理：不使用 / 跟随全局 / 配置代理，见 [`proxy_modes`]。
     ///
     /// 和跳板机（`proxy_jump`）是两回事，别看名字像：跳板机是**在 SSH 之内**
@@ -1126,21 +1143,49 @@ impl HostForm {
         )
         .detach();
 
-        let mut bastions = vec![SharedString::from(t!("host_form.bastion_none"))];
-        for group in groups {
-            for host in &group.hosts {
-                bastions.push(
-                    t!(
-                        "host_form.bastion_item",
-                        name => host.name,
-                        hostname => host.hostname,
-                    )
-                    .into(),
-                );
-            }
-        }
-        let proxy_jump =
-            cx.new(|cx| SelectState::new(bastions, Some(IndexPath::default()), window, cx));
+        // 跳板机候选仅包含 SSH 主机，且排除正在编辑的自身及任何会形成跳板环路的机器。
+        let edited_id = editing.map(|(edited, _)| edited.id.as_ref());
+        let all_hosts: std::collections::HashMap<&str, &Host> = groups
+            .iter()
+            .flat_map(|group| &group.hosts)
+            .map(|host| (host.id.as_ref(), host))
+            .collect();
+        let bastions: Vec<Host> = groups
+            .iter()
+            .flat_map(|group| &group.hosts)
+            .filter(|host| host.kind == HostKind::Ssh)
+            .filter(|host| {
+                edited_id.is_none_or(|id| {
+                    !crate::host::would_create_jump_cycle(id, host.id.as_ref(), |lookup_id| {
+                        all_hosts.get(lookup_id).copied()
+                    })
+                })
+            })
+            .cloned()
+            .collect();
+        let initial_jump_id = editing.and_then(|(host, _)| {
+            crate::host::normalize_jump_host_id(host.jump_host_id.as_deref())
+        });
+        let initial_jump_ix = initial_jump_id
+            .and_then(|id| bastions.iter().position(|host| host.id.as_ref() == id))
+            .map(|ix| ix + 1);
+        let missing_jump_host = initial_jump_id.is_some() && initial_jump_ix.is_none();
+        let proxy_jump = cx.new(|cx| {
+            SelectState::new(
+                bastion_labels(&bastions),
+                Some(IndexPath::new(initial_jump_ix.unwrap_or(0))),
+                window,
+                cx,
+            )
+        });
+        cx.subscribe(
+            &proxy_jump,
+            |_, _, _: &SelectEvent<Vec<SharedString>>, cx| {
+                // 换了跳板机，底下的说明文案要跟着刷新。
+                cx.notify();
+            },
+        )
+        .detach();
 
         cx.subscribe(
             &auth_type,
@@ -1264,7 +1309,9 @@ impl HostForm {
             sftp_mode,
             sftp_run_as,
             sftp_command,
+            bastions,
             proxy_jump,
+            missing_jump_host,
             proxy_mode,
             proxy_host,
             proxy_port,
@@ -1682,9 +1729,7 @@ impl HostForm {
         }
     }
 
-    /// 校验必填项并组装一份待入库的 [`HostDraft`]。id 归仓储层分配，
-    /// 这里不碰；跳板机选择目前无处可去——模型里还没有它的位置，
-    /// 等连接层的 ProxyJump 落地后再决定怎么接。
+    /// 校验必填项并组装一份待入库的 [`HostDraft`]。id 归仓储层分配，这里不碰。
     fn build_draft(&self, cx: &App) -> Result<(SharedString, HostDraft), SharedString> {
         let kind = self.selected_kind(cx);
         let name = self.name.read(cx).value().trim().to_string();
@@ -1785,7 +1830,12 @@ impl HostForm {
         if auth_method == AuthMethod::PublicKey && key_content.is_empty() {
             return Err(t!("host_form.key_content_required").into());
         }
-        let jump_host_id: Option<String> = None;
+        let jump_host_id = if matches!(kind, HostKind::Ssh | HostKind::Sftp) {
+            self.selected_jump_host(cx)
+                .map(|bastion| bastion.id.to_string())
+        } else {
+            None
+        };
 
         let proxy = self.build_proxy(cx);
         // 选了"配置代理"却没填全、选了"经组网"却没挑哪张网，存下来的那份配置
@@ -1891,6 +1941,33 @@ impl HostForm {
     fn selected_network(&self, cx: &App) -> Option<&Host> {
         let row = self.proxy_network.read(cx).selected_index(cx)?.row;
         self.networks.get(row)
+    }
+
+    /// 跳板机下拉现在挑中的那台 SSH 主机；停在头一行（直接连接）时返回 `None`。
+    fn selected_jump_host(&self, cx: &App) -> Option<&Host> {
+        let row = self.proxy_jump.read(cx).selected_index(cx)?.row;
+        row.checked_sub(1).and_then(|ix| self.bastions.get(ix))
+    }
+
+    /// 跳板机下拉底下的说明文案。
+    fn jump_hint(&self, cx: &App) -> Option<SharedString> {
+        if let Some(bastion) = self.selected_jump_host(cx) {
+            return Some(
+                t!(
+                    "host_form.jump_hint_via",
+                    name => bastion.name,
+                    address => bastion.address(),
+                )
+                .into(),
+            );
+        }
+        if self.missing_jump_host {
+            return Some(t!("host_form.jump_hint_missing").into());
+        }
+        if self.bastions.is_empty() {
+            return Some(t!("host_form.jump_hint_empty").into());
+        }
+        None
     }
 
     /// 从系统文件对话框里挑一个私钥文件，把**内容**读进框里。
@@ -2282,11 +2359,28 @@ impl HostForm {
 
     /// 跳板机那一格。进了「高级」页 —— 它和代理都是"从哪儿绕过去"的事。
     fn render_jump(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        field(
-            t!("host_form.field_proxy_jump").into(),
-            Select::new(&self.proxy_jump).w_full(),
-            cx,
-        )
+        let hint = self.jump_hint(cx);
+        let is_missing_warning = self.selected_jump_host(cx).is_none() && self.missing_jump_host;
+        v_flex()
+            .gap_1p5()
+            .w_full()
+            .child(field(
+                t!("host_form.field_proxy_jump").into(),
+                Select::new(&self.proxy_jump).w_full(),
+                cx,
+            ))
+            .when_some(hint, |el, text| {
+                el.child(
+                    div()
+                        .text_xs()
+                        .text_color(if is_missing_warning {
+                            palette::amber()
+                        } else {
+                            palette::idle(cx)
+                        })
+                        .child(text),
+                )
+            })
     }
 
     /// 终端主题那一格：一条触发行（当前那套的底色、前景与 16 色都在上面），
@@ -3377,12 +3471,21 @@ impl HostFormWindow {
         match kind {
             // 串口：只剩终端那一组 —— 跳板机与代理是网络协议的事，本机设备不沾。
             HostKind::Serial => page.group(terminal()),
-            _ => page
+            // SSH / SFTP 走 SSH 传输，支持经另一台 SSH 主机 ProxyJump。
+            HostKind::Ssh | HostKind::Sftp => page
                 .group(
                     SettingGroup::new()
                         .title(t!("host_form.group_jump"))
                         .item(self.row(|this, cx| this.render_jump(cx).into_any_element())),
                 )
+                .group(
+                    SettingGroup::new()
+                        .title(t!("host_form.group_proxy"))
+                        .item(self.row(|this, cx| this.render_proxy_section(cx).into_any_element())),
+                )
+                .group(terminal()),
+            // 其他网络协议（VNC / RDP / Telnet / FTP / S3 / WebDAV）不走 SSH ProxyJump。
+            _ => page
                 .group(
                     SettingGroup::new()
                         .title(t!("host_form.group_proxy"))

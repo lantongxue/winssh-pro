@@ -15,7 +15,10 @@ use sea_orm::{
 use crate::{
     db::{self, entities::host, entities::host_group},
     forward::{self, PortForward},
-    host::{AuthMethod, Host, HostDraft, HostGroup, HostKind, MonitorIntervals},
+    host::{
+        AuthMethod, Host, HostDraft, HostGroup, HostKind, JumpChainError, MAX_JUMP_HOPS,
+        MonitorIntervals, normalize_jump_host_id, resolve_jump_chain,
+    },
     repository::HostRepository,
 };
 use rust_i18n::t;
@@ -99,6 +102,7 @@ impl HostService {
             let group_id = this.ensure_group(&txn, &group).await?;
             let id = next_host_id(&draft.name);
             let sort_order = this.repo.max_host_sort_in_group(&txn, group_id).await? + 1;
+            let jump_host_id = normalize_jump_host_id(draft.jump_host_id.as_deref()).map(str::to_owned);
             this.repo
                 .insert_host(
                     &txn,
@@ -116,7 +120,7 @@ impl HostService {
                         password: Set(draft.password.clone()),
                         key_content: Set(draft.key_content.clone()),
                         key_passphrase: Set(draft.key_passphrase.clone()),
-                        jump_host_id: Set(draft.jump_host_id.clone()),
+                        jump_host_id: Set(jump_host_id.clone()),
                         // 采集节奏不在表单里，新主机先拿出厂值；改它的地方是
                         // 监控面板的设置页（[`Self::update_monitor_intervals`]）。
                         monitor_interval_secs: Set(MonitorIntervals::default().monitor_secs),
@@ -159,7 +163,7 @@ impl HostService {
                 password: draft.password.into(),
                 key_content: draft.key_content.into(),
                 key_passphrase: draft.key_passphrase.into(),
-                jump_host_id: draft.jump_host_id.map(|value| value.into()),
+                jump_host_id: jump_host_id.map(Into::into),
                 monitor_intervals: MonitorIntervals::default(),
                 forwards: Vec::new(),
                 tags: draft.tags,
@@ -188,6 +192,12 @@ impl HostService {
         db::run(async move {
             let txn = this.db.begin().await?;
             let group_id = this.ensure_group(&txn, &group).await?;
+            let jump_host_id =
+                normalize_jump_host_id(draft.jump_host_id.as_deref()).map(str::to_owned);
+            if let Some(ref candidate) = jump_host_id {
+                this.ensure_no_jump_cycle(&txn, &id, &draft.name, candidate)
+                    .await?;
+            }
             let updated = this
                 .repo
                 .update_host(
@@ -206,7 +216,7 @@ impl HostService {
                         password: Set(draft.password.clone()),
                         key_content: Set(draft.key_content.clone()),
                         key_passphrase: Set(draft.key_passphrase.clone()),
-                        jump_host_id: Set(draft.jump_host_id.clone()),
+                        jump_host_id: Set(jump_host_id),
                         // 表单不认这五列，别把用户在监控面板里调好的节奏、
                         // 在端口转发对话框里加的规则、在命令历史里开的 shell
                         // 集成、在 SFTP 面板里攒的收藏夹顺手抹掉。`NotSet` 的列
@@ -342,35 +352,7 @@ impl HostService {
             Ok(Host {
                 id: new_id,
                 name: new_name.into(),
-                kind: HostKind::from_str_or_default(&source.kind),
-                user: source.user.into(),
-                hostname: source.hostname.into(),
-                port: source.port,
-                platform: source.platform.into(),
-                auth_method: crate::host::AuthMethod::from_str_or_default(&source.auth_method),
-                password: source.password.into(),
-                key_content: source.key_content.into(),
-                key_passphrase: source.key_passphrase.into(),
-                jump_host_id: source.jump_host_id.map(|value| value.into()),
-                monitor_intervals: MonitorIntervals {
-                    monitor_secs: source.monitor_interval_secs,
-                    status_secs: source.status_interval_secs,
-                }
-                .clamped(),
-                forwards: forward::decode(&source.forwards),
-                tags: crate::host::decode_tags(&source.tags),
-                proxy: crate::proxy::decode(&source.proxy),
-                vnc: winssh_domain::settings::vnc::decode(&source.vnc_settings),
-                rdp: winssh_domain::settings::rdp::decode(&source.rdp_settings),
-                serial: crate::serial::decode(&source.serial_settings),
-                easytier: crate::easytier::decode(&source.easytier_settings),
-                s3: crate::s3::decode(&source.s3_settings),
-                ftp: crate::ftp::decode(&source.ftp_settings),
-                webdav: crate::webdav::decode(&source.webdav_settings),
-                sftp: winssh_domain::settings::sftp::decode(&source.sftp_settings),
-                terminal_scheme: source.terminal_scheme.into(),
-                shell_integration: source.shell_integration,
-                favorites: crate::host::decode_favorites(&source.favorites),
+                ..hydrate_host(source)
             })
         })
         .await
@@ -534,6 +516,77 @@ impl HostService {
         .await
     }
 
+    /// 按 `host.jump_host_id` 从库里解析整条跳板链（从外到内排列，不含 `host` 本身）。
+    ///
+    /// 未配置跳板机时直接返回空列表、不碰数据库。引用缺失、目标不是 SSH 主机、
+    /// 成环或超深时一律返回错误，绝不静默退回直连。
+    pub async fn resolve_jump_chain(&self, host: &Host) -> Result<Vec<Host>> {
+        if normalize_jump_host_id(host.jump_host_id.as_deref()).is_none() {
+            return Ok(Vec::new());
+        }
+        let this = self.clone();
+        let host = host.clone();
+        db::run(async move {
+            let mut loaded = std::collections::HashMap::<String, Host>::new();
+            let mut visited = std::collections::HashSet::<String>::new();
+            if !host.id.is_empty() {
+                visited.insert(host.id.to_string());
+            }
+            let mut next =
+                normalize_jump_host_id(host.jump_host_id.as_deref()).map(str::to_owned);
+            let mut steps = 0usize;
+            while let Some(id) = next {
+                if !visited.insert(id.clone()) || steps > MAX_JUMP_HOPS {
+                    break;
+                }
+                steps += 1;
+                let Some(row) = this.repo.find_host(&this.db, &id).await? else {
+                    break;
+                };
+                let hop = hydrate_host(row);
+                next = normalize_jump_host_id(hop.jump_host_id.as_deref()).map(str::to_owned);
+                loaded.insert(id, hop);
+            }
+            resolve_jump_chain(&host, |id| loaded.get(id)).map_err(Into::into)
+        })
+        .await
+    }
+
+    /// 更新主机跳板引用前检查是否成环（含自引用或候选自身在坏环里）。
+    async fn ensure_no_jump_cycle(
+        &self,
+        conn: &impl ConnectionTrait,
+        host_id: &str,
+        host_name: &str,
+        candidate_id: &str,
+    ) -> Result<()> {
+        if candidate_id == host_id {
+            return Err(JumpChainError::Cycle {
+                host_name: SharedString::from(host_name.to_owned()),
+            }
+            .into());
+        }
+        let mut visited = std::collections::HashSet::<String>::new();
+        visited.insert(candidate_id.to_owned());
+        let mut cursor = Some(candidate_id.to_owned());
+        while let Some(id) = cursor {
+            let Some(row) = self.repo.find_host(conn, &id).await? else {
+                break;
+            };
+            let Some(next) = normalize_jump_host_id(row.jump_host_id.as_deref()) else {
+                break;
+            };
+            if next == host_id || !visited.insert(next.to_owned()) {
+                return Err(JumpChainError::Cycle {
+                    host_name: SharedString::from(host_name.to_owned()),
+                }
+                .into());
+            }
+            cursor = Some(next.to_owned());
+        }
+        Ok(())
+    }
+
     /// 按名字取回分组 id，没有就建一个，排到现有分组的末尾。
     async fn ensure_group(&self, conn: &impl ConnectionTrait, name: &str) -> Result<i64> {
         if let Some(group) = self.repo.find_group(conn, name).await? {
@@ -545,50 +598,53 @@ impl HostService {
     }
 }
 
+/// 把 `hosts` 表的一行还原成领域模型 [`Host`]。
+fn hydrate_host(host: host::Model) -> Host {
+    Host {
+        id: host.id.into(),
+        name: host.name.into(),
+        kind: HostKind::from_str_or_default(&host.kind),
+        user: host.user.into(),
+        hostname: host.hostname.into(),
+        port: host.port,
+        platform: host.platform.into(),
+        auth_method: AuthMethod::from_str_or_default(&host.auth_method),
+        password: host.password.into(),
+        key_content: host.key_content.into(),
+        key_passphrase: host.key_passphrase.into(),
+        jump_host_id: normalize_jump_host_id(host.jump_host_id.as_deref())
+            .map(|value| value.to_owned().into()),
+        // 老库补出来的列可能是 0，夹一道再交给界面 —— 轮询间隔
+        // 是拿去当定时器用的，0 会变成一条不停歇的采集。
+        monitor_intervals: MonitorIntervals {
+            monitor_secs: host.monitor_interval_secs,
+            status_secs: host.status_interval_secs,
+        }
+        .clamped(),
+        forwards: forward::decode(&host.forwards),
+        tags: crate::host::decode_tags(&host.tags),
+        proxy: crate::proxy::decode(&host.proxy),
+        vnc: winssh_domain::settings::vnc::decode(&host.vnc_settings),
+        rdp: winssh_domain::settings::rdp::decode(&host.rdp_settings),
+        serial: crate::serial::decode(&host.serial_settings),
+        easytier: crate::easytier::decode(&host.easytier_settings),
+        s3: crate::s3::decode(&host.s3_settings),
+        ftp: crate::ftp::decode(&host.ftp_settings),
+        webdav: crate::webdav::decode(&host.webdav_settings),
+        sftp: winssh_domain::settings::sftp::decode(&host.sftp_settings),
+        terminal_scheme: host.terminal_scheme.into(),
+        shell_integration: host.shell_integration,
+        favorites: crate::host::decode_favorites(&host.favorites),
+    }
+}
+
 /// 两表查询结果拼回 [`HostGroup`]：分组带着各自的主机，顺序照旧。
 fn stitch(groups_with_hosts: Vec<(host_group::Model, Vec<host::Model>)>) -> Vec<HostGroup> {
     groups_with_hosts
         .into_iter()
         .map(|(group, hosts)| HostGroup {
             name: group.name.into(),
-            hosts: hosts
-                .into_iter()
-                .map(|host| Host {
-                    id: host.id.into(),
-                    name: host.name.into(),
-                    kind: HostKind::from_str_or_default(&host.kind),
-                    user: host.user.into(),
-                    hostname: host.hostname.into(),
-                    port: host.port,
-                    platform: host.platform.into(),
-                    auth_method: AuthMethod::from_str_or_default(&host.auth_method),
-                    password: host.password.into(),
-                    key_content: host.key_content.into(),
-                    key_passphrase: host.key_passphrase.into(),
-                    jump_host_id: host.jump_host_id.map(|value| value.into()),
-                    // 老库补出来的列可能是 0，夹一道再交给界面 —— 轮询间隔
-                    // 是拿去当定时器用的，0 会变成一条不停歇的采集。
-                    monitor_intervals: MonitorIntervals {
-                        monitor_secs: host.monitor_interval_secs,
-                        status_secs: host.status_interval_secs,
-                    }
-                    .clamped(),
-                    forwards: forward::decode(&host.forwards),
-                    tags: crate::host::decode_tags(&host.tags),
-                    proxy: crate::proxy::decode(&host.proxy),
-                    vnc: winssh_domain::settings::vnc::decode(&host.vnc_settings),
-                    rdp: winssh_domain::settings::rdp::decode(&host.rdp_settings),
-                    serial: crate::serial::decode(&host.serial_settings),
-                    easytier: crate::easytier::decode(&host.easytier_settings),
-                    s3: crate::s3::decode(&host.s3_settings),
-                    ftp: crate::ftp::decode(&host.ftp_settings),
-                    webdav: crate::webdav::decode(&host.webdav_settings),
-                    sftp: winssh_domain::settings::sftp::decode(&host.sftp_settings),
-                    terminal_scheme: host.terminal_scheme.into(),
-                    shell_integration: host.shell_integration,
-                    favorites: crate::host::decode_favorites(&host.favorites),
-                })
-                .collect(),
+            hosts: hosts.into_iter().map(hydrate_host).collect(),
         })
         .collect()
 }

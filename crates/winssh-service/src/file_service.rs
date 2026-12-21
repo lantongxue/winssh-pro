@@ -42,6 +42,16 @@ pub enum FileService {
     Wsl(WslFileService),
 }
 
+/// 编辑器打开文件时先拿到的轻量元数据。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EditorFileMetadata {
+    pub size: u64,
+}
+
+/// 大文件保存时的零起始行替换。字节内容不包含原文件的换行符，保存过程会沿用
+/// 原文件对应行的 `LF` 或 `CRLF`。
+pub type EditorLineReplacement = (u64, Vec<u8>);
+
 impl FileService {
     /// 面板在徽标上要标注协议名（"SFTP" / "FTP" / "FTPS" / "WSL"），从这一档取。
     pub fn label(&self) -> &'static str {
@@ -164,6 +174,44 @@ impl FileService {
         }
     }
 
+    /// 返回文件大小，不读取正文。
+    pub async fn metadata(&self, target: &str) -> Result<EditorFileMetadata> {
+        let size = match self {
+            Self::Sftp(service) => service.file_len(target).await?,
+            Self::Ftp(service) => service.file_len(target).await?,
+            Self::S3(service) => service.file_len(target).await?,
+            Self::Webdav(service) => service.file_len(target).await?,
+            Self::Wsl(service) => service.file_len(target).await?,
+        };
+        Ok(EditorFileMetadata { size })
+    }
+
+    /// 按字节范围读取正文，不把范围外的内容带回内存。
+    pub async fn read_range(&self, target: &str, offset: u64, length: usize) -> Result<Vec<u8>> {
+        match self {
+            Self::Sftp(service) => service.read_range(target, offset, length).await,
+            Self::Ftp(service) => service.read_range(target, offset, length).await,
+            Self::S3(service) => service.read_range(target, offset, length).await,
+            Self::Webdav(service) => service.read_range(target, offset, length).await,
+            Self::Wsl(service) => service.read_range(target, offset, length).await,
+        }
+    }
+
+    /// 以流式方式重建文件并替换指定行，避免把原文件装进一个大缓冲区。
+    pub async fn rewrite_lines(
+        &self,
+        target: &str,
+        replacements: Vec<EditorLineReplacement>,
+    ) -> Result<()> {
+        match self {
+            Self::Sftp(service) => service.rewrite_lines(target, replacements).await,
+            Self::Ftp(service) => service.rewrite_lines(target, replacements).await,
+            Self::S3(service) => service.rewrite_lines(target, replacements).await,
+            Self::Webdav(service) => service.rewrite_lines(target, replacements).await,
+            Self::Wsl(service) => service.rewrite_lines(target, replacements).await,
+        }
+    }
+
     /// 整篇覆盖写回已经按目标编码编好的字节。
     pub async fn write_bytes(&self, target: &str, bytes: Vec<u8>) -> Result<()> {
         match self {
@@ -234,6 +282,42 @@ impl EditorFileService {
                     super::sftp_service::MAX_TEXT_BYTES,
                 )
                 .await
+            }
+        }
+    }
+
+    /// 返回文件大小，不读取正文。
+    pub async fn metadata(&self, target: &str) -> Result<EditorFileMetadata> {
+        match self {
+            Self::Remote(service) => service.metadata(target).await,
+            Self::Local => Ok(EditorFileMetadata {
+                size: super::LocalFileService::file_len(std::path::PathBuf::from(target)).await?,
+            }),
+        }
+    }
+
+    /// 按字节范围读取正文。
+    pub async fn read_range(&self, target: &str, offset: u64, length: usize) -> Result<Vec<u8>> {
+        match self {
+            Self::Remote(service) => service.read_range(target, offset, length).await,
+            Self::Local => {
+                super::LocalFileService::read_range(std::path::PathBuf::from(target), offset, length)
+                    .await
+            }
+        }
+    }
+
+    /// 以流式方式重建文件并替换指定行。
+    pub async fn rewrite_lines(
+        &self,
+        target: &str,
+        replacements: Vec<EditorLineReplacement>,
+    ) -> Result<()> {
+        match self {
+            Self::Remote(service) => service.rewrite_lines(target, replacements).await,
+            Self::Local => {
+                super::LocalFileService::rewrite_lines(std::path::PathBuf::from(target), replacements)
+                    .await
             }
         }
     }

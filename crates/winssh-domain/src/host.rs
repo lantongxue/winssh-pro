@@ -300,7 +300,6 @@ pub struct Host {
     /// 传 `None`。和 [`Self::password`] 一样落库为明文，同样等钥匙串。
     pub key_passphrase: SharedString,
     /// 跳板机主机 id（`Some` 时经由该主机 ProxyJump）。
-    #[allow(dead_code)]
     pub jump_host_id: Option<SharedString>,
     /// 这台机器要盯多紧。见 [`MonitorIntervals`]。
     ///
@@ -551,6 +550,151 @@ pub fn decode_favorites(raw: &str) -> Vec<SharedString> {
             Vec::new()
         }
     }
+}
+
+/// 最多允许多少级跳板机串联。正常运维最多 2-3 级，16 级足以覆盖任何合理拓扑，
+/// 又给异常数据兜底。
+pub const MAX_JUMP_HOPS: usize = 16;
+
+/// 解析一台主机的跳板链（`jump_host_id`）时可能遇到的配置错误。
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum JumpChainError {
+    /// 引用了不存在的跳板机（例如该跳板机已被删除）。
+    Missing {
+        host_name: SharedString,
+        jump_id: SharedString,
+    },
+    /// 引用的主机不是 SSH 类型（例如该主机后来被改成了 VNC / RDP）。
+    NotSsh {
+        host_name: SharedString,
+        jump_name: SharedString,
+        kind: HostKind,
+    },
+    /// 跳板链出现环路（自己指着自己，或 A → B → A）。
+    Cycle { host_name: SharedString },
+    /// 跳板层数超过上限。
+    TooDeep { max_hops: usize },
+}
+
+impl std::fmt::Display for JumpChainError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let message = match self {
+            Self::Missing { host_name, jump_id } => t!(
+                "ssh.jump_missing",
+                host => host_name,
+                id => jump_id,
+            ),
+            Self::NotSsh {
+                host_name,
+                jump_name,
+                kind,
+            } => t!(
+                "ssh.jump_not_ssh",
+                host => host_name,
+                jump => jump_name,
+                kind => kind.label(),
+            ),
+            Self::Cycle { host_name } => t!("ssh.jump_cycle", host => host_name),
+            Self::TooDeep { max_hops } => t!("ssh.jump_too_deep", max => max_hops),
+        };
+        f.write_str(&message)
+    }
+}
+
+impl std::error::Error for JumpChainError {}
+
+/// 规整一个可能来自表单或旧库的 `jump_host_id`：剪掉前后空白，空串视为 `None`。
+pub fn normalize_jump_host_id(raw: Option<&str>) -> Option<&str> {
+    raw.map(str::trim).filter(|id| !id.is_empty())
+}
+
+/// 从 `host` 出发，沿 `jump_host_id` 解析整条跳板链。
+///
+/// 返回的列表按**从外到内**排列：下标 0 是从本机最先拨出的那台跳板机，
+/// 末尾是直接转发到 `host` 的最后一跳；`host` 自己不在结果里。
+/// `host.jump_host_id` 为空时返回空列表。
+///
+/// 找不到跳板机、跳板机不是 SSH 主机、成环或超深时一律报错，绝不静默退回直连 ——
+/// 和代理路由（`proxy::route`）同一条规矩：用户配了跳板机，悄悄直连是替他做了相反决定。
+pub fn resolve_jump_chain<'a>(
+    host: &Host,
+    mut lookup: impl FnMut(&str) -> Option<&'a Host>,
+) -> Result<Vec<Host>, JumpChainError> {
+    let mut visited = std::collections::HashSet::new();
+    if !host.id.is_empty() {
+        visited.insert(host.id.to_string());
+    }
+
+    let mut inner_to_outer = Vec::new();
+    let mut current_name = host.name.clone();
+    let mut next_jump = normalize_jump_host_id(host.jump_host_id.as_deref()).map(str::to_owned);
+
+    while let Some(jump_id) = next_jump {
+        if !visited.insert(jump_id.clone()) {
+            return Err(JumpChainError::Cycle {
+                host_name: host.name.clone(),
+            });
+        }
+        if inner_to_outer.len() >= MAX_JUMP_HOPS {
+            return Err(JumpChainError::TooDeep {
+                max_hops: MAX_JUMP_HOPS,
+            });
+        }
+        let Some(jump) = lookup(&jump_id) else {
+            return Err(JumpChainError::Missing {
+                host_name: current_name,
+                jump_id: jump_id.into(),
+            });
+        };
+        if jump.kind != HostKind::Ssh {
+            return Err(JumpChainError::NotSsh {
+                host_name: current_name,
+                jump_name: jump.name.clone(),
+                kind: jump.kind,
+            });
+        }
+        current_name = jump.name.clone();
+        next_jump = normalize_jump_host_id(jump.jump_host_id.as_deref()).map(str::to_owned);
+        inner_to_outer.push(jump.clone());
+    }
+
+    inner_to_outer.reverse();
+    Ok(inner_to_outer)
+}
+
+/// 若将 `host_id` 的跳板机设为 `candidate_id`，是否会形成环路（含自引用或候选自身在环内）。
+///
+/// 主机表单构建跳板机下拉候选、服务层更新主机前校验都用它：从源头挡住循环跳板链。
+pub fn would_create_jump_cycle<'a>(
+    host_id: &str,
+    candidate_id: &str,
+    mut lookup: impl FnMut(&str) -> Option<&'a Host>,
+) -> bool {
+    let host_id = host_id.trim();
+    let candidate_id = candidate_id.trim();
+    if host_id.is_empty() || candidate_id.is_empty() {
+        return false;
+    }
+    if host_id == candidate_id {
+        return true;
+    }
+    let mut visited = std::collections::HashSet::new();
+    visited.insert(candidate_id.to_owned());
+    let mut current = lookup(candidate_id);
+    while let Some(node) = current {
+        let Some(next_id) = normalize_jump_host_id(node.jump_host_id.as_deref()) else {
+            return false;
+        };
+        if next_id == host_id {
+            return true;
+        }
+        if !visited.insert(next_id.to_owned()) {
+            // 候选本身已在坏环里，挂到它后面也会成环。
+            return true;
+        }
+        current = lookup(next_id);
+    }
+    false
 }
 
 #[cfg(test)]

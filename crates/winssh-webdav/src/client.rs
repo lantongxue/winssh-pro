@@ -249,7 +249,7 @@ impl WebdavClient {
             .inner
             .get(&request_path(&self.mount, target))
             .await
-            .map_err(relevant)?;
+            .map_err(|error| anyhow!(error.to_string()))?;
         let bytes = response
             .bytes()
             .await
@@ -273,6 +273,35 @@ impl WebdavClient {
             bail!("{}", describe_status(status.as_u16()));
         }
         Ok(response.bytes_stream())
+    }
+
+    /// 按字节范围读取文件。WebDAV 服务器必须返回 `206 Partial Content`，
+    /// 否则拒绝把整份正文当成一个范围响应交给上层。
+    pub async fn read_range(&self, target: &str, offset: u64, length: usize) -> Result<Vec<u8>> {
+        if length == 0 {
+            return Ok(Vec::new());
+        }
+        let end = offset.saturating_add(length as u64).saturating_sub(1);
+        let response = self
+            .inner
+            .start_request(reqwest::Method::GET, &request_path(&self.mount, target))
+            .await
+            .map_err(|error| anyhow!(error.to_string()))?
+            .header(
+                reqwest::header::RANGE,
+                format!("bytes={offset}-{end}"),
+            )
+            .send()
+            .await
+            .map_err(|error| anyhow!(error.to_string()))?;
+        if response.status() != reqwest::StatusCode::PARTIAL_CONTENT {
+            bail!("WebDAV server does not support byte ranges");
+        }
+        let bytes = response
+            .bytes()
+            .await
+            .map_err(|error| anyhow!(error.to_string()))?;
+        Ok(bytes.into_iter().take(length).collect())
     }
 
     /// 整份写一个文件（覆盖已有的）。
@@ -313,6 +342,15 @@ impl WebdavClient {
     /// RFC 4918 要的是绝对 URI，Apache 一类较真的服务器会拒。这里借它的
     /// `start_request`（认证照样由它加，Digest 也行），头自己填。
     pub async fn r#move(&self, from: &str, to: &str) -> Result<()> {
+        self.move_with_overwrite(from, to, false).await
+    }
+
+    /// 用 WebDAV 的覆盖语义把临时文件换成目标文件。
+    pub async fn replace(&self, from: &str, to: &str) -> Result<()> {
+        self.move_with_overwrite(from, to, true).await
+    }
+
+    async fn move_with_overwrite(&self, from: &str, to: &str, overwrite: bool) -> Result<()> {
         let destination = format!(
             "{}/{}",
             self.credentials.origin,
@@ -325,7 +363,7 @@ impl WebdavClient {
             .await
             .map_err(relevant)?
             .header("Destination", destination)
-            .header("Overwrite", "F")
+            .header("Overwrite", if overwrite { "T" } else { "F" })
             .send()
             .await
             .map_err(|error| relevant(DavError::Reqwest(error)))?;

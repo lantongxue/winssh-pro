@@ -4,18 +4,34 @@
 //! 数据（`Host`）来自 `HostService`，连接与认证由 `crate::ssh` 完成，
 //! 会话状态（`HostStatus` / `SessionTelemetry`）后续会由此处回填。
 
+use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Mutex};
+
 use anyhow::Result;
 
 use crate::{
+    HostService, TrustedHostService,
     credential::KeyAlgorithm,
     host::Host,
     ssh::{
-        GeneratedKey, KeyFacts, SshConnection, SshSession, WindowSize, decode_private_key,
+        GeneratedKey, JumpHop, KeyFacts, SshConnection, SshSession, WindowSize, decode_private_key,
         generate_key, inspect_private_key,
         tmux::{self, SessionList},
     },
-    trusted_host::TrustPolicy,
+    trusted_host::{HostKeyInfo, KeyCapture, TrustPolicy},
 };
+
+/// 一次带跳板链的建连信任规划：跳板链里的每一跳与目标主机共用同一个 [`KeyCapture`] 槽位。
+///
+/// 无论哪一跳（跳板机还是最终目标）首次未信任或密钥变更，都会把该节点自己的
+/// [`HostKeyInfo`] 写进 `capture` 并立刻中止握手 —— 凭据绝不发往未信任的对端。
+pub struct DialTrustPlan {
+    pub jumps: Vec<JumpHop>,
+    pub target: TrustPolicy,
+    pub capture: KeyCapture,
+    /// 本次连接经过的全部 `(hostname, port)`（含跳板与目标），建连成功后一并刷新 `last_seen`。
+    pub endpoints: Vec<(String, u16)>,
+}
 
 /// SSH 连接的业务入口。无状态，廉价克隆。
 #[derive(Clone, Default, Debug)]
@@ -47,15 +63,30 @@ impl SshService {
     /// 典型用法：首次连接传 `CaptureAndAbort`，已有记录传 `Verify`，两者都带
     /// `capture` 槽位；失败后检查槽位，有值就展示确认框 —— 首次是"是否信任"，
     /// 密钥变更（`Verify` 失配）是"替换还是拒绝"。
+    #[allow(dead_code)]
     pub async fn connect_trusted(
         &self,
         host: &Host,
         window: WindowSize,
         trust: TrustPolicy,
     ) -> Result<SshConnection> {
-        let host = host.clone();
-        crate::db::run(async move { SshConnection::connect_trusted(&host, window, trust).await })
+        self.connect_trusted_via(host, window, trust, Vec::new())
             .await
+    }
+
+    /// 经由跳板链（`jumps`，从外到内排列）建一条带主机密钥信任检查的交互式 Shell 连接。
+    pub async fn connect_trusted_via(
+        &self,
+        host: &Host,
+        window: WindowSize,
+        trust: TrustPolicy,
+        jumps: Vec<JumpHop>,
+    ) -> Result<SshConnection> {
+        let host = host.clone();
+        crate::db::run(async move {
+            SshConnection::connect_trusted_via(&host, window, trust, &jumps).await
+        })
+        .await
     }
 
     /// 拨号 + 认证之后就停手，把已认证的会话凭据交出来。
@@ -63,14 +94,156 @@ impl SshService {
     /// 独立 SFTP（[`crate::host::HostKind::Sftp`]）走这条路：那台服务器上根本没有
     /// shell 可开，面板要的只是能在上面开子系统通道的那条连接（见
     /// [`crate::ssh::SshConnection::connect_session_trusted`]）。
+    #[allow(dead_code)]
     pub async fn connect_session_trusted(
         &self,
         host: &Host,
         trust: TrustPolicy,
     ) -> Result<SshSession> {
-        let host = host.clone();
-        crate::db::run(async move { SshConnection::connect_session_trusted(&host, trust).await })
+        self.connect_session_trusted_via(host, trust, Vec::new())
             .await
+    }
+
+    /// 经由跳板链（`jumps`，从外到内排列）拨号并认证，不开交互式 Shell。
+    pub async fn connect_session_trusted_via(
+        &self,
+        host: &Host,
+        trust: TrustPolicy,
+        jumps: Vec<JumpHop>,
+    ) -> Result<SshSession> {
+        let host = host.clone();
+        crate::db::run(async move {
+            SshConnection::connect_session_trusted_via(&host, trust, &jumps).await
+        })
+        .await
+    }
+
+    /// 为一次交互式连接（终端 / 独立 SFTP）解析跳板链并为链上每一跳与目标配好信任策略。
+    ///
+    /// - `trust_once`：本次拨号流程里用户选了"仅本次信任"的 `(hostname, port)`。
+    /// - `confirmed_fingerprints`：本次拨号流程里用户刚确认保存/替换的 `(hostname, port) -> fingerprint`；
+    ///   重试时用不挂回调槽的 `Verify`，既防止同一跳反复弹窗死循环，也避免落库异常时卡死。
+    pub async fn prepare_dial_trust(
+        &self,
+        host: &Host,
+        trust_once: &HashSet<(String, u16)>,
+        confirmed_fingerprints: &HashMap<(String, u16), String>,
+    ) -> Result<DialTrustPlan> {
+        self.prepare_dial_trust_with(
+            host,
+            &HostService::open(),
+            &TrustedHostService::open(),
+            trust_once,
+            confirmed_fingerprints,
+        )
+        .await
+    }
+
+    /// 同 [`Self::prepare_dial_trust`]，但允许调用方注入服务实例（供单测在内存库上跑）。
+    pub async fn prepare_dial_trust_with(
+        &self,
+        host: &Host,
+        hosts: &HostService,
+        trusted: &TrustedHostService,
+        trust_once: &HashSet<(String, u16)>,
+        confirmed_fingerprints: &HashMap<(String, u16), String>,
+    ) -> Result<DialTrustPlan> {
+        let jump_hosts = hosts.resolve_jump_chain(host).await?;
+        let capture: KeyCapture = Arc::new(Mutex::new(None::<HostKeyInfo>));
+        let mut jumps = Vec::with_capacity(jump_hosts.len());
+        let mut endpoints = Vec::with_capacity(jump_hosts.len() + 1);
+
+        for hop in jump_hosts {
+            let key = (hop.hostname.to_string(), hop.port);
+            let policy = policy_for_endpoint(
+                &key,
+                trusted,
+                trust_once,
+                confirmed_fingerprints,
+                &capture,
+            )
+            .await;
+            endpoints.push(key);
+            jumps.push(JumpHop {
+                host: hop,
+                trust: policy,
+            });
+        }
+
+        let target_key = (host.hostname.to_string(), host.port);
+        let target = policy_for_endpoint(
+            &target_key,
+            trusted,
+            trust_once,
+            confirmed_fingerprints,
+            &capture,
+        )
+        .await;
+        endpoints.push(target_key);
+
+        Ok(DialTrustPlan {
+            jumps,
+            target,
+            capture,
+            endpoints,
+        })
+    }
+
+    /// 为一次非交互式连接（右键 tmux 会话菜单等）解析跳板链并校验链上所有节点均已信任。
+    ///
+    /// 任一跳板机或目标尚未在信任库建档时返回 `Ok(None)`，由调用方提示用户先走正常
+    /// 终端连接确认指纹；跳板配置有误（缺失、成环、非 SSH）仍返回 `Err`。
+    pub async fn prepare_verified_dial_trust(&self, host: &Host) -> Result<Option<DialTrustPlan>> {
+        self.prepare_verified_dial_trust_with(
+            host,
+            &HostService::open(),
+            &TrustedHostService::open(),
+        )
+        .await
+    }
+
+    /// 同 [`Self::prepare_verified_dial_trust`]，但允许注入服务实例供测试使用。
+    pub async fn prepare_verified_dial_trust_with(
+        &self,
+        host: &Host,
+        hosts: &HostService,
+        trusted: &TrustedHostService,
+    ) -> Result<Option<DialTrustPlan>> {
+        let jump_hosts = hosts.resolve_jump_chain(host).await?;
+        let capture: KeyCapture = Arc::new(Mutex::new(None::<HostKeyInfo>));
+        let mut jumps = Vec::with_capacity(jump_hosts.len());
+        let mut endpoints = Vec::with_capacity(jump_hosts.len() + 1);
+
+        for hop in jump_hosts {
+            let key = (hop.hostname.to_string(), hop.port);
+            let Some(fp) = trusted.fingerprint_for(&key.0, key.1).await? else {
+                return Ok(None);
+            };
+            endpoints.push(key);
+            jumps.push(JumpHop {
+                host: hop,
+                trust: TrustPolicy::Verify {
+                    expected: fp,
+                    capture: capture.clone(),
+                },
+            });
+        }
+
+        let target_key = (host.hostname.to_string(), host.port);
+        let Some(target_fp) = trusted.fingerprint_for(&target_key.0, target_key.1).await? else {
+            return Ok(None);
+        };
+        endpoints.push(target_key);
+
+        Ok(Some(DialTrustPlan {
+            jumps,
+            target: TrustPolicy::Verify {
+                expected: target_fp,
+                capture: capture.clone(),
+            },
+            capture,
+            endpoints,
+        }))
     }
 
     /// 在一条已认证的 SSH 连接上读取服务器端 tmux 会话。
@@ -148,3 +321,30 @@ impl SshService {
 #[cfg(test)]
 #[path = "tests/service/ssh_service.rs"]
 mod tests;
+
+async fn policy_for_endpoint(
+    key: &(String, u16),
+    trusted: &TrustedHostService,
+    trust_once: &HashSet<(String, u16)>,
+    confirmed_fingerprints: &HashMap<(String, u16), String>,
+    capture: &KeyCapture,
+) -> TrustPolicy {
+    if trust_once.contains(key) {
+        return TrustPolicy::TrustOnce;
+    }
+    if let Some(fp) = confirmed_fingerprints.get(key) {
+        return TrustPolicy::Verify {
+            expected: fp.clone(),
+            capture: Arc::new(Mutex::new(None)),
+        };
+    }
+    match trusted.fingerprint_for(&key.0, key.1).await.ok().flatten() {
+        Some(fp) => TrustPolicy::Verify {
+            expected: fp,
+            capture: capture.clone(),
+        },
+        None => TrustPolicy::CaptureAndAbort {
+            capture: capture.clone(),
+        },
+    }
+}

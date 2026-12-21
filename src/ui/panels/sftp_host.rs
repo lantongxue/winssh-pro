@@ -28,7 +28,7 @@
 //! 关闭时与终端一样报 [`SessionEvent::Ended`]，由
 //! [`crate::ui::views::HostExplorerView`] 把会话点灭掉。
 
-use std::sync::{Arc, Mutex};
+use std::collections::{HashMap, HashSet};
 
 use gpui_kit::component::{
     ActiveTheme as _, IconName, Sizable as _,
@@ -49,7 +49,7 @@ use super::{SessionEvent, SftpPanel, SftpPanelEvent};
 use crate::{
     host::Host,
     service::{SftpService, SshService, TrustedHostService},
-    trusted_host::{HostKeyInfo, TrustPolicy},
+    trusted_host::HostKeyInfo,
     ui::{
         dialogs::{
             FileCompareSessionTarget, HostTrustDialog, RemoteCopyTarget, TrustDecision,
@@ -173,45 +173,64 @@ impl DockedSftpPanel {
         }
         self.connecting = true;
         cx.notify();
-        let host = self.host.clone();
+        self.dial_ssh_attempt(
+            self.host.clone(),
+            HashSet::new(),
+            HashMap::new(),
+            window,
+            cx,
+        );
+    }
+
+    fn dial_ssh_attempt(
+        &mut self,
+        host: Host,
+        trust_once: HashSet<(String, u16)>,
+        confirmed_fingerprints: HashMap<(String, u16), String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let panel = cx.entity().downgrade();
         cx.spawn_in(window, async move |_, cx| {
-            let hostname = host.hostname.to_string();
-            let port = host.port;
-
-            let stored_fp = TrustedHostService::open()
-                .fingerprint_for(&hostname, port)
+            let plan = match SshService::new()
+                .prepare_dial_trust(&host, &trust_once, &confirmed_fingerprints)
                 .await
-                .ok()
-                .flatten();
-
-            let capture = Arc::new(Mutex::new(None::<HostKeyInfo>));
-            let trust = match stored_fp {
-                Some(fp) => TrustPolicy::Verify {
-                    expected: fp,
-                    capture: capture.clone(),
-                },
-                None => TrustPolicy::CaptureAndAbort {
-                    capture: capture.clone(),
-                },
+            {
+                Ok(plan) => plan,
+                Err(error) => {
+                    _ = panel.update_in(cx, |this, window, cx| {
+                        this.finish_error(format!("{error:#}"), window, cx);
+                    });
+                    return;
+                }
             };
 
             let outcome = SshService::new()
-                .connect_session_trusted(&host, trust)
+                .connect_session_trusted_via(&host, plan.target, plan.jumps)
                 .await;
 
             match outcome {
                 Ok(session) => {
-                    TrustedHostService::open().touch(&hostname, port).await.ok();
+                    let trusted = TrustedHostService::open();
+                    for (hostname, port) in &plan.endpoints {
+                        trusted.touch(hostname, *port).await.ok();
+                    }
                     _ = panel.update_in(cx, |this, window, cx| {
                         this.ssh = Some(session.clone());
                         this.open_sftp(window, cx);
                     });
                 }
                 Err(error) => {
-                    let info = capture.lock().ok().and_then(|mut s| s.take());
+                    let info = plan.capture.lock().ok().and_then(|mut s| s.take());
                     _ = panel.update_in(cx, |this, window, cx| match info {
-                        Some(info) => this.show_trust_dialog(host.clone(), info, window, cx),
+                        Some(info) => this.show_trust_dialog(
+                            host.clone(),
+                            info,
+                            trust_once.clone(),
+                            confirmed_fingerprints.clone(),
+                            window,
+                            cx,
+                        ),
                         None => this.finish_error(format!("{error:#}"), window, cx),
                     });
                 }
@@ -221,12 +240,14 @@ impl DockedSftpPanel {
     }
 
     /// 信任确认框：首次未知主机是"信任并保存"，密钥变更（有旧指纹）是
-    /// "替换还是拒绝"。接受就按"带上保存的指纹"或"只信这一次"再连一次
-    /// （变更形态恒保存，即替换旧记录）；拒绝就把那句提示挂进面板空状态。
+    /// "替换还是拒绝"。接受就按"带上保存的指纹"或"只信这一次"递归重试（多级跳板
+    /// 逐跳确认直到全链通过）；拒绝就把那句提示挂进面板空状态。
     fn show_trust_dialog(
         &mut self,
         host: Host,
         info: HostKeyInfo,
+        trust_once: HashSet<(String, u16)>,
+        confirmed_fingerprints: HashMap<(String, u16), String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -238,30 +259,26 @@ impl DockedSftpPanel {
                 TrustDecision::Accept { save } => {
                     let info = accept_info.clone();
                     let host = host.clone();
-                    let fp = info.fingerprint.clone();
+                    let mut next_trust_once = trust_once.clone();
+                    let mut next_confirmed = confirmed_fingerprints.clone();
+                    let key = (info.hostname.clone(), info.port);
+                    if save {
+                        next_confirmed.insert(key, info.fingerprint.clone());
+                    } else {
+                        next_trust_once.insert(key);
+                    }
                     win.spawn(app, async move |cx| {
                         if save {
                             TrustedHostService::open().save(&info).await.ok();
                         }
-                        let trust = if save {
-                            // 重试的 capture 槽不再接弹窗：确认框刚答过，
-                            // 密钥若又变了（极罕见）就按普通失败展示。
-                            TrustPolicy::Verify {
-                                expected: fp,
-                                capture: Arc::new(Mutex::new(None)),
-                            }
-                        } else {
-                            TrustPolicy::TrustOnce
-                        };
-                        let outcome = SshService::new()
-                            .connect_session_trusted(&host, trust)
-                            .await;
-                        _ = panel.update_in(cx, |this, window, cx| match outcome {
-                            Ok(session) => {
-                                this.ssh = Some(session.clone());
-                                this.open_sftp(window, cx);
-                            }
-                            Err(error) => this.finish_error(format!("{error:#}"), window, cx),
+                        _ = panel.update_in(cx, |this, window, cx| {
+                            this.dial_ssh_attempt(
+                                host,
+                                next_trust_once,
+                                next_confirmed,
+                                window,
+                                cx,
+                            );
                         });
                     })
                     .detach();

@@ -127,6 +127,37 @@ impl WslFileService {
         self.fs.read_bytes(target).await
     }
 
+    /// 返回文件大小，不读取正文。
+    pub async fn file_len(&self, target: &str) -> Result<u64> {
+        if matches!(self.fs.is_dir(target).await, Ok(Some(true))) {
+            bail!(
+                "{}",
+                t!("sftp_err.cannot_edit_directory", path => path::normalize(target))
+            );
+        }
+        self.fs.file_len(target).await
+    }
+
+    /// 按字节范围读取正文。
+    pub async fn read_range(&self, target: &str, offset: u64, length: usize) -> Result<Vec<u8>> {
+        if matches!(self.fs.is_dir(target).await, Ok(Some(true))) {
+            bail!(
+                "{}",
+                t!("sftp_err.cannot_edit_directory", path => path::normalize(target))
+            );
+        }
+        self.fs.read_range(target, offset, length).await
+    }
+
+    /// 以流式方式重建文件，只替换指定的零起始行号。
+    pub async fn rewrite_lines(
+        &self,
+        target: &str,
+        replacements: Vec<(u64, Vec<u8>)>,
+    ) -> Result<()> {
+        self.fs.rewrite_lines(target, replacements).await
+    }
+
     pub async fn read_text(&self, target: &str) -> Result<String> {
         let bytes = self.read_bytes(target).await?;
         String::from_utf8(bytes).map_err(|_| {

@@ -29,7 +29,7 @@ impl TrustedHostService {
     }
 
     #[cfg(test)]
-    async fn in_memory() -> Result<Self> {
+    pub(crate) async fn in_memory() -> Result<Self> {
         Ok(Self {
             repo: TrustedHostRepository,
             db: db::connect(None).await?,

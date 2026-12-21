@@ -27,7 +27,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::Instant;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context as _, Result, anyhow, bail};
 use futures::stream::{self, StreamExt as _, TryStreamExt as _};
@@ -36,6 +36,7 @@ use tokio::fs::File as TokioFile;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::mpsc::UnboundedSender;
 use tokio_util::sync::CancellationToken;
+use tokio_util::io::{ReaderStream, StreamReader};
 
 use super::sftp_service::{
     CHUNK, FOLDER_CONCURRENCY, MAX_TEXT_BYTES, PROGRESS_EMIT_INTERVAL, PauseState, TransferEvent,
@@ -250,6 +251,118 @@ impl WebdavService {
                 .read(&label)
                 .await
                 .map_err(|error| remote(&action, error))
+        })
+        .await
+    }
+
+    /// 返回文件大小，不读取正文。
+    pub async fn file_len(&self, target: &str) -> Result<u64> {
+        let target = path::normalize(target);
+        let client = self.client.clone();
+        crate::db::run(async move {
+            match probe(&client, &target).await? {
+                Some(Probe::File(size)) => Ok(size),
+                Some(Probe::Dir) => {
+                    bail!("{}", t!("webdav_err.is_directory", path => target))
+                }
+                None => bail!("{}", t!("webdav_err.path_missing", path => target)),
+            }
+        })
+        .await
+    }
+
+    /// 按字节范围读取正文，不把范围外的内容带回内存。
+    pub async fn read_range(&self, target: &str, offset: u64, length: usize) -> Result<Vec<u8>> {
+        if length == 0 {
+            return Ok(Vec::new());
+        }
+        let target = path::normalize(target);
+        let client = self.client.clone();
+        let action = t!("webdav_err.action_read_file", path => target.clone()).to_string();
+        crate::db::run(async move {
+            client
+                .read_range(&target, offset, length)
+                .await
+                .map_err(|error| remote(&action, error))
+        })
+        .await
+    }
+
+    /// 以流式方式重建文本文件，只替换指定的零起始行号。
+    ///
+    /// WebDAV 没有远端文件句柄，先把 GET 响应流解码到本地临时文件，再把替换后的
+    /// 文件通过 PUT 流回远端。正文始终以块为单位搬运，远端文件不会进入一个大缓冲区。
+    pub async fn rewrite_lines(
+        &self,
+        target: &str,
+        mut replacements: Vec<(u64, Vec<u8>)>,
+    ) -> Result<()> {
+        if replacements.is_empty() {
+            return Ok(());
+        }
+        replacements.sort_by_key(|(line, _)| *line);
+        let target = path::normalize(target);
+        let client = self.client.clone();
+        let read_action = t!("webdav_err.action_read_file", path => target.clone()).to_string();
+        let save_action = t!("webdav_err.action_save_file", path => target.clone()).to_string();
+        crate::db::run(async move {
+            let stamp = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|duration| duration.as_nanos())
+                .unwrap_or_default();
+            let temp = std::env::temp_dir().join(format!(
+                "winssh-webdav-rewrite-{}-{stamp}.part",
+                std::process::id()
+            ));
+            let part = format!("{target}.winssh-large-{stamp}.part");
+
+            let outcome = async {
+                match probe(&client, &target).await? {
+                    Some(Probe::File(_)) => {}
+                    Some(Probe::Dir) => {
+                        bail!("{}", t!("webdav_err.is_directory", path => target))
+                    }
+                    None => bail!("{}", t!("webdav_err.path_missing", path => target)),
+                }
+
+                let remote_stream = client
+                    .read_stream(&target)
+                    .await
+                    .map_err(|error| remote(&read_action, error))?;
+                let remote_stream = remote_stream.map_err(|error| {
+                    std::io::Error::other(error.to_string())
+                });
+                let mut source = StreamReader::new(remote_stream);
+                let mut sink = TokioFile::create(&temp).await?;
+                super::sftp_service::rewrite_line_stream(
+                    &mut source,
+                    &mut sink,
+                    &replacements,
+                )
+                .await?;
+                sink.shutdown().await?;
+                drop(sink);
+
+                let file = TokioFile::open(&temp).await?;
+                let body = reqwest::Body::wrap_stream(ReaderStream::new(file));
+                client
+                    .write_stream(&part, body)
+                    .await
+                    .map_err(|error| remote(&save_action, error))?;
+
+                client
+                    .replace(&part, &target)
+                    .await
+                    .map_err(|error| remote(&save_action, error))?;
+                Ok::<(), anyhow::Error>(())
+            }
+            .await;
+
+            let _ = tokio::fs::remove_file(&temp).await;
+            if outcome.is_err() {
+                let _ = client.delete(&part).await;
+            }
+            outcome
         })
         .await
     }

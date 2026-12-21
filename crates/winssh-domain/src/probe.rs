@@ -64,7 +64,7 @@ pub enum ProbeLinkKind {
 impl ProbeLinkKind {
     /// 根据主机配置和全局代理开关判定连接路径。
     pub fn from_host(host: &Host, global_proxy_enabled: bool) -> Self {
-        if host.jump_host_id.is_some() {
+        if crate::host::normalize_jump_host_id(host.jump_host_id.as_deref()).is_some() {
             return Self::Jump;
         }
         match host.proxy.mode {

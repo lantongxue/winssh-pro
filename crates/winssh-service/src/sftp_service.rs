@@ -19,6 +19,7 @@
 //!   根本不进本进程。
 
 use std::path::{Path, PathBuf};
+use std::io::SeekFrom;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
@@ -30,7 +31,7 @@ use russh_sftp::client::SftpSession;
 use russh_sftp::client::error::Error as SftpError;
 use russh_sftp::protocol::{FileAttributes, FileType, StatusCode};
 use tokio::fs::File as TokioFile;
-use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
+use tokio::io::{AsyncRead, AsyncReadExt, AsyncSeekExt, AsyncWrite, AsyncWriteExt};
 use tokio::sync::{Notify, mpsc::UnboundedSender};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
@@ -593,6 +594,60 @@ impl SftpService {
         .map_err(|error| remote(&t!("sftp_err.action_read_file", path => label), error))
     }
 
+    /// 返回文件大小，不读取正文。
+    pub async fn file_len(&self, target: &str) -> Result<u64> {
+        let target = path::normalize(target);
+        let session = self.session.clone();
+        let label = target.clone();
+        crate::db::run(async move {
+            let attrs = session.metadata(&target).await?;
+            if attrs.is_dir() {
+                return Err(SftpError::UnexpectedBehavior(
+                    t!("sftp_err.cannot_edit_directory", path => target).to_string(),
+                ));
+            }
+            attrs.size.ok_or_else(|| {
+                SftpError::UnexpectedBehavior(
+                    t!("sftp_err.action_stat_remote", path => target).to_string(),
+                )
+            })
+        })
+        .await
+        .map_err(|error| remote(&t!("sftp_err.action_stat_remote", path => label), error))
+    }
+
+    /// 按字节范围读取正文。
+    pub async fn read_range(&self, target: &str, offset: u64, length: usize) -> Result<Vec<u8>> {
+        if length == 0 {
+            return Ok(Vec::new());
+        }
+        let target = path::normalize(target);
+        let session = self.session.clone();
+        let label = target.clone();
+        crate::db::run(async move {
+            let mut file = session.open(&target).await?;
+            file.seek(SeekFrom::Start(offset)).await?;
+            let mut bytes = Vec::with_capacity(length.min(CHUNK));
+            let mut buffer = vec![0u8; length.min(CHUNK)];
+            let mut remaining = length;
+            while remaining > 0 {
+                let read_limit = remaining.min(buffer.len());
+                let read = file.read(&mut buffer[..read_limit]).await?;
+                if read == 0 {
+                    break;
+                }
+                bytes.extend_from_slice(&buffer[..read]);
+                remaining -= read;
+            }
+            file.close()
+                .await
+                .map_err(|error| SftpError::IO(error.to_string()))?;
+            Ok(bytes)
+        })
+        .await
+        .map_err(|error| remote(&t!("sftp_err.action_read_file", path => label), error))
+    }
+
     /// 读一个远端文本文件（按 UTF-8）。编辑页改走 [`Self::read_bytes`]，
     /// 自己按选中的编码解 —— 留着这条给按 UTF-8 收发的调用方。
     pub async fn read_text(&self, target: &str) -> Result<String> {
@@ -617,6 +672,42 @@ impl SftpService {
             file.close()
                 .await
                 .map_err(|error| SftpError::IO(error.to_string()))
+        })
+        .await
+        .map_err(|error| remote(&t!("sftp_err.action_save_file", path => label), error))
+    }
+
+    /// 以流式方式重建文件，只替换给出的零起始行号，行尾沿用原文件。
+    pub async fn rewrite_lines(
+        &self,
+        target: &str,
+        mut replacements: Vec<(u64, Vec<u8>)>,
+    ) -> Result<()> {
+        if replacements.is_empty() {
+            return Ok(());
+        }
+        replacements.sort_by_key(|(line, _)| *line);
+        let target = path::normalize(target);
+        let session = self.session.clone();
+        let label = target.clone();
+        crate::db::run(async move {
+            let temp = remote_large_part(&target);
+            let mut source = session.open(&target).await?;
+            let mut sink = session.create(&temp).await?;
+            let outcome = rewrite_line_stream(&mut source, &mut sink, &replacements).await;
+            let source_close = source.close().await;
+            let sink_close = sink.close().await;
+            if let Err(error) = outcome {
+                let _ = session.remove_file(&temp).await;
+                return Err(SftpError::IO(error.to_string()));
+            }
+            source_close.map_err(|error| SftpError::IO(error.to_string()))?;
+            sink_close.map_err(|error| SftpError::IO(error.to_string()))?;
+            if let Err(error) = rename_into_place(&session, &temp, &target).await {
+                let _ = session.remove_file(&temp).await;
+                return Err(error);
+            }
+            Ok(())
         })
         .await
         .map_err(|error| remote(&t!("sftp_err.action_save_file", path => label), error))
@@ -1685,6 +1776,115 @@ async fn rename_into_place(
     }
     session.remove_file(to).await?;
     session.rename(from, to).await
+}
+
+fn remote_large_part(target: &str) -> String {
+    let stamp = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map(|duration| duration.as_nanos())
+        .unwrap_or_default();
+    format!("{target}.winssh-large-{stamp}.part")
+}
+
+/// 从一个异步字节流重建文本文件，只替换指定行，保留原文件的换行风格。
+pub(crate) async fn rewrite_line_stream<R, W>(
+    reader: &mut R,
+    writer: &mut W,
+    replacements: &[(u64, Vec<u8>)],
+) -> Result<()>
+where
+    R: AsyncRead + Unpin,
+    W: AsyncWrite + Unpin,
+{
+    let mut input = vec![0u8; CHUNK];
+    let mut line = Vec::new();
+    let mut line_number = 0u64;
+    let mut replacement_index = 0usize;
+    let mut ended_with_newline = false;
+
+    loop {
+        let read = reader.read(&mut input).await?;
+        if read == 0 {
+            break;
+        }
+        for byte in &input[..read] {
+            if *byte == b'\n' {
+                write_replaced_line_async(
+                    writer,
+                    &line,
+                    true,
+                    line_number,
+                    replacements,
+                    &mut replacement_index,
+                )
+                .await?;
+                line.clear();
+                line_number += 1;
+                ended_with_newline = true;
+            } else {
+                line.push(*byte);
+                ended_with_newline = false;
+            }
+        }
+    }
+
+    if !ended_with_newline || line_number == 0 {
+        write_replaced_line_async(
+            writer,
+            &line,
+            false,
+            line_number,
+            replacements,
+            &mut replacement_index,
+        )
+        .await?;
+    }
+    if replacement_index != replacements.len() {
+        bail!("line replacement is outside the file");
+    }
+    writer.flush().await?;
+    Ok(())
+}
+
+async fn write_replaced_line_async<W>(
+    writer: &mut W,
+    original: &[u8],
+    has_newline: bool,
+    line_number: u64,
+    replacements: &[(u64, Vec<u8>)],
+    replacement_index: &mut usize,
+) -> Result<()>
+where
+    W: AsyncWrite + Unpin,
+{
+    if replacements
+        .get(*replacement_index)
+        .is_some_and(|(line, _)| *line < line_number)
+    {
+        bail!("line replacements must be sorted and unique");
+    }
+    let replacement = replacements
+        .get(*replacement_index)
+        .filter(|(line, _)| *line == line_number)
+        .map(|(_, bytes)| bytes.as_slice());
+    if let Some(bytes) = replacement {
+        writer.write_all(bytes).await?;
+        *replacement_index += 1;
+    } else if has_newline && original.last() == Some(&b'\r') {
+        writer.write_all(&original[..original.len() - 1]).await?;
+    } else {
+        writer.write_all(original).await?;
+    }
+    if has_newline {
+        writer
+            .write_all(if original.last() == Some(&b'\r') {
+                b"\r\n"
+            } else {
+                b"\n"
+            })
+            .await?;
+    }
+    Ok(())
 }
 
 /// 让远端有这一个目录：已经有就当是并进去。`create_dir` 对已存在会回一个错误，

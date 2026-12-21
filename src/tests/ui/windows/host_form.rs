@@ -752,3 +752,158 @@ fn legacy_windows_platform_still_selects_windows_row() {
     // 认不出的自由文本落回第一档，与改名前行为一致。
     assert_eq!(platform_index("FreeBSD 14"), 0);
 }
+
+/// 选定一台跳板机后保存进 `HostDraft::jump_host_id`，再次进入编辑时能正确回显，
+/// 切回直连后清空为 `None`。
+#[gpui_kit::test]
+fn selecting_a_jump_host_saves_and_prefills_on_edit(cx: &mut gpui_kit::TestAppContext) {
+    let (mut bastion, _) = keyed_host(KEY_TEXT, "");
+    bastion.id = "bastion-01".into();
+    bastion.name = "跳板机".into();
+    bastion.hostname = "1.2.3.4".into();
+
+    let (mut app, group) = keyed_host(KEY_TEXT, "");
+    app.id = "app-01".into();
+    app.name = "应用节点".into();
+    app.hostname = "10.0.0.10".into();
+
+    let groups = vec![HostGroup {
+        name: group.clone(),
+        hosts: vec![bastion.clone(), app.clone()],
+    }];
+
+    // 1. 新选跳板机（下标 0 是直接连接，下标 1 是 bastion-01）。
+    let (form, cx) = draw_form_in(cx, groups.clone(), Some((app.clone(), group.clone())), Vec::new());
+    form.update_in(cx, |this, window, cx| {
+        assert_eq!(this.bastions.len(), 1);
+        assert_eq!(this.bastions[0].id, "bastion-01");
+        this.proxy_jump.update(cx, |state, cx| {
+            state.set_selected_index(Some(IndexPath::new(1)), window, cx)
+        });
+    });
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+
+    let (_, draft) = form
+        .read_with(cx, |this, cx| this.build_draft(cx))
+        .expect("表单有效");
+    assert_eq!(draft.jump_host_id.as_deref(), Some("bastion-01"));
+
+    // 2. 带着保存后的 jump_host_id 重新打开编辑：自动选中 bastion-01。
+    app.jump_host_id = Some("bastion-01".into());
+    let (form, cx) = draw_form_in(cx, groups, Some((app, group)), Vec::new());
+    form.read_with(cx, |this, cx| {
+        assert_eq!(
+            this.selected_jump_host(cx).map(|h| h.id.as_ref()),
+            Some("bastion-01")
+        );
+        assert!(!this.missing_jump_host);
+        assert!(this.jump_hint(cx).is_some());
+    });
+    let (_, draft) = form
+        .read_with(cx, |this, cx| this.build_draft(cx))
+        .expect("表单有效");
+    assert_eq!(draft.jump_host_id.as_deref(), Some("bastion-01"));
+
+    // 3. 切回第 0 项"直接连接"：清空为 None。
+    form.update_in(cx, |this, window, cx| {
+        this.proxy_jump.update(cx, |state, cx| {
+            state.set_selected_index(Some(IndexPath::new(0)), window, cx)
+        });
+    });
+    let (_, draft) = form
+        .read_with(cx, |this, cx| this.build_draft(cx))
+        .expect("表单有效");
+    assert_eq!(draft.jump_host_id, None);
+}
+
+/// 跳板机候选列表只保留 SSH 主机，且自动排除自身与已经经由自身跳板的下游主机（防环）。
+#[gpui_kit::test]
+fn jump_host_candidates_only_include_non_cyclic_ssh_hosts(cx: &mut gpui_kit::TestAppContext) {
+    let (mut bastion, group) = keyed_host(KEY_TEXT, "");
+    bastion.id = "bastion".into();
+    bastion.name = "Bastion".into();
+
+    let (mut downstream, _) = keyed_host(KEY_TEXT, "");
+    downstream.id = "app".into();
+    downstream.name = "App".into();
+    downstream.jump_host_id = Some("bastion".into());
+
+    let (mut peer_ssh, _) = keyed_host(KEY_TEXT, "");
+    peer_ssh.id = "peer".into();
+    peer_ssh.name = "Peer".into();
+
+    let (mut sftp_only, _) = keyed_host(KEY_TEXT, "");
+    sftp_only.id = "sftp-only".into();
+    sftp_only.kind = HostKind::Sftp;
+
+    let (ftp, _) = ftp_host();
+    let (et, _) = easytier_host();
+
+    let groups = vec![HostGroup {
+        name: group.clone(),
+        hosts: vec![bastion.clone(), downstream, peer_ssh, sftp_only, ftp, et],
+    }];
+
+    // 编辑 bastion 时：排除自身、排除经由 bastion 的 app、排除非 SSH 主机，只剩 peer。
+    let (form, cx) = draw_form_in(cx, groups, Some((bastion, group)), Vec::new());
+    form.read_with(cx, |this, _| {
+        let ids: Vec<&str> = this.bastions.iter().map(|h| h.id.as_ref()).collect();
+        assert_eq!(ids, vec!["peer"]);
+    });
+}
+
+/// 编辑一台引用了已删除跳板机的主机：回落到直接连接、给出提示，且非 SSH/SFTP 类型保存时
+/// 不写入 jump_host_id。
+#[gpui_kit::test]
+fn missing_jump_host_and_non_ssh_kind_behave_safely(cx: &mut gpui_kit::TestAppContext) {
+    let (mut bastion, group) = keyed_host(KEY_TEXT, "");
+    bastion.id = "bastion".into();
+    bastion.name = "Bastion".into();
+
+    let (mut app, _) = keyed_host(KEY_TEXT, "");
+    app.id = "app".into();
+    app.jump_host_id = Some("deleted-bastion".into());
+
+    let groups = vec![HostGroup {
+        name: group.clone(),
+        hosts: vec![bastion, app.clone()],
+    }];
+
+    let (form, cx) = draw_form_in(cx, groups.clone(), Some((app.clone(), group.clone())), Vec::new());
+    form.read_with(cx, |this, cx| {
+        assert!(this.missing_jump_host);
+        assert_eq!(this.selected_jump_host(cx).map(|h| h.id.as_ref()), None);
+        assert_eq!(
+            this.jump_hint(cx),
+            Some(SharedString::from(t!("host_form.jump_hint_missing")))
+        );
+    });
+    let (_, draft) = form
+        .read_with(cx, |this, cx| this.build_draft(cx))
+        .expect("回落直连后可保存");
+    assert_eq!(draft.jump_host_id, None);
+
+    // 切到独立 SFTP 保留跳板机；切到 FTP 则清空 jump_host_id。
+    form.update_in(cx, |this, window, cx| {
+        this.proxy_jump.update(cx, |state, cx| {
+            state.set_selected_index(Some(IndexPath::new(1)), window, cx)
+        });
+        this.kind.update(cx, |state, cx| {
+            state.set_selected_index(Some(IndexPath::new(HostKind::Sftp.index())), window, cx)
+        });
+    });
+    let (_, draft) = form
+        .read_with(cx, |this, cx| this.build_draft(cx))
+        .expect("SFTP 支持跳板机");
+    assert_eq!(draft.jump_host_id.as_deref(), Some("bastion"));
+
+    form.update_in(cx, |this, window, cx| {
+        this.kind.update(cx, |state, cx| {
+            state.set_selected_index(Some(IndexPath::new(HostKind::Ftp.index())), window, cx)
+        });
+    });
+    let (_, draft) = form
+        .read_with(cx, |this, cx| this.build_draft(cx))
+        .expect("FTP 表单有效");
+    assert_eq!(draft.jump_host_id, None);
+}

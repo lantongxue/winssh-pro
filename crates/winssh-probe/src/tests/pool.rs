@@ -79,3 +79,43 @@ fn removing_last_monitored_host_clears_node_state_and_active_alerts_immediately(
     assert!(after.alerts.is_empty());
     assert!(runtime.nodes.lock().unwrap().is_empty());
 }
+
+#[test]
+fn probe_rejects_untrusted_or_missing_jump_host() {
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    rt.block_on(async {
+        let mut bastion = test_host("bastion", "bastion", "198.51.100.1");
+        bastion.port = 2222;
+        let mut target = test_host("app", "app", "10.0.0.5");
+        target.jump_host_id = Some("bastion".into());
+
+        // 只信任目标、不信任跳板：必须返回未信任错误，绝不静默跳过跳板。
+        let trust_lookup: TrustLookup = Arc::new(|hostname, port| {
+            Box::pin(async move {
+                (hostname == "10.0.0.5" && port == 22).then(|| "SHA256:target-fp".to_string())
+            })
+        });
+        let runtime = ProbeRuntime::new(GlobalProbeConfig::default(), trust_lookup);
+        runtime.sync_catalog(
+            vec![
+                (bastion, "Prod".into()),
+                (target.clone(), "Prod".into()),
+            ],
+            false,
+        );
+
+        let err = match runtime.acquire_ssh_handle(&target, false, None).await {
+            Ok(_) => panic!("跳板机未信任时探针不得继续建连"),
+            Err(err) => err,
+        };
+        assert_eq!(err, t!("probe.err_untrusted_host").to_string());
+
+        // 移除跳板机后，探针应报跳板缺失错误而不是直连目标。
+        runtime.sync_catalog(vec![(target.clone(), "Prod".into())], false);
+        let err = match runtime.acquire_ssh_handle(&target, false, None).await {
+            Ok(_) => panic!("跳板机不存在时探针应报错"),
+            Err(err) => err,
+        };
+        assert!(err.contains("bastion"), "应提示缺失的跳板机，实际：{err}");
+    });
+}

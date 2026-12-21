@@ -3804,6 +3804,15 @@ host_form.bastion_none:
 host_form.bastion_item:
   en: "Jump: %{name} (%{hostname})"
   zh-CN: "跳板机：%{name} (%{hostname})"
+host_form.jump_hint_via:
+  en: "Connects to %{name} (%{address}) first (using its own proxy settings), then forwards to this host over SSH."
+  zh-CN: "连接时先连跳板机 %{name}（%{address}，沿用它的代理设置），再经 SSH 转发到当前主机。"
+host_form.jump_hint_missing:
+  en: "The previously configured jump host no longer exists or is no longer an SSH host. Switched back to direct connection."
+  zh-CN: "原配置的跳板机已不存在或不再是 SSH 主机，已回退为直接连接。"
+host_form.jump_hint_empty:
+  en: "No other SSH hosts available to use as a jump host."
+  zh-CN: "暂无其他可用的 SSH 主机作为跳板机。"
 host_form.required_fields:
   en: Fill in the display name, host address and login user.
   zh-CN: 请填写显示名称、主机地址与登录用户名。
@@ -4752,6 +4761,51 @@ sftp_editor.close_discard:
 sftp_editor.close_cancel:
   en: Cancel
   zh-CN: 取消
+sftp_editor.large_read_progress:
+  en: "%{bytes} / %{total} read"
+  zh-CN: "已读取 %{bytes} / %{total}"
+sftp_editor.large_read_complete:
+  en: "%{bytes} / %{total} · %{lines} lines"
+  zh-CN: "已读取 %{bytes} / %{total} · %{lines} 行"
+sftp_editor.large_search_progress:
+  en: "Searching %{bytes} / %{total}"
+  zh-CN: "正在搜索 %{bytes} / %{total}"
+sftp_editor.large_lines:
+  en: "%{lines} lines"
+  zh-CN: "%{lines} 行"
+sftp_editor.large_indexing:
+  en: Building the line index…
+  zh-CN: 正在建立行索引…
+sftp_editor.large_page_loading:
+  en: Reading this page…
+  zh-CN: 正在读取这一页…
+sftp_editor.large_read_incomplete:
+  en: The remote file ended before the requested range was read.
+  zh-CN: 远端文件在读取完成前结束了，无法建立完整索引。
+sftp_editor.large_search_placeholder:
+  en: Search in large file…
+  zh-CN: 搜索大文件…
+sftp_editor.large_search:
+  en: Search
+  zh-CN: 搜索
+sftp_editor.large_search_none:
+  en: No matches
+  zh-CN: 没有匹配
+sftp_editor.large_search_failed:
+  en: Search failed
+  zh-CN: 搜索失败
+sftp_editor.large_search_matches:
+  en: "%{current} / %{total}"
+  zh-CN: "%{current} / %{total}"
+sftp_editor.large_follow_on:
+  en: Following tail
+  zh-CN: 正在跟随尾部
+sftp_editor.large_follow_off:
+  en: Follow tail
+  zh-CN: 跟随尾部
+sftp_editor.large_file_shrank:
+  en: The remote file became smaller while you had unsaved edits. Tail following was stopped and your draft was kept.
+  zh-CN: 远端文件在你有未保存改动时变小了，已停止尾部跟随并保留当前草稿。
 
 # ── SFTP 权限（chmod）对话框 ─────────────────────────────────────────────
 sftp_chmod.title:
@@ -6253,6 +6307,24 @@ ssh.proxy_connect_failed:
 ssh.proxy_misconfigured:
   en: "The proxy for %{host} is not set up: %{reason}"
   zh-CN: "%{host} 的代理配置不完整：%{reason}"
+ssh.jump_missing:
+  en: "The jump host configured for %{host} (%{id}) no longer exists. Pick another jump host or switch to direct connection."
+  zh-CN: "%{host} 配置的跳板机（%{id}）不存在或已被删除，请在主机设置中重新选择或改为直连。"
+ssh.jump_not_ssh:
+  en: "The jump host “%{jump}” configured for %{host} is a %{kind} host, not an SSH host."
+  zh-CN: "%{host} 配置的跳板机“%{jump}”是 %{kind} 类型，无法作为 SSH 跳板机使用。"
+ssh.jump_cycle:
+  en: "Circular jump host configuration detected for %{host}."
+  zh-CN: "%{host} 的跳板机配置存在循环引用，无法建立连接。"
+ssh.jump_too_deep:
+  en: "Jump host chain exceeds the maximum depth of %{max} hops."
+  zh-CN: "跳板机串联级数超过上限（最多 %{max} 级）。"
+ssh.jump_connect_failed:
+  en: "Connecting to jump host %{jump} (%{host}:%{port}) failed"
+  zh-CN: "连接跳板机 %{jump}（%{host}:%{port}）失败"
+ssh.jump_forward_failed:
+  en: "Jump host %{jump} could not forward to %{host}:%{port}: %{reason}"
+  zh-CN: "经跳板机 %{jump} 转发到 %{host}:%{port} 失败：%{reason}"
 ssh.resize_failed:
   en: Sending the window size change failed
   zh-CN: 发送窗口尺寸变化失败

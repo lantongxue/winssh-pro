@@ -1085,9 +1085,26 @@ impl HostExplorerView {
     }
 
     /// 这台主机经哪一张网去连（代理选了"经组网"、那台组网主机还在）。
+    ///
+    /// 配了跳板机的 SSH / SFTP 主机实际是从最外层跳板机拨出，所以先沿跳板链找到
+    /// 最外层那一跳，再看它是不是走 EasyTier 组网。
     fn network_of(&self, host: &Host) -> Option<Host> {
-        match host.proxy.mode {
-            ProxyMode::EasyTier => self.network_host(&host.proxy.network),
+        let entry = if matches!(host.kind, HostKind::Ssh | HostKind::Sftp)
+            && crate::host::normalize_jump_host_id(host.jump_host_id.as_deref()).is_some()
+        {
+            let chain = crate::host::resolve_jump_chain(host, |id| {
+                self.groups
+                    .iter()
+                    .flat_map(|group| &group.hosts)
+                    .find(|candidate| candidate.id.as_ref() == id)
+            })
+            .ok()?;
+            chain.into_iter().next().unwrap_or_else(|| host.clone())
+        } else {
+            host.clone()
+        };
+        match entry.proxy.mode {
+            ProxyMode::EasyTier => self.network_host(&entry.proxy.network),
             _ => None,
         }
     }

@@ -156,3 +156,37 @@ fn read_bytes_and_write_bytes_roundtrip_and_enforce_limits() {
 
     std::fs::remove_dir_all(&root).ok();
 }
+
+#[test]
+fn range_reads_and_line_rewrites_stream_without_changing_line_endings() {
+    let root = std::env::temp_dir().join(format!("winssh-pro-large-local-{}", std::process::id()));
+    std::fs::create_dir_all(&root).expect("建临时目录");
+    let file = root.join("large.log");
+    std::fs::write(&file, b"first\r\nsecond\nthird").expect("写日志");
+
+    assert_eq!(
+        winssh_db::runtime()
+            .block_on(LocalFileService::file_len(file.clone()))
+            .expect("读文件大小"),
+        19
+    );
+    assert_eq!(
+        winssh_db::runtime()
+            .block_on(LocalFileService::read_range(file.clone(), 7, 6))
+            .expect("读范围"),
+        b"second".to_vec()
+    );
+
+    winssh_db::runtime()
+        .block_on(LocalFileService::rewrite_lines(
+            file.clone(),
+            vec![(1, b"updated".to_vec()), (2, b"tail".to_vec())],
+        ))
+        .expect("流式替换行");
+    assert_eq!(
+        std::fs::read(&file).expect("读回文件"),
+        b"first\r\nupdated\ntail"
+    );
+
+    std::fs::remove_dir_all(&root).ok();
+}

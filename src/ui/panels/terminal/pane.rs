@@ -19,10 +19,10 @@
 //! 分屏时只是收掉这一半。
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     path::PathBuf,
     rc::Rc,
-    sync::{Arc, Mutex},
+    sync::Arc,
 };
 
 use alacritty_terminal::{index::Direction, selection::SelectionType};
@@ -58,7 +58,6 @@ use crate::{
         right_click::{self, RightClickMode},
         rows_under_the_bar, shell_integration, smart_drop,
     },
-    trusted_host::{HostKeyInfo, TrustPolicy},
     ui::{
         dialogs::{HostTrustDialog, TrustDecision, TrustDecisionHandler},
         elements::{GridBlockAction, HoverLink, TerminalGridElement, cell_at, point_at},
@@ -564,16 +563,15 @@ impl TerminalPane {
         }
     }
 
-    /// 拨 SSH：带主机密钥信任检查，失败则回退到本机 shell。
+    /// 拨 SSH：带跳板链解析与每一跳的主机密钥信任检查，失败不回退到本机 shell。
     ///
     /// 流程：
-    /// 1. 查询 `trusted_hosts` 表，看 `hostname:port` 是否已有记录。
-    /// 2. 有记录 → `TrustPolicy::Verify`；无记录 → `TrustPolicy::CaptureAndAbort`。
-    ///    两条路都带同一个 capture 槽。
-    /// 3. 连接失败且 capture 槽有值 → 弹信任确认框：首次连接是"信任并保存"，
-    ///    密钥变更（服务器重装系统）是"替换还是拒绝"，由弹窗按旧指纹区分。
-    /// 4. 用户确认 → （可选）保存记录 → 发起第二次连接；用户拒绝 → 写拒绝提示。
-    /// 5. 其他连接错误（网络、认证）→ 把失败信息直接写进终端，
+    /// 1. 解析跳板链（若配置了 `jump_host_id`），为跳板链每一跳与目标主机查询 `trusted_hosts`，
+    ///    全部共用同一个 capture 槽。
+    /// 2. 任一节点（跳板机或最终目标）首次未知或密钥变更时，握手立刻中止并把该节点自己的
+    ///    [`HostKeyInfo`] 写进槽位 → 弹信任确认框。
+    /// 3. 用户确认 → 保存记录（或记入 `trust_once`）→ 递归重试，直到整条链路上的节点都通过确认。
+    /// 4. 其余连接错误（跳板缺失/成环、网络、认证）→ 把失败信息直接写进终端，
     ///    不退回本机 shell（见 [`Self::show_ssh_failure`]）。
     fn dial_ssh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let host = self.host.clone();
@@ -587,44 +585,56 @@ impl TerminalPane {
             ),
             cx,
         );
+        self.dial_ssh_attempt(
+            host,
+            placeholder,
+            HashSet::new(),
+            HashMap::new(),
+            window,
+            cx,
+        );
+    }
 
+    fn dial_ssh_attempt(
+        &mut self,
+        host: Host,
+        placeholder: Entity<Emulator>,
+        trust_once: HashSet<(String, u16)>,
+        confirmed_fingerprints: HashMap<(String, u16), String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         cx.spawn_in(window, async move |this, cx| {
-            let hostname = host.hostname.to_string();
-            let port = host.port;
-
-            // ── 查询信任库 ─────────────────────────────────────────────────────
-            let stored_fp = TrustedHostService::open()
-                .fingerprint_for(&hostname, port)
+            let plan = match crate::service::SshService::new()
+                .prepare_dial_trust(&host, &trust_once, &confirmed_fingerprints)
                 .await
-                .ok()
-                .flatten();
-
-            let capture = Arc::new(Mutex::new(None::<HostKeyInfo>));
-            let trust = match stored_fp {
-                Some(fp) => TrustPolicy::Verify {
-                    expected: fp,
-                    capture: capture.clone(),
-                },
-                None => TrustPolicy::CaptureAndAbort {
-                    capture: capture.clone(),
-                },
+            {
+                Ok(plan) => plan,
+                Err(error) => {
+                    let _ = this.update(cx, |this, cx| {
+                        this.show_ssh_failure(&error, &placeholder, cx);
+                    });
+                    return;
+                }
             };
 
-            // ── 第一次连接尝试 ───────────────────────────────────────────────
             let outcome = crate::service::SshService::new()
-                .connect_trusted(&host, window_size(), trust)
+                .connect_trusted_via(&host, window_size(), plan.target, plan.jumps)
                 .await;
 
             match outcome {
                 Ok(conn) => {
                     let _ = this.update(cx, |this, cx| this.adopt(conn, cx));
-                    // 刷新 last_seen，等待完成后继续
-                    TrustedHostService::open().touch(&hostname, port).await.ok();
+                    // 刷新整条链路上所有已建档节点的 last_seen。
+                    let trusted = TrustedHostService::open();
+                    for (hostname, port) in &plan.endpoints {
+                        trusted.touch(hostname, *port).await.ok();
+                    }
                 }
                 Err(error) => {
-                    let info = capture.lock().ok().and_then(|mut s| s.take());
+                    let info = plan.capture.lock().ok().and_then(|mut s| s.take());
                     if let Some(info) = info {
-                        // 首次未知主机或密钥变更：弹信任确认框（形态由旧指纹区分）
+                        // 跳板或目标首次未知主机 / 密钥变更：弹信任确认框（形态由旧指纹区分）。
                         let host2 = host.clone();
                         let ph2 = placeholder.clone();
                         let entity2 = this.clone();
@@ -633,6 +643,8 @@ impl TerminalPane {
                             let cb_host = host2.clone();
                             let cb_ph = ph2.clone();
                             let cb_entity = entity2.clone();
+                            let cb_trust_once = trust_once.clone();
+                            let cb_confirmed = confirmed_fingerprints.clone();
                             let handler: TrustDecisionHandler =
                                 Rc::new(move |decision, win, app| match decision {
                                     TrustDecision::Accept { save } => {
@@ -640,29 +652,29 @@ impl TerminalPane {
                                         let host = cb_host.clone();
                                         let ph = cb_ph.clone();
                                         let entity = cb_entity.clone();
-                                        let fp = info.fingerprint.clone();
+                                        let mut next_trust_once = cb_trust_once.clone();
+                                        let mut next_confirmed = cb_confirmed.clone();
+                                        let key = (info.hostname.clone(), info.port);
+                                        if save {
+                                            next_confirmed
+                                                .insert(key, info.fingerprint.clone());
+                                        } else {
+                                            next_trust_once.insert(key);
+                                        }
                                         win.spawn(app, async move |cx| {
                                             if save {
                                                 TrustedHostService::open().save(&info).await.ok();
                                             }
-                                            let trust = if save {
-                                                // 重试的 capture 槽不再接弹窗：确认框刚答过，
-                                                // 密钥若又变了（极罕见）就按普通失败展示。
-                                                TrustPolicy::Verify {
-                                                    expected: fp,
-                                                    capture: Arc::new(Mutex::new(None)),
-                                                }
-                                            } else {
-                                                TrustPolicy::TrustOnce
-                                            };
-                                            let outcome = crate::service::SshService::new()
-                                                .connect_trusted(&host, window_size(), trust)
-                                                .await;
-                                            let _ =
-                                                entity.update_in(cx, |this, _, cx| match outcome {
-                                                    Ok(conn) => this.adopt(conn, cx),
-                                                    Err(e) => this.show_ssh_failure(&e, &ph, cx),
-                                                });
+                                            let _ = entity.update_in(cx, |this, window, cx| {
+                                                this.dial_ssh_attempt(
+                                                    host,
+                                                    ph,
+                                                    next_trust_once,
+                                                    next_confirmed,
+                                                    window,
+                                                    cx,
+                                                );
+                                            });
                                         })
                                         .detach();
                                     }
@@ -677,7 +689,7 @@ impl TerminalPane {
                             HostTrustDialog::open(&info, handler, window, app);
                         });
                     } else {
-                        // 真实连接错误（网络不通、认证失败等）
+                        // 真实连接错误（网络不通、认证失败、跳板转发失败等）
                         let _ = this.update(cx, |this, cx| {
                             this.show_ssh_failure(&error, &placeholder, cx);
                         });

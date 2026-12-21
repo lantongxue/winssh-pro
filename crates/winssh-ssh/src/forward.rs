@@ -528,7 +528,7 @@ fn socks5_status(rejection: Option<&ChannelOpenFailure>) -> u8 {
 
 /// 把 `russh` 的拒绝理由说成一句人话。转发被拒是有原因的，
 /// 而对端只会给一个枚举值。
-fn describe_rejection(reason: &ChannelOpenFailure) -> String {
+pub(crate) fn describe_rejection(reason: &ChannelOpenFailure) -> String {
     match reason {
         ChannelOpenFailure::AdministrativelyProhibited => t!("ssh_forward.reject_prohibited"),
         ChannelOpenFailure::ConnectFailed => t!("ssh_forward.reject_connect_failed"),

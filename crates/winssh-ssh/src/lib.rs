@@ -40,7 +40,7 @@ pub mod tmux;
 
 pub use bridge::{SshBridge, SshOutputReceiver, spawn_bridge};
 pub use client::SshHandler;
-pub use connection::{SshConnection, SshSession, WindowSize, decode_private_key};
+pub use connection::{JumpHop, SshConnection, SshSession, WindowSize, decode_private_key};
 pub use exec::{exec_script, exec_script_cancellable, exec_stream};
 pub use forward::{ForwardMeter, LocalMode, RemoteTarget};
 pub use keygen::{

@@ -70,3 +70,102 @@ AAAEA8+fBsnVb31tspnDJupy7iZ0yI+tnQezazJTwOlyeX9ZJizv8678Lak8jtnFyTPER3
     );
     assert!(bad.is_err(), "不是私钥的东西不该通过");
 }
+
+#[test]
+fn prepare_dial_trust_covers_every_jump_hop_and_respects_overrides() {
+    crate::db::runtime().block_on(async {
+        let hosts = crate::HostService::in_memory().await.unwrap();
+        let trusted = crate::TrustedHostService::in_memory().await.unwrap();
+
+        let mut bastion_draft = crate::host::HostDraft {
+            name: "bastion".into(),
+            kind: crate::host::HostKind::Ssh,
+            user: "jump".into(),
+            hostname: "198.51.100.1".into(),
+            port: 2222,
+            platform: "Ubuntu".into(),
+            auth_method: AuthMethod::Password,
+            password: "pw".into(),
+            key_content: String::new(),
+            key_passphrase: String::new(),
+            jump_host_id: None,
+            tags: Vec::new(),
+            proxy: Default::default(),
+            vnc: Default::default(),
+            rdp: Default::default(),
+            serial: Default::default(),
+            easytier: Default::default(),
+            s3: Default::default(),
+            ftp: Default::default(),
+            webdav: Default::default(),
+            sftp: Default::default(),
+            terminal_scheme: String::new(),
+        };
+        let bastion = hosts.insert_host("生产", bastion_draft.clone()).await.unwrap();
+
+        bastion_draft.name = "app".into();
+        bastion_draft.hostname = "10.0.0.10".into();
+        bastion_draft.port = 22;
+        bastion_draft.jump_host_id = Some(bastion.id.to_string());
+        let app = hosts.insert_host("生产", bastion_draft).await.unwrap();
+
+        // 只把目标放进信任库，跳板机尚未信任：非交互模式必须返回 None（提示先信任）。
+        trusted
+            .save(&HostKeyInfo {
+                hostname: "10.0.0.10".into(),
+                port: 22,
+                key_type: "ssh-ed25519".into(),
+                fingerprint: "SHA256:target-fp".into(),
+                old_fingerprint: None,
+            })
+            .await
+            .unwrap();
+        let verified = SshService::new()
+            .prepare_verified_dial_trust_with(&app, &hosts, &trusted)
+            .await
+            .unwrap();
+        assert!(verified.is_none(), "跳板机尚未信任时不能绕过校验");
+
+        // 交互模式：跳板机走 CaptureAndAbort，目标走 Verify。
+        let plan = SshService::new()
+            .prepare_dial_trust_with(&app, &hosts, &trusted, &HashSet::new(), &HashMap::new())
+            .await
+            .unwrap();
+        assert_eq!(plan.jumps.len(), 1);
+        assert_eq!(plan.jumps[0].host.id, bastion.id);
+        assert!(matches!(plan.jumps[0].trust, TrustPolicy::CaptureAndAbort { .. }));
+        assert!(matches!(plan.target, TrustPolicy::Verify { .. }));
+        assert_eq!(
+            plan.endpoints,
+            vec![("198.51.100.1".to_string(), 2222), ("10.0.0.10".to_string(), 22)]
+        );
+
+        // 用户选了"仅本次信任"跳板机：跳板机切为 TrustOnce。
+        let mut trust_once = HashSet::new();
+        trust_once.insert(("198.51.100.1".to_string(), 2222));
+        let plan = SshService::new()
+            .prepare_dial_trust_with(&app, &hosts, &trusted, &trust_once, &HashMap::new())
+            .await
+            .unwrap();
+        assert!(matches!(plan.jumps[0].trust, TrustPolicy::TrustOnce));
+
+        // 跳板机落库后，非交互模式通过并返回完整链路。
+        trusted
+            .save(&HostKeyInfo {
+                hostname: "198.51.100.1".into(),
+                port: 2222,
+                key_type: "ssh-ed25519".into(),
+                fingerprint: "SHA256:bastion-fp".into(),
+                old_fingerprint: None,
+            })
+            .await
+            .unwrap();
+        let verified = SshService::new()
+            .prepare_verified_dial_trust_with(&app, &hosts, &trusted)
+            .await
+            .unwrap()
+            .expect("跳板与目标均已信任");
+        assert_eq!(verified.jumps.len(), 1);
+        assert_eq!(verified.endpoints.len(), 2);
+    });
+}

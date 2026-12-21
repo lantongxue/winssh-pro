@@ -15,14 +15,14 @@ use russh::client::Handle;
 use rust_i18n::t;
 use tokio::sync::{Notify, Semaphore, watch};
 use winssh_domain::{
-    host::{Host, HostKind},
+    host::{Host, HostKind, resolve_jump_chain},
     probe::{
         GlobalProbeConfig, NetProbeKind, NetProbeTarget, ProbeGeo, ProbeLinkKind, VantageMode,
     },
     trusted_host::TrustPolicy,
 };
 use winssh_monitor::{MonitorCollector, ProbeOptions, parse_probe, probe};
-use winssh_ssh::{SshConnection, SshHandler, exec_script};
+use winssh_ssh::{JumpHop, SshConnection, SshHandler, exec_script};
 
 use crate::{
     alerts::{
@@ -737,7 +737,18 @@ impl ProbeRuntime {
             return Ok((handle, true));
         }
 
-        let addr_key = format!("{}@{}:{}", host.user, host.hostname, host.port);
+        let jump_hosts = {
+            let catalog = self.catalog.read().unwrap();
+            resolve_jump_chain(host, |id| catalog.get(id).map(|(h, _)| h))
+                .map_err(|err| err.to_string())?
+        };
+
+        let mut addr_key = String::new();
+        for hop in &jump_hosts {
+            addr_key.push_str(&format!("{}@{}:{}->", hop.user, hop.hostname, hop.port));
+        }
+        addr_key.push_str(&format!("{}@{}:{}", host.user, host.hostname, host.port));
+
         {
             let pool = self.ssh_pool.lock().await;
             if let Some(existing) = pool.get(&host.id)
@@ -748,12 +759,27 @@ impl ProbeRuntime {
             }
         }
 
-        // 安全检查：仅对已信任主机走指纹校验，未信任主机不静默放行，提示用户先连一次终端确认指纹。
+        // 安全检查：跳板链与目标均仅对已信任主机走指纹校验，任一节点未信任都不静默放行，
+        // 提示用户先连一次终端确认指纹。
+        let capture = Arc::new(Mutex::new(None));
+        let mut jump_hops = Vec::with_capacity(jump_hosts.len());
+        for hop in jump_hosts {
+            let Some(expected_fp) = (self.trust_lookup)(hop.hostname.to_string(), hop.port).await
+            else {
+                return Err(t!("probe.err_untrusted_host").to_string());
+            };
+            jump_hops.push(JumpHop {
+                host: hop,
+                trust: TrustPolicy::Verify {
+                    expected: expected_fp,
+                    capture: capture.clone(),
+                },
+            });
+        }
         let Some(expected_fp) = (self.trust_lookup)(host.hostname.to_string(), host.port).await
         else {
             return Err(t!("probe.err_untrusted_host").to_string());
         };
-        let capture = Arc::new(Mutex::new(None));
         let trust = TrustPolicy::Verify {
             expected: expected_fp,
             capture,
@@ -761,7 +787,7 @@ impl ProbeRuntime {
 
         let session = tokio::time::timeout(
             SSH_DIAL_TIMEOUT,
-            SshConnection::connect_session_trusted(host, trust),
+            SshConnection::connect_session_trusted_via(host, trust, &jump_hops),
         )
         .await
         .map_err(|_| t!("probe.err_dial_timeout").to_string())?

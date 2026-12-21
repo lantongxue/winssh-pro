@@ -1,7 +1,9 @@
 
 use super::{
     PATH_PROBE, RELOAD_PROBE, Read, SERVER_PROBE, ServerIdentity, SftpEditorPanel, can_reload,
-    language_for, language_for_shebang, open_after_host, parse_goto,
+    TextEncoding, encode_large_line, large_at_bottom, large_page_sizes, language_for,
+    language_for_shebang, open_after_host, parse_goto, published_large_pages,
+    split_large_page_lines,
 };
 
 /// 编辑页开在打开它的那个会话标签页后面，关掉它要落回那一页。
@@ -270,6 +272,57 @@ fn parse_goto_clamps_out_of_range_lines_and_rejects_non_numbers() {
     assert_eq!(parse_goto("abc", 10), None);
     assert_eq!(parse_goto("12:abc", 10), None);
     assert_eq!(parse_goto("-3", 10), None);
+}
+
+#[test]
+fn large_page_split_keeps_lf_and_crlf_line_content() {
+    assert_eq!(
+        split_large_page_lines(b"one\r\ntwo\nthree", true),
+        vec![b"one".to_vec(), b"two".to_vec(), b"three".to_vec()]
+    );
+    assert_eq!(split_large_page_lines(b"", true), vec![Vec::<u8>::new()]);
+    assert_eq!(
+        split_large_page_lines(b"one\n", false),
+        vec![b"one".to_vec()]
+    );
+    assert_eq!(
+        split_large_page_lines(b"one\n", true),
+        vec![b"one".to_vec(), Vec::<u8>::new()]
+    );
+}
+
+#[test]
+fn large_follow_uses_gpui_negative_scroll_offsets() {
+    assert!(large_at_bottom(gpui_kit::px(-798.), gpui_kit::px(800.)));
+    assert!(!large_at_bottom(gpui_kit::px(-600.), gpui_kit::px(800.)));
+}
+
+#[test]
+fn large_index_publishes_complete_pages_before_the_scan_finishes() {
+    assert_eq!(published_large_pages(&[0], true), 0);
+    assert_eq!(published_large_pages(&[0, 512], true), 1);
+    assert_eq!(published_large_pages(&[0, 512], false), 2);
+
+    let partial = large_page_sizes(&[0, 512], 129, true);
+    assert_eq!(partial.len(), 1);
+    assert_eq!(partial[0].height, super::LARGE_PAGE_HEIGHT);
+
+    let complete = large_page_sizes(&[0, 512], 129, false);
+    assert_eq!(complete.len(), 2);
+    assert_eq!(complete[0].height, super::LARGE_PAGE_HEIGHT);
+    assert_eq!(complete[1].height, super::LARGE_LINE_HEIGHT);
+}
+
+#[test]
+fn large_line_encoding_keeps_utf8_bom_only_on_first_line() {
+    assert_eq!(
+        encode_large_line("first", TextEncoding::Utf8Bom, 0),
+        Some(vec![0xEF, 0xBB, 0xBF, b'f', b'i', b'r', b's', b't'])
+    );
+    assert_eq!(
+        encode_large_line("second", TextEncoding::Utf8Bom, 1),
+        Some(b"second".to_vec())
+    );
 }
 
 #[test]
