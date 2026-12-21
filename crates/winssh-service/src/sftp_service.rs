@@ -41,6 +41,8 @@ use crate::{
 };
 use rust_i18n::t;
 
+pub mod distribution;
+
 /// 一次搬运的块大小。SFTP 包上限一般是 32 KiB（`limits@openssh.com` 会自己收小），
 /// 比它大的读请求会被对端截短，所以再大也只是白占内存。
 ///

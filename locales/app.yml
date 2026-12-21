@@ -1773,6 +1773,95 @@ palette.toggle_right_dock:
   en: Toggle host info and settings
   zh-CN: 切换主机信息与设置
 
+# ── SSH 会话组 · 多机文件分发 ───────────────────────────────────────────
+distribution.title:
+  en: "File distribution"
+  zh-CN: "多机文件分发"
+distribution.tooltip:
+  en: "Drop one local file on this session group's toolbar or terminal grid to preview destinations. Choose recipients independently of command broadcast."
+  zh-CN: "启用后，将一个本地文件拖到本组顶栏或终端窗格，预览目标并选择主机。分发范围独立于命令广播。"
+distribution.hint:
+  en: "Drop to preview file distribution to %{group}"
+  zh-CN: "松开以预览分发到「%{group}」"
+distribution.single_file:
+  en: "Drop a single regular file with a valid name."
+  zh-CN: "请拖入一个名称有效的普通文件。"
+distribution.no_targets:
+  en: "There are no SSH sessions in this session group."
+  zh-CN: "当前会话组中没有 SSH 会话。"
+distribution.offline:
+  en: "Session unavailable. Reconnect it in this group and retry."
+  zh-CN: "会话不可用，请在本组重连后重试。"
+distribution.timeout:
+  en: "Timed out waiting for the session's SFTP channel."
+  zh-CN: "等待会话的 SFTP 通道超时。"
+distribution.scope:
+  en: "Session group %{group} · %{count} hosts · Independent of command broadcast"
+  zh-CN: "会话组「%{group}」 · %{count} 台主机 · 独立于命令广播范围"
+distribution.folder:
+  en: "Destination folder"
+  zh-CN: "目标目录"
+distribution.preview:
+  en: "Preview"
+  zh-CN: "预览"
+distribution.instructions:
+  en: "New files are selected by default. Select Overwrite to replace an existing file."
+  zh-CN: "新文件默认勾选。同名文件默认跳过，勾选「覆盖」才会替换。"
+distribution.pending:
+  en: "Preview required"
+  zh-CN: "等待预览"
+distribution.checking:
+  en: "Checking…"
+  zh-CN: "检查中…"
+distribution.new:
+  en: "New file"
+  zh-CN: "新建"
+distribution.overwrite:
+  en: "Overwrite"
+  zh-CN: "覆盖"
+distribution.overwrite_all:
+  en: "Overwrite all (%{count})"
+  zh-CN: "全部覆盖（%{count}）"
+distribution.changed:
+  en: "Target changed. Review again."
+  zh-CN: "目标已变化，请重新确认"
+distribution.waiting:
+  en: "Preparing…"
+  zh-CN: "准备中…"
+distribution.done:
+  en: "Uploaded"
+  zh-CN: "已完成"
+distribution.retry:
+  en: "Retry"
+  zh-CN: "重试"
+distribution.summary:
+  en: "%{done} done · %{failed} failed · %{overwrite} to overwrite"
+  zh-CN: "完成 %{done} · 失败 %{failed} · 将覆盖 %{overwrite}"
+distribution.start:
+  en: "Send to %{count}"
+  zh-CN: "分发到 %{count} 台"
+distribution.cancel:
+  en: "Cancel remaining"
+  zh-CN: "取消未完成项"
+distribution.cancelled:
+  en: "Cancelled"
+  zh-CN: "已取消"
+distribution.close:
+  en: "Close"
+  zh-CN: "关闭"
+distribution.source_changed:
+  en: "The source file changed. Drop it again to start a new preview."
+  zh-CN: "本地文件已变化，请重新拖入文件预览。"
+distribution.target_changed:
+  en: "The target changed during upload. Retry to check it again."
+  zh-CN: "传输中目标已变化，请重试以重新检查。"
+distribution.not_file:
+  en: "Cannot replace %{path}. Only regular files can be overwritten."
+  zh-CN: "无法覆盖 %{path}，仅支持覆盖普通文件。"
+distribution.restore_failed:
+  en: "Could not restore the original file. Its backup is at %{path}."
+  zh-CN: "未能恢复原文件，备份保存在 %{path}。"
+
 # ── 主机浏览器（侧边栏主机列表） ─────────────────────────────────────────
 host_explorer.search_placeholder:
   en: "Search hosts, address or #tag"

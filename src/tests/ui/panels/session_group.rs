@@ -107,6 +107,163 @@ fn session_group_panel_draws_across_layouts_and_zoom(cx: &mut gpui_kit::TestAppC
 }
 
 #[gpui_kit::test]
+fn distribution_is_opt_in_on_the_left_of_broadcast_and_independent_of_it(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let (_dock, group, sessions, mut vcx) = setup_group(2, true, cx);
+    let toggle = vcx
+        .debug_bounds("session-group-distribution-toggle")
+        .unwrap();
+    let broadcast = vcx.debug_bounds("session-group-broadcast-toggle").unwrap();
+    assert!(toggle.right() < broadcast.left());
+    assert_eq!(toggle.center().y, broadcast.center().y);
+    group.read_with(&vcx, |g, cx| {
+        assert!(g.broadcast);
+        assert!(!g.distribution_enabled);
+        assert!(g.distribution_targets(cx).is_empty());
+    });
+    vcx.simulate_click(toggle.center(), gpui_kit::Modifiers::none());
+    vcx.update(|window, cx| {
+        group.update(cx, |g, cx| {
+            assert!(g.broadcast && g.distribution_enabled);
+            g.set_member_muted(sessions[0].entity_id(), true, cx);
+            assert_eq!(g.active_broadcast_count(cx), 1);
+            assert_eq!(g.distribution_targets(cx), sessions);
+            g.set_broadcast(false, None, cx);
+        });
+        window.draw(cx).clear(cx);
+    });
+    assert!(group.read_with(&vcx, |g, _| g.distribution_enabled));
+    let toggle = vcx
+        .debug_bounds("session-group-distribution-toggle")
+        .unwrap();
+    vcx.simulate_click(toggle.center(), gpui_kit::Modifiers::none());
+    group.read_with(&vcx, |g, _| {
+        assert!(!g.broadcast && !g.distribution_enabled);
+        assert!(g.distribution_member(sessions[0].entity_id()).is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn distribution_deduplicates_sessions_and_rejects_departed_members(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let (dock, group, sessions, mut vcx) = setup_group(2, false, cx);
+    vcx.update(|window, cx| {
+        let duplicate =
+            TerminalPanel::new_detached_named("host-1", "copy", dock.downgrade(), window, cx);
+        duplicate.update(cx, |session, _| session.set_connected_for_test(Some(true)));
+        sessions[0].update(cx, |session, _| session.set_connected_for_test(Some(false)));
+        group.update(cx, |g, cx| {
+            g.distribution_enabled = true;
+            g.add_member(duplicate.clone(), window, cx);
+            assert_eq!(
+                g.distribution_targets(cx),
+                [duplicate.clone(), sessions[1].clone()]
+            );
+            let removed = duplicate.entity_id();
+            g.detach_member(removed, window, cx);
+            assert!(g.distribution_member(removed).is_none());
+            assert_eq!(g.distribution_targets(cx), sessions);
+        });
+    });
+}
+
+fn drop_on_session_group(
+    cx: &mut gpui_kit::VisualTestContext,
+    position: gpui_kit::Point<Pixels>,
+    paths: &[&str],
+) {
+    use gpui_kit::{ExternalPaths, FileDropEvent};
+    let paths = ExternalPaths(paths.iter().map(std::path::PathBuf::from).collect());
+    cx.simulate_event(FileDropEvent::Entered { position, paths });
+    cx.simulate_event(FileDropEvent::Submit { position });
+    cx.simulate_event(FileDropEvent::Ended);
+}
+
+#[gpui_kit::test]
+fn distribution_toolbar_accepts_files_only_while_enabled(cx: &mut gpui_kit::TestAppContext) {
+    let (_dock, _group, _sessions, mut vcx) = setup_group(2, false, cx);
+    let position = vcx
+        .debug_bounds("session-group-distribution-toggle")
+        .unwrap()
+        .center();
+    // 两条路径会同步触发单文件校验，无需连接远端。
+    drop_on_session_group(&mut vcx, position, &["a", "b"]);
+    vcx.update(|window, cx| assert!(window.notifications(cx).is_empty()));
+    vcx.simulate_click(position, gpui_kit::Modifiers::none());
+    vcx.update(|window, cx| window.draw(cx).clear(cx));
+    drop_on_session_group(&mut vcx, position, &["a", "b"]);
+    vcx.update(|window, cx| assert_eq!(window.notifications(cx).len(), 1));
+}
+
+#[gpui_kit::test]
+fn distribution_does_not_capture_the_shared_sftp_drawer(cx: &mut gpui_kit::TestAppContext) {
+    cx.executor().allow_parking();
+    let (_dock, group, _sessions, mut vcx) = setup_group(2, false, cx);
+    vcx.update(|window, cx| {
+        group.update(cx, |g, cx| {
+            g.distribution_enabled = true;
+            g.set_sftp_open(true, window, cx);
+        });
+        window.draw(cx).clear(cx);
+    });
+    let drawer = vcx.debug_bounds("sftp-host-badge:host-1").unwrap().center();
+    let cell = vcx.debug_bounds("session-group-cell:0").unwrap().center();
+    drop_on_session_group(&mut vcx, drawer, &["a", "b"]);
+    vcx.update(|window, cx| assert!(window.notifications(cx).is_empty()));
+    // 普通终端会过滤没有文件名的路径。组级单文件校验必须先收到这一次拖放。
+    drop_on_session_group(&mut vcx, cell, &["/", "/"]);
+    vcx.update(|window, cx| assert_eq!(window.notifications(cx).len(), 1));
+    let toggle = vcx
+        .debug_bounds("session-group-distribution-toggle")
+        .unwrap()
+        .center();
+    vcx.simulate_click(toggle, gpui_kit::Modifiers::none());
+    vcx.update(|window, cx| {
+        assert!(!group.read(cx).distribution_enabled);
+        window.draw(cx).clear(cx);
+    });
+    drop_on_session_group(&mut vcx, cell, &["/", "/"]);
+    vcx.update(|window, cx| assert_eq!(window.notifications(cx).len(), 1));
+}
+
+#[gpui_kit::test]
+fn distribution_grid_precedes_single_machine_drop_and_includes_unfocused_members(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    cx.executor().allow_parking();
+    let (_dock, group, sessions, mut vcx) = setup_group(3, false, cx);
+    vcx.update(|window, cx| {
+        group.update(cx, |g, cx| {
+            g.distribution_enabled = true;
+            g.toggle_zoom(sessions[1].entity_id(), window, cx);
+        });
+        window.draw(cx).clear(cx);
+    });
+    let position = vcx.debug_bounds("session-group-cell:1").unwrap().center();
+    drop_on_session_group(
+        &mut vcx,
+        position,
+        &[concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml")],
+    );
+    // 等待本地文件元数据和弹窗布局。测试会话没有 SSH 句柄，三条都应显示可重试的离线状态。
+    for _ in 0..60 {
+        vcx.run_until_parked();
+        vcx.update(|window, cx| window.draw(cx).clear(cx));
+        if vcx.debug_bounds("file-distribution-retry-2").is_some() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    vcx.update(|window, cx| assert!(window.has_active_dialog(cx)));
+    assert!(vcx.debug_bounds("file-distribution-retry-0").is_some());
+    assert!(vcx.debug_bounds("file-distribution-retry-1").is_some());
+    assert!(vcx.debug_bounds("file-distribution-retry-2").is_some());
+    assert!(vcx.debug_bounds("file-distribution-host-3").is_none());
+}
+
+#[gpui_kit::test]
 fn broadcast_mirrors_input_to_online_unmuted_members_only(cx: &mut gpui_kit::TestAppContext) {
     let (_dock, group, sessions, mut vcx) = setup_group(3, true, cx);
 

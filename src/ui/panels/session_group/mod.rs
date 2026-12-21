@@ -11,6 +11,7 @@
 //!   让主机列表与智能助手及时清理存活状态。
 
 mod broadcast;
+mod distribution;
 mod layout;
 
 pub use broadcast::{CommandLineTracker, default_group_name, is_dangerous_command};
@@ -98,6 +99,8 @@ pub struct SessionGroupPanel {
     focused: Option<EntityId>,
     zoomed: Option<EntityId>,
     broadcast: bool,
+    /// 只在当前会话组生效，和命令广播、广播静音互相独立。
+    distribution_enabled: bool,
     layout: GroupLayoutMode,
     splits: GroupSplitStates,
     /// 组级共享的底部 SFTP 抽屉开关：切换子窗格不改变抽屉显隐，仅把抽屉内容换挂成
@@ -143,6 +146,7 @@ impl SessionGroupPanel {
                 focused: None,
                 zoomed: None,
                 broadcast,
+                distribution_enabled: false,
                 layout: GroupLayoutMode::Auto,
                 splits: GroupSplitStates::new(cx),
                 sftp_open: initial_sftp_open,
@@ -2245,6 +2249,13 @@ impl Render for SessionGroupPanel {
             .into_any_element();
 
         let mut bar = SessionGroupBar::new(self.name.clone(), online_count, total_count)
+            .distribution(
+                self.distribution_enabled,
+                cx.listener(|this, _: &ClickEvent, _, cx| {
+                    this.distribution_enabled = !this.distribution_enabled;
+                    cx.notify();
+                }),
+            )
             .broadcast(self.broadcast, active_broadcast)
             .on_toggle_broadcast(cx.listener(|this, _: &ClickEvent, window, cx| {
                 this.toggle_broadcast(window, cx);
@@ -2301,12 +2312,16 @@ impl Render for SessionGroupPanel {
             .child(
                 // 凹陷底色 + 外围 2px 留白（叠上小窗自身 2px 内边距 = 四周 4px 整齐凹槽）。
                 div()
+                    .relative()
                     .flex_1()
                     .min_h_0()
                     .w_full()
                     .p(px(2.))
                     .bg(palette::recessed(cx))
-                    .child(grid_element),
+                    .child(grid_element)
+                    .when(self.distribution_enabled, |area| {
+                        area.child(self.distribution_drop_zone(false, cx))
+                    }),
             )
             .child(status_bar)
             .into_any_element();
@@ -2356,7 +2371,16 @@ impl Render for SessionGroupPanel {
             .on_action(cx.listener(Self::on_toggle_broadcast))
             .on_action(cx.listener(Self::on_toggle_sftp))
             .on_action(cx.listener(Self::on_exit_pane_zoom))
-            .child(bar)
+            .child(if self.distribution_enabled {
+                div()
+                    .relative()
+                    .flex_shrink_0()
+                    .child(bar)
+                    .child(self.distribution_drop_zone(true, cx))
+                    .into_any_element()
+            } else {
+                bar.into_any_element()
+            })
             .children(danger_banner)
             .children(zoom_banner)
             .child(body)

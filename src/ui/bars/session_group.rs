@@ -70,6 +70,11 @@ impl GroupLayoutMode {
 type ClickHandler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 type LayoutHandler = Rc<dyn Fn(&GroupLayoutMode, &mut Window, &mut App)>;
 
+enum GroupToggle {
+    Distribution,
+    Broadcast,
+}
+
 /// 会话组顶栏（无状态，每帧由 [`crate::ui::panels::SessionGroupPanel`] 装配）。
 #[derive(IntoElement)]
 pub struct SessionGroupBar {
@@ -78,10 +83,12 @@ pub struct SessionGroupBar {
     total_count: usize,
     focused_host: Option<SharedString>,
     focused_cwd: Option<SharedString>,
+    distribution: bool,
     broadcast: bool,
     broadcast_active: usize,
     layout: GroupLayoutMode,
     sftp_active: bool,
+    on_toggle_distribution: Option<ClickHandler>,
     on_toggle_broadcast: Option<ClickHandler>,
     on_layout: Option<LayoutHandler>,
     on_sftp: Option<ClickHandler>,
@@ -102,10 +109,12 @@ impl SessionGroupBar {
             total_count,
             focused_host: None,
             focused_cwd: None,
+            distribution: false,
             broadcast: false,
             broadcast_active: 0,
             layout: GroupLayoutMode::Auto,
             sftp_active: false,
+            on_toggle_distribution: None,
             on_toggle_broadcast: None,
             on_layout: None,
             on_sftp: None,
@@ -118,6 +127,16 @@ impl SessionGroupBar {
     pub fn focused(mut self, host: impl Into<SharedString>, cwd: impl Into<SharedString>) -> Self {
         self.focused_host = Some(host.into());
         self.focused_cwd = Some(cwd.into());
+        self
+    }
+
+    pub fn distribution(
+        mut self,
+        enabled: bool,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.distribution = enabled;
+        self.on_toggle_distribution = Some(Box::new(handler));
         self
     }
 
@@ -176,27 +195,46 @@ impl SessionGroupBar {
         self
     }
 
-    fn render_broadcast_control(&mut self, cx: &App) -> AnyElement {
-        let on = self.broadcast;
-        let amber = palette::amber();
-        let shortcut = if cfg!(target_os = "macos") {
-            "⌘⇧B"
-        } else {
-            "Ctrl+Shift+B"
+    fn render_toggle(&mut self, kind: GroupToggle, cx: &App) -> AnyElement {
+        let (on, tone, id, text_id, icon, label, tooltip, on_toggle, scope_popover) = match kind {
+            GroupToggle::Distribution => (
+                self.distribution,
+                palette::teal(),
+                "session-group-distribution-toggle",
+                "session-group-distribution-text",
+                AppIcon::Upload,
+                t!("distribution.title"),
+                t!("distribution.tooltip"),
+                self.on_toggle_distribution.take(),
+                None,
+            ),
+            GroupToggle::Broadcast => {
+                let shortcut = if cfg!(target_os = "macos") {
+                    "⌘⇧B"
+                } else {
+                    "Ctrl+Shift+B"
+                };
+                (
+                    self.broadcast,
+                    palette::amber(),
+                    "session-group-broadcast-toggle",
+                    "session-group-broadcast-text",
+                    AppIcon::Radio,
+                    if self.broadcast {
+                        t!("session_group.broadcast_active")
+                    } else {
+                        t!("session_group.broadcast")
+                    },
+                    t!("session_group.broadcast_tooltip", shortcut => shortcut),
+                    self.on_toggle_broadcast.take(),
+                    self.scope_popover.take(),
+                )
+            }
         };
-        let tooltip: SharedString =
-            t!("session_group.broadcast_tooltip", shortcut => shortcut).into();
-        let label: SharedString = if on {
-            t!("session_group.broadcast_active").into()
-        } else {
-            t!("session_group.broadcast").into()
-        };
-        let on_toggle = self.on_toggle_broadcast.take();
-        let scope_popover = self.scope_popover.take();
-
+        let tooltip = SharedString::from(tooltip);
         let toggle_trigger = h_flex()
-            .id("session-group-broadcast-toggle")
-            .debug_selector(|| "session-group-broadcast-toggle".to_string())
+            .id(id)
+            .debug_selector(move || id.to_string())
             .h(px(22.))
             .px_2()
             .gap_1p5()
@@ -205,17 +243,16 @@ impl SessionGroupBar {
             .text_xs()
             .line_height(relative(1.))
             .font_medium()
-            .text_color(if on { amber } else { cx.theme().foreground })
+            .text_color(if on { tone } else { cx.theme().foreground })
             .hover(move |style| {
                 style.bg(if on {
-                    amber.opacity(0.22)
+                    tone.opacity(0.22)
                 } else {
                     palette::surface_strong(cx)
                 })
             })
             .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
             .when_some(on_toggle, |this, handler| this.on_click(handler))
-            // 显式复选框视觉，一眼传达「勾选即广播」的语义。
             .child(
                 div()
                     .flex_shrink_0()
@@ -225,24 +262,24 @@ impl SessionGroupBar {
                     .size(px(13.))
                     .rounded(px(3.))
                     .border_1()
-                    .border_color(if on { amber } else { palette::idle(cx) })
+                    .border_color(if on { tone } else { palette::idle(cx) })
                     .when(on, |box_div| {
-                        box_div.bg(amber).child(
+                        box_div.bg(tone).child(
                             Icon::new(IconName::Check)
                                 .with_size(px(9.))
                                 .text_color(cx.theme().background),
                         )
                     }),
             )
-            .child(
-                Icon::new(AppIcon::Radio)
-                    .with_size(ICON_SIZE)
-                    .text_color(if on { amber } else { palette::idle(cx) }),
-            )
+            .child(Icon::new(icon).with_size(ICON_SIZE).text_color(if on {
+                tone
+            } else {
+                palette::idle(cx)
+            }))
             .child(
                 div()
-                    .debug_selector(|| "session-group-broadcast-text".to_string())
-                    .child(label),
+                    .debug_selector(move || text_id.to_string())
+                    .child(SharedString::from(label)),
             );
 
         h_flex()
@@ -252,12 +289,12 @@ impl SessionGroupBar {
             .overflow_hidden()
             .border_1()
             .border_color(if on {
-                amber.opacity(0.68)
+                tone.opacity(0.68)
             } else {
                 cx.theme().border
             })
             .bg(if on {
-                amber.opacity(0.14)
+                tone.opacity(0.14)
             } else {
                 palette::surface(cx)
             })
@@ -270,7 +307,7 @@ impl SessionGroupBar {
                         .justify_center()
                         .border_l_1()
                         .border_color(if on {
-                            amber.opacity(0.32)
+                            tone.opacity(0.32)
                         } else {
                             cx.theme().border
                         })
@@ -359,7 +396,8 @@ impl SessionGroupBar {
 
 impl RenderOnce for SessionGroupBar {
     fn render(mut self, _: &mut Window, cx: &mut App) -> impl IntoElement {
-        let broadcast_ctrl = self.render_broadcast_control(cx);
+        let distribution_ctrl = self.render_toggle(GroupToggle::Distribution, cx);
+        let broadcast_ctrl = self.render_toggle(GroupToggle::Broadcast, cx);
         let layout_group = self.render_layout_group(cx);
         let sftp = self.render_sftp(cx);
         let add_popover = self.add_popover.take();
@@ -408,6 +446,7 @@ impl RenderOnce for SessionGroupBar {
             .child(
                 h_flex()
                     .min_w_0()
+                    .overflow_hidden()
                     .flex_1()
                     .items_center()
                     .gap_2()
@@ -479,12 +518,13 @@ impl RenderOnce for SessionGroupBar {
                         })
                     }),
             )
-            // 右段：命令广播胶囊 + 布局切换 + 添加 + SFTP + 更多菜单
+            // 右段：多机文件分发 + 命令广播胶囊 + 布局切换 + 添加 + SFTP + 更多菜单
             .child(
                 h_flex()
                     .flex_shrink_0()
                     .items_center()
                     .gap_1p5()
+                    .child(distribution_ctrl)
                     .child(broadcast_ctrl)
                     .child(div().w(px(1.)).h(px(14.)).bg(cx.theme().border))
                     .child(layout_group)

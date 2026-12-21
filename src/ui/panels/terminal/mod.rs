@@ -1708,7 +1708,7 @@ impl TerminalPanel {
     ///
     /// 开不起来不算这一栏的失败，而是它的一个状态：面板拿着原因画自己的空状态，
     /// 那里有一颗"重试"按钮，走的还是这个函数。
-    fn open_sftp(
+    pub(super) fn open_sftp(
         &mut self,
         handle: Arc<russh::client::Handle<crate::ssh::SshHandler>>,
         window: &mut Window,
