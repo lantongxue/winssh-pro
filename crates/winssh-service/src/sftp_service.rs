@@ -1797,10 +1797,16 @@ where
     W: AsyncWrite + Unpin,
 {
     let mut input = vec![0u8; CHUNK];
-    let mut line = Vec::new();
+    let mut output = Vec::with_capacity(CHUNK);
     let mut line_number = 0u64;
     let mut replacement_index = 0usize;
-    let mut ended_with_newline = false;
+    let mut line_last_was_cr = false;
+
+    for window in replacements.windows(2) {
+        if window[0].0 >= window[1].0 {
+            bail!("line replacements must be sorted and unique");
+        }
+    }
 
     loop {
         let read = reader.read(&mut input).await?;
@@ -1809,81 +1815,73 @@ where
         }
         for byte in &input[..read] {
             if *byte == b'\n' {
-                write_replaced_line_async(
-                    writer,
-                    &line,
-                    true,
-                    line_number,
-                    replacements,
-                    &mut replacement_index,
-                )
-                .await?;
-                line.clear();
+                let replacement = replacements
+                    .get(replacement_index)
+                    .filter(|(line, _)| *line == line_number)
+                    .map(|(_, bytes)| bytes.as_slice());
+                if replacements
+                    .get(replacement_index)
+                    .is_some_and(|(line, _)| *line < line_number)
+                {
+                    bail!("line replacements must be sorted and unique");
+                }
+                if let Some(bytes) = replacement {
+                    if !output.is_empty() {
+                        writer.write_all(&output).await?;
+                        output.clear();
+                    }
+                    writer.write_all(bytes).await?;
+                    writer
+                        .write_all(if line_last_was_cr { b"\r\n" } else { b"\n" })
+                        .await?;
+                    replacement_index += 1;
+                } else {
+                    output.push(b'\n');
+                }
                 line_number += 1;
-                ended_with_newline = true;
+                line_last_was_cr = false;
             } else {
-                line.push(*byte);
-                ended_with_newline = false;
+                let replacing = replacements
+                    .get(replacement_index)
+                    .is_some_and(|(line, _)| *line == line_number);
+                if replacing {
+                    line_last_was_cr = *byte == b'\r';
+                } else {
+                    output.push(*byte);
+                }
+            }
+            if output.len() >= CHUNK {
+                writer.write_all(&output).await?;
+                output.clear();
             }
         }
     }
 
-    if !ended_with_newline || line_number == 0 {
-        write_replaced_line_async(
-            writer,
-            &line,
-            false,
-            line_number,
-            replacements,
-            &mut replacement_index,
-        )
-        .await?;
+    let trailing_replacement = replacements
+        .get(replacement_index)
+        .filter(|(line, _)| *line == line_number)
+        .map(|(_, bytes)| bytes.as_slice());
+    if replacements
+        .get(replacement_index)
+        .is_some_and(|(line, _)| *line < line_number)
+    {
+        bail!("line replacements must be sorted and unique");
+    }
+    if let Some(bytes) = trailing_replacement {
+        if !output.is_empty() {
+            writer.write_all(&output).await?;
+            output.clear();
+        }
+        writer.write_all(bytes).await?;
+        replacement_index += 1;
+    }
+    if !output.is_empty() {
+        writer.write_all(&output).await?;
     }
     if replacement_index != replacements.len() {
         bail!("line replacement is outside the file");
     }
     writer.flush().await?;
-    Ok(())
-}
-
-async fn write_replaced_line_async<W>(
-    writer: &mut W,
-    original: &[u8],
-    has_newline: bool,
-    line_number: u64,
-    replacements: &[(u64, Vec<u8>)],
-    replacement_index: &mut usize,
-) -> Result<()>
-where
-    W: AsyncWrite + Unpin,
-{
-    if replacements
-        .get(*replacement_index)
-        .is_some_and(|(line, _)| *line < line_number)
-    {
-        bail!("line replacements must be sorted and unique");
-    }
-    let replacement = replacements
-        .get(*replacement_index)
-        .filter(|(line, _)| *line == line_number)
-        .map(|(_, bytes)| bytes.as_slice());
-    if let Some(bytes) = replacement {
-        writer.write_all(bytes).await?;
-        *replacement_index += 1;
-    } else if has_newline && original.last() == Some(&b'\r') {
-        writer.write_all(&original[..original.len() - 1]).await?;
-    } else {
-        writer.write_all(original).await?;
-    }
-    if has_newline {
-        writer
-            .write_all(if original.last() == Some(&b'\r') {
-                b"\r\n"
-            } else {
-                b"\n"
-            })
-            .await?;
-    }
     Ok(())
 }
 

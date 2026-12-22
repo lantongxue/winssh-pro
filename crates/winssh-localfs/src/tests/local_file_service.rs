@@ -190,3 +190,29 @@ fn range_reads_and_line_rewrites_stream_without_changing_line_endings() {
 
     std::fs::remove_dir_all(&root).ok();
 }
+
+#[test]
+fn line_rewrite_can_target_the_trailing_empty_line_after_a_large_line() {
+    let root = std::env::temp_dir().join(format!(
+        "winssh-pro-large-local-trailing-{}",
+        std::process::id()
+    ));
+    std::fs::create_dir_all(&root).expect("建临时目录");
+    let file = root.join("large.log");
+    let mut body = vec![b'x'; 64 * 1024 * 3 + 11];
+    body.extend_from_slice(b"\n");
+    std::fs::write(&file, body).expect("写日志");
+
+    winssh_db::runtime()
+        .block_on(LocalFileService::rewrite_lines(
+            file.clone(),
+            vec![(1, b"tail".to_vec())],
+        ))
+        .expect("替换长行后的末尾空行");
+
+    let mut expected = vec![b'x'; 64 * 1024 * 3 + 11];
+    expected.extend_from_slice(b"\ntail");
+    assert_eq!(std::fs::read(&file).expect("读回文件"), expected);
+
+    std::fs::remove_dir_all(&root).ok();
+}

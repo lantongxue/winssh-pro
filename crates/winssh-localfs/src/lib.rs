@@ -11,7 +11,7 @@ use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use anyhow::{Context as _, Result, anyhow, bail};
+use anyhow::{Context as _, Result, bail};
 use gpui_kit::SharedString;
 
 use rust_i18n::t;
@@ -291,10 +291,16 @@ fn rewrite_lines_blocking(path: &Path, mut replacements: Vec<(u64, Vec<u8>)>) ->
             t!("local_file.write_failed", path => temp.display()).to_string()
         })?;
         let mut input = [0u8; 64 * 1024];
-        let mut line = Vec::new();
+        let mut output = Vec::with_capacity(input.len());
         let mut line_number = 0u64;
         let mut replacement_index = 0usize;
-        let mut ended_with_newline = false;
+        let mut line_last_was_cr = false;
+
+        for window in replacements.windows(2) {
+            if window[0].0 >= window[1].0 {
+                bail!("line replacements must be sorted and unique");
+            }
+        }
 
         loop {
             let read = source.read(&mut input)?;
@@ -303,33 +309,66 @@ fn rewrite_lines_blocking(path: &Path, mut replacements: Vec<(u64, Vec<u8>)>) ->
             }
             for byte in &input[..read] {
                 if *byte == b'\n' {
-                    write_replaced_line(
-                        &mut target,
-                        &line,
-                        true,
-                        line_number,
-                        &replacements,
-                        &mut replacement_index,
-                    )?;
-                    line.clear();
+                    let replacement = replacements
+                        .get(replacement_index)
+                        .filter(|(line, _)| *line == line_number)
+                        .map(|(_, bytes)| bytes.as_slice());
+                    if replacements
+                        .get(replacement_index)
+                        .is_some_and(|(line, _)| *line < line_number)
+                    {
+                        bail!("line replacements must be sorted and unique");
+                    }
+                    if let Some(bytes) = replacement {
+                        if !output.is_empty() {
+                            target.write_all(&output)?;
+                            output.clear();
+                        }
+                        target.write_all(bytes)?;
+                        target.write_all(if line_last_was_cr { b"\r\n" } else { b"\n" })?;
+                        replacement_index += 1;
+                    } else {
+                        output.push(b'\n');
+                    }
                     line_number += 1;
-                    ended_with_newline = true;
+                    line_last_was_cr = false;
                 } else {
-                    line.push(*byte);
-                    ended_with_newline = false;
+                    let replacing = replacements
+                        .get(replacement_index)
+                        .is_some_and(|(line, _)| *line == line_number);
+                    if replacing {
+                        line_last_was_cr = *byte == b'\r';
+                    } else {
+                        output.push(*byte);
+                    }
+                }
+                if output.len() >= input.len() {
+                    target.write_all(&output)?;
+                    output.clear();
                 }
             }
         }
 
-        if !ended_with_newline || line_number == 0 {
-            write_replaced_line(
-                &mut target,
-                &line,
-                false,
-                line_number,
-                &replacements,
-                &mut replacement_index,
-            )?;
+        let trailing_replacement = replacements
+            .get(replacement_index)
+            .filter(|(line, _)| *line == line_number)
+            .map(|(_, bytes)| bytes.as_slice());
+        if replacements
+            .get(replacement_index)
+            .is_some_and(|(line, _)| *line < line_number)
+        {
+            bail!("line replacements must be sorted and unique");
+        }
+        if let Some(bytes) = trailing_replacement {
+            if !output.is_empty() {
+                target.write_all(&output)?;
+                output.clear();
+            }
+            target.write_all(bytes)?;
+            replacement_index += 1;
+        }
+        if !output.is_empty() {
+            target.write_all(&output)?;
         }
         if replacement_index != replacements.len() {
             bail!("line replacement is outside the file");
@@ -350,44 +389,6 @@ fn rewrite_lines_blocking(path: &Path, mut replacements: Vec<(u64, Vec<u8>)>) ->
         let _ = std::fs::remove_file(&temp);
     }
     outcome
-}
-
-fn write_replaced_line(
-    target: &mut std::fs::File,
-    original: &[u8],
-    has_newline: bool,
-    line_number: u64,
-    replacements: &[(u64, Vec<u8>)],
-    replacement_index: &mut usize,
-) -> Result<()> {
-    let replacement = replacements
-        .get(*replacement_index)
-        .filter(|(line, _)| *line == line_number)
-        .map(|(_, bytes)| bytes.as_slice());
-    if replacements
-        .get(*replacement_index)
-        .is_some_and(|(line, _)| *line < line_number)
-    {
-        return Err(anyhow!("line replacements must be sorted and unique"));
-    }
-    if replacement.is_some() {
-        target.write_all(replacement.expect("replacement checked"))?;
-        *replacement_index += 1;
-    } else {
-        target.write_all(original)?;
-    }
-    if has_newline {
-        if original.last() == Some(&b'\r') && replacement.is_none() {
-            target.write_all(b"\n")?;
-        } else {
-            target.write_all(if original.last() == Some(&b'\r') {
-                b"\r\n"
-            } else {
-                b"\n"
-            })?;
-        }
-    }
-    Ok(())
 }
 
 fn temporary_path(path: &Path) -> PathBuf {

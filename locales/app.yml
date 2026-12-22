@@ -4779,6 +4779,9 @@ sftp_editor.large_indexing:
 sftp_editor.large_page_loading:
   en: Reading this page…
   zh-CN: 正在读取这一页…
+sftp_editor.large_line_truncated:
+  en: This line is longer than the display limit and is read-only
+  zh-CN: 这一行超过显示上限，当前为只读
 sftp_editor.large_read_incomplete:
   en: The remote file ended before the requested range was read.
   zh-CN: 远端文件在读取完成前结束了，无法建立完整索引。

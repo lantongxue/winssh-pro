@@ -630,3 +630,37 @@ fn rewrite_line_stream_rejects_a_line_outside_the_file() {
     });
     assert!(error.is_err(), "超出文件范围的替换必须失败");
 }
+
+#[test]
+fn rewrite_line_stream_handles_a_long_line_and_the_trailing_empty_line() {
+    let mut input = vec![b'x'; CHUNK * 4 + 17];
+    input.extend_from_slice(b"\n");
+    let mut reader = std::io::Cursor::new(input);
+    let mut writer = VecAsyncWriter(Vec::new());
+
+    winssh_db::runtime().block_on(async {
+        rewrite_line_stream(&mut reader, &mut writer, &[(1, b"tail".to_vec())])
+            .await
+            .expect("长行和末尾空行都应该能替换");
+    });
+
+    let mut expected = vec![b'x'; CHUNK * 4 + 17];
+    expected.extend_from_slice(b"\ntail");
+    assert_eq!(writer.0, expected);
+}
+
+#[test]
+fn rewrite_line_stream_preserves_crlf_when_replacing_a_long_line() {
+    let mut input = vec![b'x'; CHUNK * 2 + 3];
+    input.extend_from_slice(b"\r\nnext");
+    let mut reader = std::io::Cursor::new(input);
+    let mut writer = VecAsyncWriter(Vec::new());
+
+    winssh_db::runtime().block_on(async {
+        rewrite_line_stream(&mut reader, &mut writer, &[(0, b"changed".to_vec())])
+            .await
+            .expect("长行替换应该保留 CRLF");
+    });
+
+    assert_eq!(writer.0, b"changed\r\nnext");
+}

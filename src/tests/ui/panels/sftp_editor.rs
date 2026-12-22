@@ -1,7 +1,8 @@
 
 use super::{
     PATH_PROBE, RELOAD_PROBE, Read, SERVER_PROBE, ServerIdentity, SftpEditorPanel, can_reload,
-    TextEncoding, encode_large_line, large_at_bottom, large_page_sizes, language_for,
+    ByteSearchMatcher, LargePageLineCollector, TextEncoding, encode_large_line,
+    encode_large_search_pattern, large_at_bottom, large_page_sizes, language_for,
     language_for_shebang, open_after_host, parse_goto, published_large_pages,
     split_large_page_lines,
 };
@@ -292,6 +293,22 @@ fn large_page_split_keeps_lf_and_crlf_line_content() {
 }
 
 #[test]
+fn large_page_collector_caps_a_single_line_and_keeps_following_rows() {
+    let mut collector = LargePageLineCollector::new();
+    let mut input = vec![b'x'; super::LARGE_LINE_DISPLAY_LIMIT + 9];
+    input.extend_from_slice(b"\nnext\n");
+    collector.push(&input[..super::LARGE_PAGE_MAX_BYTES.min(input.len())]);
+    collector.push(&input[super::LARGE_PAGE_MAX_BYTES.min(input.len())..]);
+
+    let lines = collector.finish(true);
+    assert_eq!(lines.len(), 3);
+    assert!(lines[0].truncated);
+    assert_eq!(lines[0].bytes.len(), super::LARGE_LINE_DISPLAY_LIMIT);
+    assert_eq!(lines[1].bytes, b"next");
+    assert!(lines[2].bytes.is_empty());
+}
+
+#[test]
 fn large_follow_uses_gpui_negative_scroll_offsets() {
     assert!(large_at_bottom(gpui_kit::px(-798.), gpui_kit::px(800.)));
     assert!(!large_at_bottom(gpui_kit::px(-600.), gpui_kit::px(800.)));
@@ -323,6 +340,25 @@ fn large_line_encoding_keeps_utf8_bom_only_on_first_line() {
         encode_large_line("second", TextEncoding::Utf8Bom, 1),
         Some(b"second".to_vec())
     );
+}
+
+#[test]
+fn large_search_matches_across_read_chunks_without_retaining_the_line() {
+    let pattern = encode_large_search_pattern("error-42", TextEncoding::Utf8)
+        .expect("搜索词应该能编码");
+    let mut matcher = ByteSearchMatcher::new(&pattern);
+    for byte in b"prefix error-42 suffix" {
+        matcher.push(*byte);
+    }
+    assert!(matcher.is_match(), "跨块输入中的关键字应该被匹配");
+}
+
+#[test]
+fn large_search_uses_the_selected_encoding_and_strips_utf8_bom_from_the_query() {
+    let pattern = encode_large_search_pattern("日志", TextEncoding::Utf8Bom)
+        .expect("UTF-8 BOM 搜索词应该能编码");
+    assert!(pattern.matches("前缀日志后缀".as_bytes()));
+    assert!(!pattern.bytes.starts_with(&[0xEF, 0xBB, 0xBF]));
 }
 
 #[test]

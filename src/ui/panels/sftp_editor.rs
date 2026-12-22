@@ -102,6 +102,10 @@ const LARGE_PAGE_LINES: u64 = 128;
 /// 单次范围请求的最大读取量。页面超过这个大小时仍按多个请求拼接，避免截断行。
 const LARGE_PAGE_MAX_BYTES: usize = 512 * 1024;
 
+/// 单条大文件行在编辑页中最多保留的正文。超出部分继续从远端读取并丢弃，避免一条
+/// 异常长的日志行把整个页面或页面缓存撑到不可控的大小。被截断的行显示为只读。
+const LARGE_LINE_DISPLAY_LIMIT: usize = 64 * 1024;
+
 const LARGE_LINE_HEIGHT: gpui_kit::Pixels = px(18.);
 const LARGE_PAGE_HEIGHT: gpui_kit::Pixels = px(2304.);
 const LARGE_PAGE_CACHE_LIMIT: usize = 12;
@@ -169,6 +173,7 @@ struct LargeLine {
     number: u64,
     original: Vec<u8>,
     input: Entity<InputState>,
+    truncated: bool,
 }
 
 /// 工具栏左端的服务器标识：这份文件所属主机的显示名与地址。
@@ -1013,16 +1018,24 @@ impl SftpEditorPanel {
         let path = self.path.clone();
         let total_bytes = large.total_bytes;
         let encoding = self.encoding;
+        let Some(search_pattern) = encode_large_search_pattern(&query, encoding) else {
+            large.searching = false;
+            large.search_scanned_bytes = large.total_bytes;
+            cx.notify();
+            return;
+        };
         let generation = self.large_generation;
         let content_generation = large.content_generation;
         let edits = large.edits.clone();
         let task = cx.spawn_in(window, async move |this, cx| {
             let mut offset = 0u64;
             let mut line_number = 0u64;
-            let mut carry = Vec::new();
             let mut matches = Vec::new();
             let mut last_reported = 0u64;
             let mut scan_error = None;
+            let mut matcher = ByteSearchMatcher::new(&search_pattern);
+            let mut line_ended_with_newline = false;
+            let mut edited_line = edits.get(&line_number);
             while offset < total_bytes {
                 let length = (total_bytes - offset).min(LARGE_INDEX_CHUNK as u64) as usize;
                 let chunk = match service.read_range(&path, offset, length).await {
@@ -1039,19 +1052,22 @@ impl SftpEditorPanel {
                 let chunk_len = chunk.len() as u64;
                 for byte in chunk {
                     if byte == b'\n' {
-                        let line = edits
-                            .get(&line_number)
-                            .map(Vec::as_slice)
-                            .unwrap_or(&carry);
-                        if large_line_matches(line, line_number, &query, encoding) {
+                        let matched = edited_line
+                            .map_or_else(|| matcher.is_match(), |line| search_pattern.matches(line));
+                        if matched {
                             if matches.len() < 10_000 {
                                 matches.push(line_number);
                             }
                         }
-                        carry.clear();
+                        matcher.reset();
                         line_number += 1;
+                        edited_line = edits.get(&line_number);
+                        line_ended_with_newline = true;
                     } else {
-                        carry.push(byte);
+                        if edited_line.is_none() {
+                            matcher.push(byte);
+                        }
+                        line_ended_with_newline = false;
                     }
                 }
                 offset += chunk_len;
@@ -1076,12 +1092,10 @@ impl SftpEditorPanel {
                     });
                 }
             }
-            if !carry.is_empty() || line_number == 0 {
-                let line = edits
-                    .get(&line_number)
-                    .map(Vec::as_slice)
-                    .unwrap_or(&carry);
-                if large_line_matches(line, line_number, &query, encoding) && matches.len() < 10_000 {
+            if !line_ended_with_newline || line_number == 0 || edits.contains_key(&line_number) {
+                let matched = edited_line
+                    .map_or_else(|| matcher.is_match(), |line| search_pattern.matches(line));
+                if matched && matches.len() < 10_000 {
                     matches.push(line_number);
                 }
             }
@@ -2019,7 +2033,8 @@ impl SftpEditorPanel {
             return;
         };
         cx.spawn_in(window, async move |this, cx| {
-            let outcome = read_large_page_bytes(service, path, start, end).await;
+            let outcome =
+                read_large_page_lines(service, path, start, end, is_last_page).await;
             _ = this.update_in(cx, |this, window, cx| {
                 if this.large_generation != generation
                     || this.large.as_ref().map_or(true, |large| {
@@ -2028,7 +2043,7 @@ impl SftpEditorPanel {
                 {
                     return;
                 }
-                this.install_large_page(page, outcome, encoding, is_last_page, window, cx);
+                this.install_large_page(page, outcome, encoding, window, cx);
             });
         })
         .detach();
@@ -2037,9 +2052,8 @@ impl SftpEditorPanel {
     fn install_large_page(
         &mut self,
         page: usize,
-        outcome: anyhow::Result<Vec<u8>>,
+        outcome: anyhow::Result<Vec<LargeRawLine>>,
         encoding: TextEncoding,
-        is_last_page: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -2048,18 +2062,17 @@ impl SftpEditorPanel {
         };
         large.loading_pages.remove(&page);
         match outcome {
-            Ok(bytes) => {
+            Ok(raw_lines) => {
                 let line_start = page as u64 * LARGE_PAGE_LINES;
-                let raw_lines = split_large_page_lines(&bytes, is_last_page);
                 let mut lines = Vec::with_capacity(raw_lines.len());
                 let mut subscriptions = Vec::with_capacity(raw_lines.len());
-                for (index, original) in raw_lines.into_iter().enumerate() {
+                for (index, raw_line) in raw_lines.into_iter().enumerate() {
                     let number = line_start + index as u64;
                     let displayed = large
                         .edits
                         .get(&number)
                         .cloned()
-                        .unwrap_or_else(|| original.clone());
+                        .unwrap_or_else(|| raw_line.bytes.clone());
                     let text = decode_large_line(&displayed, encoding);
                     let input = cx.new(|cx| InputState::new(window, cx).default_value(text));
                     let input_for_event = input.clone();
@@ -2070,8 +2083,9 @@ impl SftpEditorPanel {
                     }));
                     lines.push(LargeLine {
                         number,
-                        original,
+                        original: raw_line.bytes,
                         input,
+                        truncated: raw_line.truncated && !large.edits.contains_key(&number),
                     });
                 }
                 large.pages.insert(page, LargePage { lines, _subscriptions: subscriptions });
@@ -2190,8 +2204,17 @@ impl SftpEditorPanel {
                             .w_full()
                             .bordered(false)
                             .focus_bordered(false)
-                            .readonly(saving),
+                            .readonly(saving || line.truncated),
                     )
+                    .when(line.truncated, |this| {
+                        this.child(
+                            div()
+                                .flex_shrink_0()
+                                .px_1()
+                                .text_color(cx.theme().muted_foreground)
+                                .child("…"),
+                        )
+                    })
             }))
             .into_any_element()
     }
@@ -2200,23 +2223,13 @@ impl SftpEditorPanel {
         let Some(large) = self.large.as_ref() else {
             return div().into_any_element();
         };
-        let progress_bytes = if large.searching {
-            large.search_scanned_bytes
-        } else {
-            large.scanned_bytes
-        };
+        let progress_bytes = large.scanned_bytes;
         let progress = if large.total_bytes == 0 {
             100.
         } else {
             (progress_bytes as f64 / large.total_bytes as f64 * 100.).clamp(0., 100.) as f32
         };
-        let progress_label = if large.searching {
-            t!(
-                "sftp_editor.large_search_progress",
-                bytes => format_bytes(progress_bytes),
-                total => format_bytes(large.total_bytes)
-            )
-        } else if large.scanned_bytes < large.total_bytes {
+        let progress_label = if large.scanned_bytes < large.total_bytes {
             t!(
                 "sftp_editor.large_read_progress",
                 bytes => format_bytes(large.scanned_bytes),
@@ -2230,6 +2243,13 @@ impl SftpEditorPanel {
                 lines => large.line_count,
             )
         };
+        let search_progress = large.searching.then(|| {
+            SharedString::from(t!(
+                "sftp_editor.large_search_progress",
+                bytes => format_bytes(large.search_scanned_bytes),
+                total => format_bytes(large.total_bytes)
+            ))
+        });
         let search = large.search.clone();
         let matches = if large.search_results.is_empty() {
             SharedString::from(t!("sftp_editor.large_search_none"))
@@ -2272,6 +2292,15 @@ impl SftpEditorPanel {
                             .child(progress_label),
                     ),
             )
+            .when_some(search_progress, |this, label| {
+                this.child(
+                    div()
+                        .w_full()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(label),
+                )
+            })
             .child(
                 h_flex()
                     .w_full()
@@ -2918,27 +2947,85 @@ fn large_page_sizes(
     sizes
 }
 
-async fn read_large_page_bytes(
+struct LargeRawLine {
+    bytes: Vec<u8>,
+    truncated: bool,
+}
+
+struct LargePageLineCollector {
+    lines: Vec<LargeRawLine>,
+    line: Vec<u8>,
+    line_truncated: bool,
+    ended_with_newline: bool,
+}
+
+impl LargePageLineCollector {
+    fn new() -> Self {
+        Self {
+            lines: Vec::new(),
+            line: Vec::new(),
+            line_truncated: false,
+            ended_with_newline: false,
+        }
+    }
+
+    fn push(&mut self, bytes: &[u8]) {
+        for byte in bytes {
+            if *byte == b'\n' {
+                if !self.line_truncated && self.line.last() == Some(&b'\r') {
+                    self.line.pop();
+                }
+                self.lines.push(LargeRawLine {
+                    bytes: std::mem::take(&mut self.line),
+                    truncated: self.line_truncated,
+                });
+                self.line_truncated = false;
+                self.ended_with_newline = true;
+            } else {
+                if self.line.len() < LARGE_LINE_DISPLAY_LIMIT {
+                    self.line.push(*byte);
+                } else {
+                    self.line_truncated = true;
+                }
+                self.ended_with_newline = false;
+            }
+        }
+    }
+
+    fn finish(mut self, include_trailing_empty: bool) -> Vec<LargeRawLine> {
+        if !self.ended_with_newline || self.lines.is_empty() || include_trailing_empty {
+            self.lines.push(LargeRawLine {
+                bytes: self.line,
+                truncated: self.line_truncated,
+            });
+        }
+        self.lines
+    }
+}
+
+async fn read_large_page_lines(
     service: crate::service::EditorFileService,
     path: SharedString,
     start: u64,
     end: u64,
-) -> anyhow::Result<Vec<u8>> {
+    include_trailing_empty: bool,
+) -> anyhow::Result<Vec<LargeRawLine>> {
     let mut offset = start;
-    let mut bytes = Vec::new();
+    let mut collector = LargePageLineCollector::new();
     while offset < end {
         let requested = (end - offset).min(LARGE_PAGE_MAX_BYTES as u64) as usize;
         let chunk = service.read_range(&path, offset, requested).await?;
         if chunk.len() != requested {
             anyhow::bail!("{}", t!("sftp_editor.large_read_incomplete"));
         }
-        bytes.extend_from_slice(&chunk);
+        collector.push(&chunk);
         offset += requested as u64;
     }
-    Ok(bytes)
+    Ok(collector.finish(include_trailing_empty))
 }
 
 /// 把一页的字节拆成行。非末页的结尾换行属于下一页的空行，末页则需要保留它。
+#[cfg(test)]
 fn split_large_page_lines(bytes: &[u8], include_trailing_empty: bool) -> Vec<Vec<u8>> {
     let mut lines = Vec::new();
     let mut line = Vec::new();
@@ -2972,12 +3059,86 @@ fn encode_large_line(value: &str, encoding: TextEncoding, line: u64) -> Option<V
     Some(bytes)
 }
 
-fn large_line_matches(line: &[u8], _number: u64, query: &str, encoding: TextEncoding) -> bool {
-    let line = line.strip_suffix(b"\r").unwrap_or(line);
-    let text = encoding
-        .decode(line)
-        .unwrap_or_else(|| String::from_utf8_lossy(line).into_owned());
-    text.contains(query)
+#[derive(Clone)]
+struct ByteSearchPattern {
+    bytes: Vec<u8>,
+    prefix_lengths: Vec<usize>,
+}
+
+impl ByteSearchPattern {
+    fn new(bytes: Vec<u8>) -> Option<Self> {
+        if bytes.is_empty() {
+            return None;
+        }
+        let mut prefix_lengths = vec![0; bytes.len()];
+        let mut prefix = 0usize;
+        for index in 1..bytes.len() {
+            while prefix > 0 && bytes[index] != bytes[prefix] {
+                prefix = prefix_lengths[prefix - 1];
+            }
+            if bytes[index] == bytes[prefix] {
+                prefix += 1;
+            }
+            prefix_lengths[index] = prefix;
+        }
+        Some(Self {
+            bytes,
+            prefix_lengths,
+        })
+    }
+
+    fn matches(&self, bytes: &[u8]) -> bool {
+        let mut matcher = ByteSearchMatcher::new(self);
+        bytes.iter().copied().any(|byte| matcher.push(byte))
+    }
+}
+
+struct ByteSearchMatcher<'a> {
+    pattern: &'a ByteSearchPattern,
+    matched: usize,
+    found: bool,
+}
+
+impl<'a> ByteSearchMatcher<'a> {
+    fn new(pattern: &'a ByteSearchPattern) -> Self {
+        Self {
+            pattern,
+            matched: 0,
+            found: false,
+        }
+    }
+
+    fn push(&mut self, byte: u8) -> bool {
+        while self.matched > 0 && byte != self.pattern.bytes[self.matched] {
+            self.matched = self.pattern.prefix_lengths[self.matched - 1];
+        }
+        if byte == self.pattern.bytes[self.matched] {
+            self.matched += 1;
+        }
+        if self.matched == self.pattern.bytes.len() {
+            self.matched = self.pattern.prefix_lengths[self.matched - 1];
+            self.found = true;
+            return true;
+        }
+        false
+    }
+
+    fn is_match(&self) -> bool {
+        self.found
+    }
+
+    fn reset(&mut self) {
+        self.matched = 0;
+        self.found = false;
+    }
+}
+
+fn encode_large_search_pattern(query: &str, encoding: TextEncoding) -> Option<ByteSearchPattern> {
+    let mut bytes = encoding.encode(query)?;
+    if encoding == TextEncoding::Utf8Bom && bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
+        bytes.drain(..3);
+    }
+    ByteSearchPattern::new(bytes)
 }
 
 fn large_at_bottom(offset_y: gpui_kit::Pixels, max_offset_y: gpui_kit::Pixels) -> bool {
