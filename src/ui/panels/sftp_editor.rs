@@ -288,6 +288,10 @@ pub struct SftpEditorPanel {
 /// `host` 后面（宿主在别的标签组里，比如中心区分过屏，就整个搬过去）。
 ///
 /// 顺带把宿主记进 [`SftpEditorPanel::host_tab`]，关闭时好在同一个组里找它。
+///
+/// Dock 的重排会回读当前宿主面板。调用方经常来自宿主实体的事件订阅，如果在
+/// 订阅回调里立刻改 Dock，就会在宿主仍被 `Entity::update` 借用时再次读取它，触发
+/// GPUI 的实体重复借用 panic。所以整个挂载动作都排到当前 effect cycle 结束后执行。
 pub(super) fn open_after_host(
     dock_area: &WeakEntity<DockArea>,
     host: PanelId,
@@ -299,34 +303,36 @@ pub(super) fn open_after_host(
         return;
     };
     let editor_id = PanelId::from(editor.entity_id());
-    editor.update(cx, |editor, _| editor.host_tab = Some(host));
-    area.update(cx, |area, cx| {
-        area.add_panel_view(
-            panel_handle(editor),
-            DockPlacement::Center,
-            None,
-            window,
-            cx,
-        );
+    window.defer(cx, move |window, cx| {
+        editor.update(cx, |editor, _| editor.host_tab = Some(host));
+        area.update(cx, |area, cx| {
+            area.add_panel_view(
+                panel_handle(editor),
+                DockPlacement::Center,
+                None,
+                window,
+                cx,
+            );
 
-        // 挂进去之后再找宿主的落点：新面板落在第一个标签组的末尾，宿主的那个组
-        // 与它在组内的下标都不受影响。
-        let target = area.layout(DockPlacement::Center).and_then(|tree| {
-            let node = tree.find_panel_node(host)?;
-            let PaneRef::Tabs { panels, .. } = tree.find_node(node)?.kind() else {
-                return None;
-            };
-            let ix = panels.iter().position(|held| *held == host)?;
-            Some(InsertTarget::Tabs {
-                node,
-                ix: Some(ix + 1),
-                activate: true,
-            })
+            // 挂进去之后再找宿主的落点：新面板落在第一个标签组的末尾，宿主的那个组
+            // 与它在组内的下标都不受影响。
+            let target = area.layout(DockPlacement::Center).and_then(|tree| {
+                let node = tree.find_panel_node(host)?;
+                let PaneRef::Tabs { panels, .. } = tree.find_node(node)?.kind() else {
+                    return None;
+                };
+                let ix = panels.iter().position(|held| *held == host)?;
+                Some(InsertTarget::Tabs {
+                    node,
+                    ix: Some(ix + 1),
+                    activate: true,
+                })
+            });
+            // 宿主已经不在中心区（被关掉了之类）就按 Dock 自己的落点来，不再挪。
+            if let Some(target) = target {
+                area.move_panel(editor_id, target, window, cx);
+            }
         });
-        // 宿主已经不在中心区（被关掉了之类）就按 Dock 自己的落点来，不再挪。
-        if let Some(target) = target {
-            area.move_panel(editor_id, target, window, cx);
-        }
     });
 }
 

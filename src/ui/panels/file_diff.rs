@@ -126,6 +126,10 @@ enum DiffReadState {
 }
 
 /// 把建好的对比标签页挂进中心区，**紧跟在打开它的宿主标签页后面**（同 `sftp_editor::open_after_host`）。
+///
+/// 事件订阅通常仍借着宿主实体时调用这里。Dock 重排会回读宿主，必须等当前 effect
+/// cycle 结束、宿主的 `Entity::update` 归还之后再挂载，否则会触发 GPUI 的实体重复借用
+/// panic。
 pub(super) fn open_diff_after_host(
     dock_area: &WeakEntity<DockArea>,
     host: PanelId,
@@ -137,30 +141,32 @@ pub(super) fn open_diff_after_host(
         return;
     };
     let panel_id = PanelId::from(diff_panel.entity_id());
-    diff_panel.update(cx, |panel, _| panel.host_tab = Some(host));
-    area.update(cx, |area, cx| {
-        area.add_panel_view(
-            panel_handle(diff_panel),
-            DockPlacement::Center,
-            None,
-            window,
-            cx,
-        );
-        let target = area.layout(DockPlacement::Center).and_then(|tree| {
-            let node = tree.find_panel_node(host)?;
-            let PaneRef::Tabs { panels, .. } = tree.find_node(node)?.kind() else {
-                return None;
-            };
-            let ix = panels.iter().position(|held| *held == host)?;
-            Some(InsertTarget::Tabs {
-                node,
-                ix: Some(ix + 1),
-                activate: true,
-            })
+    window.defer(cx, move |window, cx| {
+        diff_panel.update(cx, |panel, _| panel.host_tab = Some(host));
+        area.update(cx, |area, cx| {
+            area.add_panel_view(
+                panel_handle(diff_panel),
+                DockPlacement::Center,
+                None,
+                window,
+                cx,
+            );
+            let target = area.layout(DockPlacement::Center).and_then(|tree| {
+                let node = tree.find_panel_node(host)?;
+                let PaneRef::Tabs { panels, .. } = tree.find_node(node)?.kind() else {
+                    return None;
+                };
+                let ix = panels.iter().position(|held| *held == host)?;
+                Some(InsertTarget::Tabs {
+                    node,
+                    ix: Some(ix + 1),
+                    activate: true,
+                })
+            });
+            if let Some(target) = target {
+                area.move_panel(panel_id, target, window, cx);
+            }
         });
-        if let Some(target) = target {
-            area.move_panel(panel_id, target, window, cx);
-        }
     });
 }
 

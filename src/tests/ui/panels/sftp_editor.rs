@@ -75,13 +75,17 @@ fn editor_tab_opens_and_closes_around_its_host(cx: &mut gpui_kit::TestAppContext
     let editor = cx.update(|_, cx| cx.new(|cx| SftpEditorPanel::new_detached(None, cx)));
     let editor_id = PanelId::from(editor.entity_id());
     cx.update(|window, cx| {
-        open_after_host(
-            &dock_area.downgrade(),
-            PanelId::from(host.entity_id()),
-            editor.clone(),
-            window,
-            cx,
-        );
+        // 模拟 SFTP 事件订阅：宿主仍在 `Entity::update` 借用时请求打开编辑页。
+        // 挂载必须延后，否则 Dock 重排回读宿主会触发 GPUI 的实体重复借用 panic。
+        host.update(cx, |_, cx| {
+            open_after_host(
+                &dock_area.downgrade(),
+                PanelId::from(host.entity_id()),
+                editor.clone(),
+                window,
+                cx,
+            );
+        });
         window.draw(cx).clear(cx);
     });
 
