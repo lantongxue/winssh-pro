@@ -1,6 +1,21 @@
 
 use super::*;
 
+#[test]
+fn editor_limit_is_five_mebibytes() {
+    assert_eq!(MAX_TEXT_BYTES, 5 * 1024 * 1024);
+    let message = t!(
+        "sftp_err.too_large_to_edit",
+        bytes => MAX_TEXT_BYTES + 1,
+        limit => MAX_TEXT_BYTES,
+    )
+    .to_string();
+    assert!(
+        message.contains(&MAX_TEXT_BYTES.to_string()),
+        "超限提示必须显示可编辑上限：{message}"
+    );
+}
+
 fn attrs() -> FileAttributes {
     FileAttributes {
         size: Some(4096),
@@ -575,92 +590,4 @@ fn temp_dir(tag: &str) -> PathBuf {
         "winssh-pro-sftp-{tag}-{}-{safe_name}",
         std::process::id()
     ))
-}
-
-struct VecAsyncWriter(Vec<u8>);
-
-impl tokio::io::AsyncWrite for VecAsyncWriter {
-    fn poll_write(
-        mut self: std::pin::Pin<&mut Self>,
-        _: &mut std::task::Context<'_>,
-        bytes: &[u8],
-    ) -> std::task::Poll<std::io::Result<usize>> {
-        self.0.extend_from_slice(bytes);
-        std::task::Poll::Ready(Ok(bytes.len()))
-    }
-
-    fn poll_flush(
-        self: std::pin::Pin<&mut Self>,
-        _: &mut std::task::Context<'_>,
-    ) -> std::task::Poll<std::io::Result<()>> {
-        std::task::Poll::Ready(Ok(()))
-    }
-
-    fn poll_shutdown(
-        self: std::pin::Pin<&mut Self>,
-        _: &mut std::task::Context<'_>,
-    ) -> std::task::Poll<std::io::Result<()>> {
-        std::task::Poll::Ready(Ok(()))
-    }
-}
-
-#[test]
-fn rewrite_line_stream_preserves_lf_and_crlf_across_chunks() {
-    let input = b"one\r\ntwo\nthree".to_vec();
-    let replacements = vec![(1, b"changed".to_vec()), (2, b"last".to_vec())];
-    let mut reader = std::io::Cursor::new(input);
-    let mut writer = VecAsyncWriter(Vec::new());
-
-    winssh_db::runtime().block_on(async {
-        rewrite_line_stream(&mut reader, &mut writer, &replacements)
-            .await
-            .expect("流式替换行");
-    });
-
-    assert_eq!(writer.0, b"one\r\nchanged\nlast");
-}
-
-#[test]
-fn rewrite_line_stream_rejects_a_line_outside_the_file() {
-    let mut reader = std::io::Cursor::new(b"only\n".to_vec());
-    let mut writer = VecAsyncWriter(Vec::new());
-
-    let error = winssh_db::runtime().block_on(async {
-        rewrite_line_stream(&mut reader, &mut writer, &[(2, b"missing".to_vec())]).await
-    });
-    assert!(error.is_err(), "超出文件范围的替换必须失败");
-}
-
-#[test]
-fn rewrite_line_stream_handles_a_long_line_and_the_trailing_empty_line() {
-    let mut input = vec![b'x'; CHUNK * 4 + 17];
-    input.extend_from_slice(b"\n");
-    let mut reader = std::io::Cursor::new(input);
-    let mut writer = VecAsyncWriter(Vec::new());
-
-    winssh_db::runtime().block_on(async {
-        rewrite_line_stream(&mut reader, &mut writer, &[(1, b"tail".to_vec())])
-            .await
-            .expect("长行和末尾空行都应该能替换");
-    });
-
-    let mut expected = vec![b'x'; CHUNK * 4 + 17];
-    expected.extend_from_slice(b"\ntail");
-    assert_eq!(writer.0, expected);
-}
-
-#[test]
-fn rewrite_line_stream_preserves_crlf_when_replacing_a_long_line() {
-    let mut input = vec![b'x'; CHUNK * 2 + 3];
-    input.extend_from_slice(b"\r\nnext");
-    let mut reader = std::io::Cursor::new(input);
-    let mut writer = VecAsyncWriter(Vec::new());
-
-    winssh_db::runtime().block_on(async {
-        rewrite_line_stream(&mut reader, &mut writer, &[(0, b"changed".to_vec())])
-            .await
-            .expect("长行替换应该保留 CRLF");
-    });
-
-    assert_eq!(writer.0, b"changed\r\nnext");
 }

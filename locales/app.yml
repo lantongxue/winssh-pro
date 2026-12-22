@@ -4764,54 +4764,6 @@ sftp_editor.close_discard:
 sftp_editor.close_cancel:
   en: Cancel
   zh-CN: 取消
-sftp_editor.large_read_progress:
-  en: "%{bytes} / %{total} read"
-  zh-CN: "已读取 %{bytes} / %{total}"
-sftp_editor.large_read_complete:
-  en: "%{bytes} / %{total} · %{lines} lines"
-  zh-CN: "已读取 %{bytes} / %{total} · %{lines} 行"
-sftp_editor.large_search_progress:
-  en: "Searching %{bytes} / %{total}"
-  zh-CN: "正在搜索 %{bytes} / %{total}"
-sftp_editor.large_lines:
-  en: "%{lines} lines"
-  zh-CN: "%{lines} 行"
-sftp_editor.large_indexing:
-  en: Building the line index…
-  zh-CN: 正在建立行索引…
-sftp_editor.large_page_loading:
-  en: Reading this page…
-  zh-CN: 正在读取这一页…
-sftp_editor.large_line_truncated:
-  en: This line is longer than the display limit and is read-only
-  zh-CN: 这一行超过显示上限，当前为只读
-sftp_editor.large_read_incomplete:
-  en: The remote file ended before the requested range was read.
-  zh-CN: 远端文件在读取完成前结束了，无法建立完整索引。
-sftp_editor.large_search_placeholder:
-  en: Search in large file…
-  zh-CN: 搜索大文件…
-sftp_editor.large_search:
-  en: Search
-  zh-CN: 搜索
-sftp_editor.large_search_none:
-  en: No matches
-  zh-CN: 没有匹配
-sftp_editor.large_search_failed:
-  en: Search failed
-  zh-CN: 搜索失败
-sftp_editor.large_search_matches:
-  en: "%{current} / %{total}"
-  zh-CN: "%{current} / %{total}"
-sftp_editor.large_follow_on:
-  en: Following tail
-  zh-CN: 正在跟随尾部
-sftp_editor.large_follow_off:
-  en: Follow tail
-  zh-CN: 跟随尾部
-sftp_editor.large_file_shrank:
-  en: The remote file became smaller while you had unsaved edits. Tail following was stopped and your draft was kept.
-  zh-CN: 远端文件在你有未保存改动时变小了，已停止尾部跟随并保留当前草稿。
 
 # ── SFTP 权限（chmod）对话框 ─────────────────────────────────────────────
 sftp_chmod.title:
@@ -6089,8 +6041,8 @@ sftp_err.already_exists:
   en: "%{path} already exists"
   zh-CN: "%{path} 已经存在"
 sftp_err.too_large_to_edit:
-  en: The file is %{bytes} bytes, over the editable limit
-  zh-CN: 文件 %{bytes} 字节，超过可编辑的上限
+  en: The file is %{bytes} bytes, over the editable limit of %{limit} bytes
+  zh-CN: 文件 %{bytes} 字节，超过可编辑上限 %{limit} 字节
 sftp_err.cannot_edit_directory:
   en: "%{path} is a directory and cannot be opened in the editor"
   zh-CN: "%{path} 是目录，无法在内置编辑器中打开"

@@ -87,7 +87,7 @@ pub use file_diff_service::{
     LineEnding, apply_change, compute_text_diff, detect_line_ending, export_compact_unified_patch,
     is_binary, sha256_hex, sha256_short,
 };
-pub use file_service::{EditorFileMetadata, EditorFileService, EditorLineReplacement, FileService};
+pub use file_service::{EditorFileService, FileService};
 pub use forward_service::ForwardService;
 pub use ftp_service::FtpService;
 pub use host_service::HostService;

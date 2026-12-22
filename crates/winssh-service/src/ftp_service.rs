@@ -25,7 +25,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Instant, SystemTime};
+use std::time::Instant;
 
 use anyhow::{Context as _, Result, anyhow, bail};
 use futures::future::BoxFuture;
@@ -253,63 +253,6 @@ impl FtpService {
         .await
     }
 
-    /// 返回文件大小，不读取正文。
-    pub async fn file_len(&self, target: &str) -> Result<u64> {
-        let target = path::normalize(target);
-        let action = t!("ftp_err.action_stat_path").to_string();
-        self.on_browse(action, move |stream, caps| {
-            Box::pin(async move {
-                stat(stream, caps, &target)
-                    .await?
-                    .filter(|entry| entry.kind == FileKind::File)
-                    .map(|entry| entry.size)
-                    .ok_or_else(|| {
-                        FtpError::ConnectionError(std::io::Error::other(
-                            "file not found or is a directory",
-                        ))
-                    })
-            })
-        })
-        .await
-    }
-
-    /// 按字节范围读取正文。
-    pub async fn read_range(&self, target: &str, offset: u64, length: usize) -> Result<Vec<u8>> {
-        if length == 0 {
-            return Ok(Vec::new());
-        }
-        let target = path::normalize(target);
-        let action = t!("ftp_err.action_read_file", path => target.clone()).to_string();
-        let offset = usize::try_from(offset)
-            .map_err(|_| anyhow!("file offset is too large for FTP REST"))?;
-        self.on_browse(action, move |stream, _| {
-            Box::pin(async move {
-                if offset > 0 {
-                    within(COMMAND_TIMEOUT, stream.resume_transfer(offset)).await?;
-                }
-                let mut source = within(COMMAND_TIMEOUT, stream.retr_as_stream(&target)).await?;
-                let mut bytes = Vec::with_capacity(length.min(CHUNK));
-                let mut buffer = vec![0u8; CHUNK.min(length)];
-                let mut remaining = length;
-                while remaining > 0 {
-                    let read_limit = remaining.min(buffer.len());
-                    let read = source
-                        .read(&mut buffer[..read_limit])
-                        .await
-                        .map_err(FtpError::ConnectionError)?;
-                    if read == 0 {
-                        break;
-                    }
-                    bytes.extend_from_slice(&buffer[..read]);
-                    remaining -= read;
-                }
-                within(COMMAND_TIMEOUT, source.finish()).await?;
-                Ok(bytes)
-            })
-        })
-        .await
-    }
-
     /// 读一个远端文本文件（按 UTF-8）。编辑页改走 [`Self::read_bytes`]。
     pub async fn read_text(&self, target: &str) -> Result<String> {
         let bytes = self.read_bytes(target).await?;
@@ -326,57 +269,6 @@ impl FtpService {
             Box::pin(async move { put_bytes(stream, &target, &bytes).await })
         })
         .await
-    }
-
-    /// 以两个 FTP 数据连接流式重建文件，只替换给出的零起始行号。
-    pub async fn rewrite_lines(
-        &self,
-        target: &str,
-        mut replacements: Vec<(u64, Vec<u8>)>,
-    ) -> Result<()> {
-        if replacements.is_empty() {
-            return Ok(());
-        }
-        replacements.sort_by_key(|(line, _)| *line);
-        let target = path::normalize(target);
-        let action = t!("ftp_err.action_save_file", path => target.clone()).to_string();
-        let pool = self.pool.clone();
-        let part_id = SystemTime::now()
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .map(|duration| duration.as_nanos() as u64)
-            .unwrap_or_default();
-        crate::db::run(async move {
-            let mut source_conn = pool.transfer().await?;
-            let mut target_conn = pool.transfer().await?;
-            let part = remote_part(&target, part_id);
-            let result: FtpResult<()> = async {
-                let mut source = within(COMMAND_TIMEOUT, source_conn.retr_as_stream(&target)).await?;
-                let mut sink = within(COMMAND_TIMEOUT, target_conn.put_with_stream(&part)).await?;
-                let rewrite = super::sftp_service::rewrite_line_stream(
-                    &mut source,
-                    &mut sink,
-                    &replacements,
-                )
-                .await
-                .map_err(|error| FtpError::ConnectionError(std::io::Error::other(error.to_string())));
-                let source_finish = within(COMMAND_TIMEOUT, source.finish()).await;
-                let sink_finish = within(COMMAND_TIMEOUT, sink.finish()).await;
-                rewrite?;
-                source_finish?;
-                sink_finish?;
-                place(&mut target_conn, &part, &target).await
-            }
-            .await;
-            if result.is_ok() {
-                source_conn.release();
-                target_conn.release();
-            } else {
-                let _ = target_conn.rm(&part).await;
-            }
-            result
-        })
-        .await
-        .map_err(|error| failed(self.pool.trust(), &action, &error))
     }
 
     /// 整篇覆盖写回文本（按 UTF-8）。
@@ -468,7 +360,12 @@ fn failed(trust: &CertTrust, action: &str, error: &FtpError) -> anyhow::Error {
 /// 说不准还欠着几句，这条连接不能再回池（见 [`reusable_after`]）。
 fn too_large(bytes: u64) -> FtpError {
     FtpError::ConnectionError(std::io::Error::other(
-        t!("sftp_err.too_large_to_edit", bytes => bytes).to_string(),
+        t!(
+            "sftp_err.too_large_to_edit",
+            bytes => bytes,
+            limit => MAX_TEXT_BYTES,
+        )
+        .to_string(),
     ))
 }
 

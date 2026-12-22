@@ -8,7 +8,7 @@
 //!
 //! 读写口径和以前一样，不是副本：
 //!
-//! - **读**走 [`crate::service::FileService::read_bytes`]（一次 `GET`，超过 2 MiB 就说清原因，不开
+//! - **读**走 [`crate::service::FileService::read_bytes`]（一次 `GET`，超过 5 MiB 就说清原因，不开
 //!   一个空框让人以为文件是空的），再按工具栏上选的编码解（见
 //!   [`crate::ui::menus::TextEncoding`]）。解不动就停在失败态、不建编辑器，并在
 //!   工具栏上留着编码键让人换一档。读到的原始字节会留一份，换编码不用再跑一趟远端。
@@ -26,9 +26,7 @@
 //! 那几档没有 SSH 连接可借，这一格是 `None`，助手在那种页面上按"没有服务器
 //! 标识"处理。
 
-use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
-use std::time::Duration;
 
 use gpui_kit::component::{
     ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, StyledExt as _,
@@ -45,16 +43,14 @@ use gpui_kit::component::{
     },
     h_flex,
     input::{Editor, EditorState, Input, InputEvent, InputState, Position, RopeExt as _},
-    progress::Progress,
-    scroll::Scrollbar,
     tooltip::Tooltip,
-    v_flex, v_virtual_list, VirtualListScrollHandle,
+    v_flex,
 };
 use gpui_kit::{
     App, AppContext as _, ClipboardItem, Context, CursorStyle, Entity, EventEmitter, FocusHandle,
     Focusable, Half as _, InteractiveElement as _, IntoElement, ParentElement as _, Render,
-    ScrollStrategy, SharedString, Size, StatefulInteractiveElement as _, Styled as _, Subscription,
-    Task, WeakEntity, Window, div, prelude::FluentBuilder as _, px, relative, size,
+    SharedString, StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window,
+    div, prelude::FluentBuilder as _, px, relative,
 };
 
 use crate::assistant::SessionTarget;
@@ -90,26 +86,6 @@ const TOOLBAR_HEIGHT: gpui_kit::Pixels = px(26.);
 /// 图标要收一档才压得住。
 const ICON_SIZE: gpui_kit::Pixels = px(12.);
 
-/// 低于这个大小继续使用带语法高亮的完整编辑器。超过它之后正文只按页读取。
-const SMALL_FILE_MAX_BYTES: u64 = 2 * 1024 * 1024;
-
-/// 大文件行索引的读取块。索引任务只保留这一块和当前行，正文不会累积在内存里。
-const LARGE_INDEX_CHUNK: usize = 1024 * 1024;
-
-/// 虚拟列表里一页显示的行数。页面固定高度，避免每一帧为内容尺寸重新量测。
-const LARGE_PAGE_LINES: u64 = 128;
-
-/// 单次范围请求的最大读取量。页面超过这个大小时仍按多个请求拼接，避免截断行。
-const LARGE_PAGE_MAX_BYTES: usize = 512 * 1024;
-
-/// 单条大文件行在编辑页中最多保留的正文。超出部分继续从远端读取并丢弃，避免一条
-/// 异常长的日志行把整个页面或页面缓存撑到不可控的大小。被截断的行显示为只读。
-const LARGE_LINE_DISPLAY_LIMIT: usize = 64 * 1024;
-
-const LARGE_LINE_HEIGHT: gpui_kit::Pixels = px(18.);
-const LARGE_PAGE_HEIGHT: gpui_kit::Pixels = px(2304.);
-const LARGE_PAGE_CACHE_LIMIT: usize = 12;
-
 /// 服务器标识那一格的测试探针名（`debug_bounds` 只认 `debug_selector`）。
 const SERVER_PROBE: &str = "sftp-editor-server";
 
@@ -125,10 +101,6 @@ enum Read {
     Pending,
     /// 读到了，编辑器已经建好、内容在里面。
     Ready,
-    /// 文件超过完整编辑器的上限，后台正在建立稀疏行索引。
-    LargePending,
-    /// 大文件索引已经建立，可以按页查看和编辑。
-    LargeReady,
     /// 读不出来：对端 / 本地文件系统给的原因，或者按当前编码解不动。
     Failed(SharedString),
 }
@@ -137,43 +109,7 @@ enum Read {
 /// 这时重读会把正要写回的正文顶掉）都不行；读失败（`Failed`）反而要能点 ——
 /// 那正是重试的入口。
 fn can_reload(read: &Read, saving: bool) -> bool {
-    !matches!(read, Read::Pending | Read::LargePending) && !saving
-}
-
-struct LargeFileState {
-    total_bytes: u64,
-    scanned_bytes: u64,
-    line_count: u64,
-    content_generation: u64,
-    page_offsets: Vec<u64>,
-    page_sizes: Rc<Vec<Size<gpui_kit::Pixels>>>,
-    pages: HashMap<usize, LargePage>,
-    loading_pages: HashSet<usize>,
-    page_errors: HashMap<usize, SharedString>,
-    scroll: VirtualListScrollHandle,
-    search: Entity<InputState>,
-    search_results: Vec<u64>,
-    search_cursor: usize,
-    searching: bool,
-    search_scanned_bytes: u64,
-    search_error: Option<SharedString>,
-    search_generation: u64,
-    follow: bool,
-    tail_scroll_to_bottom: bool,
-    edits: BTreeMap<u64, Vec<u8>>,
-    indexing: bool,
-}
-
-struct LargePage {
-    lines: Vec<LargeLine>,
-    _subscriptions: Vec<Subscription>,
-}
-
-struct LargeLine {
-    number: u64,
-    original: Vec<u8>,
-    input: Entity<InputState>,
-    truncated: bool,
+    !matches!(read, Read::Pending) && !saving
 }
 
 /// 工具栏左端的服务器标识：这份文件所属主机的显示名与地址。
@@ -265,18 +201,6 @@ pub struct SftpEditorPanel {
     diff_changes: Vec<DiffChangeGroup>,
     /// `(additions, deletions)`，用于工具栏提示。
     diff_stats: (usize, usize),
-    /// 超过完整编辑器上限时使用的分页正文状态。
-    large: Option<LargeFileState>,
-    /// 大文件索引任务。重新加载时丢掉任务句柄，旧任务会在面板更新失败后退出。
-    large_index_task: Option<Task<()>>,
-    /// 尾部跟随的元数据轮询任务。
-    large_tail_task: Option<Task<()>>,
-    /// 大文件关键字扫描任务。
-    large_search_task: Option<Task<()>>,
-    /// 大文件搜索框的事件订阅。
-    _large_search: Option<Subscription>,
-    /// 当前范围读取任务的代数，防止旧请求覆盖重载后的页面。
-    large_generation: u64,
 }
 
 /// 把建好的编辑页挂进中心区，**紧跟在打开它的那个标签页后面**。
@@ -438,12 +362,6 @@ impl SftpEditorPanel {
             diff_state: None,
             diff_changes: Vec::new(),
             diff_stats: (0, 0),
-            large: None,
-            large_index_task: None,
-            large_tail_task: None,
-            large_search_task: None,
-            _large_search: None,
-            large_generation: 0,
         };
         // 立刻去读。读不出来要在标签页里说清楚原因，只弹一条通知的话用户会以为文件是空的。
         this.start_read(window, cx);
@@ -481,16 +399,6 @@ impl SftpEditorPanel {
                         cx.notify();
                     }
                 }
-            }
-            Read::LargeReady => {
-                if self.large.as_ref().is_some_and(|large| large.indexing) {
-                    self.pending_location = Some(location);
-                } else {
-                    self.jump_to_large_line(location.line.saturating_sub(1) as u64, window, cx);
-                }
-            }
-            Read::LargePending => {
-                self.pending_location = Some(location);
             }
             Read::Pending => {
                 self.pending_location = Some(location);
@@ -537,12 +445,6 @@ impl SftpEditorPanel {
             diff_state: None,
             diff_changes: Vec::new(),
             diff_stats: (0, 0),
-            large: None,
-            large_index_task: None,
-            large_tail_task: None,
-            large_search_task: None,
-            _large_search: None,
-            large_generation: 0,
         }
     }
 
@@ -579,58 +481,20 @@ impl SftpEditorPanel {
             return;
         };
         let path = self.path.clone();
-        self.large_generation = self.large_generation.wrapping_add(1);
-        self.large_index_task = None;
-        self.large_tail_task = None;
-        self.large_search_task = None;
-        self._large_search = None;
-        self.large = None;
-        self.editor = None;
-        self._change = None;
-        self.bytes = None;
-        self.goto_open = false;
-        self.diff_open = false;
         self.read = Read::Pending;
         self.save_error = None;
-        let generation = self.large_generation;
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
-            let metadata = service.metadata(&path).await;
-            _ = this.update_in(cx, |this, window, cx| match metadata {
-                Ok(metadata) if metadata.size > SMALL_FILE_MAX_BYTES => {
-                    this.begin_large_read(metadata.size, service.clone(), path.clone(), generation, window, cx);
-                }
-                Ok(_) => {
-                    let service = service.clone();
-                    let path = path.clone();
-                    let generation = generation;
-                    cx.spawn_in(window, async move |this, cx| {
-                        let outcome = service.read_bytes(&path).await;
-                        _ = this.update_in(cx, |this, window, cx| {
-                            if this.large_generation != generation {
-                                return;
-                            }
-                            match outcome {
-                                Ok(bytes) => {
-                                    // 带 BOM 的 UTF-8 显示成、也存回 UTF-8 BOM。只替默认的 UTF-8
-                                    // 做这个判断：别的档是用户手选的，不替他改。
-                                    if TextEncoding::has_utf8_bom(&bytes)
-                                        && this.encoding == TextEncoding::Utf8
-                                    {
-                                        this.encoding = TextEncoding::Utf8Bom;
-                                    }
-                                    this.bytes = Some(bytes);
-                                    this.decode_cached(window, cx);
-                                }
-                                Err(error) => {
-                                    this.bytes = None;
-                                    this.read = Read::Failed(SharedString::from(format!("{error:#}")));
-                                    cx.notify();
-                                }
-                            }
-                        });
-                    })
-                    .detach();
+            let outcome = service.read_bytes(&path).await;
+            _ = this.update_in(cx, |this, window, cx| match outcome {
+                Ok(bytes) => {
+                    // 带 BOM 的 UTF-8 显示成、也存回 UTF-8 BOM。只替默认的 UTF-8
+                    // 做这个判断：别的档是用户手选的，不替他改。
+                    if TextEncoding::has_utf8_bom(&bytes) && this.encoding == TextEncoding::Utf8 {
+                        this.encoding = TextEncoding::Utf8Bom;
+                    }
+                    this.bytes = Some(bytes);
+                    this.decode_cached(window, cx);
                 }
                 Err(error) => {
                     this.bytes = None;
@@ -640,565 +504,6 @@ impl SftpEditorPanel {
             });
         })
         .detach();
-    }
-
-    fn begin_large_read(
-        &mut self,
-        total_bytes: u64,
-        service: crate::service::EditorFileService,
-        path: SharedString,
-        generation: u64,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let search = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder(t!("sftp_editor.large_search_placeholder"))
-                .submit_on_enter(true)
-        });
-        self._large_search = Some(cx.subscribe_in(&search, window, Self::on_large_search_event));
-        self.large = Some(LargeFileState {
-            total_bytes,
-            scanned_bytes: 0,
-            line_count: 1,
-            content_generation: 0,
-            page_offsets: vec![0],
-            page_sizes: Rc::new(Vec::new()),
-            pages: HashMap::new(),
-            loading_pages: HashSet::new(),
-            page_errors: HashMap::new(),
-            scroll: VirtualListScrollHandle::new(),
-            search,
-            search_results: Vec::new(),
-            search_cursor: 0,
-            searching: false,
-            search_scanned_bytes: 0,
-            search_error: None,
-            search_generation: 0,
-            follow: false,
-            tail_scroll_to_bottom: false,
-            edits: BTreeMap::new(),
-            indexing: true,
-        });
-        self.read = Read::LargePending;
-        self.spawn_large_index(
-            service,
-            path,
-            total_bytes,
-            0,
-            1,
-            vec![0],
-            generation,
-            0,
-            window,
-            cx,
-        );
-        cx.notify();
-    }
-
-    fn spawn_large_index(
-        &mut self,
-        service: crate::service::EditorFileService,
-        path: SharedString,
-        total_bytes: u64,
-        start_offset: u64,
-        start_line_count: u64,
-        page_offsets: Vec<u64>,
-        generation: u64,
-        content_generation: u64,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let task = cx.spawn_in(window, async move |this, cx| {
-            let mut offset = start_offset;
-            let mut line_count = start_line_count;
-            let mut page_offsets = page_offsets;
-            let mut last_reported = start_offset;
-            let mut published_pages = published_large_pages(&page_offsets, true);
-            let mut published_offsets = page_offsets.len();
-            while offset < total_bytes {
-                let length = (total_bytes - offset).min(LARGE_INDEX_CHUNK as u64) as usize;
-                let chunk = match service.read_range(&path, offset, length).await {
-                    Ok(chunk) if !chunk.is_empty() => chunk,
-                    Ok(_) => {
-                        let _ = this.update_in(cx, |this, _, cx| {
-                            if this.large_generation == generation
-                                && this
-                                    .large
-                                    .as_ref()
-                                    .is_some_and(|large| {
-                                        large.content_generation == content_generation
-                                    })
-                            {
-                                this.large = None;
-                                this.read = Read::Failed(SharedString::from(
-                                    t!("sftp_editor.large_read_incomplete"),
-                                ));
-                                cx.notify();
-                            }
-                        });
-                        return;
-                    }
-                    Err(error) => {
-                        let _ = this.update_in(cx, |this, _, cx| {
-                            if this.large_generation == generation
-                                && this
-                                    .large
-                                    .as_ref()
-                                    .is_some_and(|large| {
-                                        large.content_generation == content_generation
-                                    })
-                            {
-                                this.large = None;
-                                this.read = Read::Failed(SharedString::from(format!("{error:#}")));
-                                cx.notify();
-                            }
-                        });
-                        return;
-                    }
-                };
-
-                for (index, byte) in chunk.iter().enumerate() {
-                    if *byte != b'\n' {
-                        continue;
-                    }
-                    line_count += 1;
-                    let line_start = offset + index as u64 + 1;
-                    if (line_count - 1) % LARGE_PAGE_LINES == 0 {
-                        page_offsets.push(line_start);
-                    }
-                }
-                offset += chunk.len() as u64;
-
-                let complete_pages = published_large_pages(&page_offsets, true);
-                let pages_changed = complete_pages > published_pages;
-                if pages_changed
-                    || offset == total_bytes
-                    || offset.saturating_sub(last_reported) >= 8 * LARGE_INDEX_CHUNK as u64
-                {
-                    published_pages = complete_pages;
-                    last_reported = offset;
-                    let appended_offsets = page_offsets[published_offsets..].to_vec();
-                    published_offsets = page_offsets.len();
-                    let page_sizes = Rc::new(large_page_sizes(
-                        &page_offsets,
-                        line_count,
-                        offset < total_bytes,
-                    ));
-                    let _ = this.update_in(cx, |this, _, cx| {
-                        if this.large_generation != generation
-                            || this
-                                .large
-                                .as_ref()
-                                .map_or(true, |large| {
-                                    large.content_generation != content_generation
-                                })
-                        {
-                            return;
-                        }
-                        if let Some(large) = this.large.as_mut() {
-                            large.scanned_bytes = offset;
-                            large.line_count = line_count;
-                            if pages_changed || offset == total_bytes {
-                                large.page_offsets.extend(appended_offsets);
-                                large.page_sizes = page_sizes;
-                                if !large.page_sizes.is_empty() {
-                                    this.read = Read::LargeReady;
-                                }
-                            }
-                        }
-                        cx.notify();
-                    });
-                }
-            }
-
-            let _ = this.update_in(cx, |this, window, cx| {
-                if this.large_generation != generation
-                    || this
-                        .large
-                        .as_ref()
-                        .map_or(true, |large| {
-                            large.content_generation != content_generation
-                        })
-                {
-                    return;
-                }
-                if let Some(large) = this.large.as_mut() {
-                    large.scanned_bytes = total_bytes;
-                    large.line_count = line_count;
-                    large.page_offsets = page_offsets;
-                    large.page_sizes =
-                        Rc::new(large_page_sizes(&large.page_offsets, line_count, false));
-                    large.indexing = false;
-                    if std::mem::take(&mut large.tail_scroll_to_bottom) {
-                        large.scroll.scroll_to_bottom();
-                    }
-                }
-                this.large_index_task = None;
-                this.read = Read::LargeReady;
-                if let Some(location) = this.pending_location.take() {
-                    this.jump_to_large_line(location.line.saturating_sub(1) as u64, window, cx);
-                }
-                this.start_large_tail(service.clone(), path.clone(), generation, window, cx);
-                cx.notify();
-            });
-        });
-        self.large_index_task = Some(task);
-    }
-
-    fn start_large_tail(
-        &mut self,
-        service: crate::service::EditorFileService,
-        path: SharedString,
-        generation: u64,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.large_tail_task.is_some() {
-            return;
-        }
-        self.large_tail_task = Some(cx.spawn_in(window, async move |this, cx| {
-            loop {
-                cx.background_executor().timer(Duration::from_secs(2)).await;
-                let Ok(following) = this.update_in(cx, |this, _, _| {
-                    this.large_generation == generation
-                        && this.large.as_ref().is_some_and(|large| large.follow)
-                }) else {
-                    return;
-                };
-                if !following {
-                    continue;
-                }
-                let Ok(metadata) = service.metadata(&path).await else {
-                    continue;
-                };
-                let Ok(active) = this.update_in(cx, |this, window, cx| {
-                    if this.large_generation != generation {
-                        return false;
-                    }
-                    this.handle_large_tail_size(
-                        metadata.size,
-                        service.clone(),
-                        path.clone(),
-                        generation,
-                        window,
-                        cx,
-                    );
-                    this.large_generation == generation
-                }) else {
-                    return;
-                };
-                if !active {
-                    return;
-                }
-            }
-        }));
-    }
-
-    fn handle_large_tail_size(
-        &mut self,
-        size: u64,
-        service: crate::service::EditorFileService,
-        path: SharedString,
-        generation: u64,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if self.large_generation != generation {
-            return;
-        }
-        let Some(current_size) = self.large.as_ref().map(|large| large.total_bytes) else {
-            return;
-        };
-        if size < current_size {
-            if self.dirty {
-                if let Some(large) = self.large.as_mut() {
-                    large.follow = false;
-                }
-                self.save_error = Some(SharedString::from(t!(
-                    "sftp_editor.large_file_shrank"
-                )));
-                cx.notify();
-            } else {
-                self.start_read(window, cx);
-            }
-            return;
-        }
-        let (start_offset, start_line_count, page_offsets, content_generation) = {
-            let Some(large) = self.large.as_mut() else {
-                return;
-            };
-            if size == large.total_bytes || large.indexing {
-                return;
-            }
-
-            let keep_at_bottom = large.follow
-                && large_at_bottom(large.scroll.offset().y, large.scroll.max_offset().y);
-            let start_offset = large.scanned_bytes;
-            let start_line_count = large.line_count;
-            let page_offsets = large.page_offsets.clone();
-            let invalid_from = start_line_count
-                .saturating_sub(1)
-                .checked_div(LARGE_PAGE_LINES)
-                .unwrap_or_default() as usize;
-            large.pages.retain(|page, _| *page < invalid_from);
-            large.page_errors.retain(|page, _| *page < invalid_from);
-            large.loading_pages.retain(|page| *page < invalid_from);
-            large.content_generation = large.content_generation.wrapping_add(1);
-            large.search_generation = large.search_generation.wrapping_add(1);
-            large.searching = false;
-            large.search_results.clear();
-            large.search_cursor = 0;
-            large.search_scanned_bytes = 0;
-            large.search_error = None;
-            large.tail_scroll_to_bottom = keep_at_bottom;
-            large.total_bytes = size;
-            large.indexing = true;
-            large.page_sizes =
-                Rc::new(large_page_sizes(&large.page_offsets, large.line_count, true));
-            (
-                start_offset,
-                start_line_count,
-                page_offsets,
-                large.content_generation,
-            )
-        };
-        self.large_search_task = None;
-        self.spawn_large_index(
-            service,
-            path,
-            size,
-            start_offset,
-            start_line_count,
-            page_offsets,
-            generation,
-            content_generation,
-            window,
-            cx,
-        );
-        cx.notify();
-    }
-
-    fn on_large_search_event(
-        &mut self,
-        _: &Entity<InputState>,
-        event: &InputEvent,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if matches!(event, InputEvent::PressEnter { .. }) {
-            self.run_large_search(window, cx);
-        }
-    }
-
-    fn run_large_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(large) = self.large.as_mut() else {
-            return;
-        };
-        if large.searching || large.indexing {
-            return;
-        }
-        let query = large.search.read(cx).value().to_string();
-        if query.trim().is_empty() {
-            large.search_generation = large.search_generation.wrapping_add(1);
-            large.search_results.clear();
-            large.search_cursor = 0;
-            large.search_scanned_bytes = 0;
-            large.search_error = None;
-            cx.notify();
-            return;
-        }
-        let search_generation = large.search_generation.wrapping_add(1);
-        large.search_generation = search_generation;
-        large.searching = true;
-        large.search_results.clear();
-        large.search_cursor = 0;
-        large.search_scanned_bytes = 0;
-        large.search_error = None;
-        let Some(service) = self.service.clone() else {
-            large.searching = false;
-            large.search_error = Some(SharedString::from(t!("sftp_editor.large_search_failed")));
-            cx.notify();
-            return;
-        };
-        let path = self.path.clone();
-        let total_bytes = large.total_bytes;
-        let encoding = self.encoding;
-        let Some(search_pattern) = encode_large_search_pattern(&query, encoding) else {
-            large.searching = false;
-            large.search_scanned_bytes = large.total_bytes;
-            cx.notify();
-            return;
-        };
-        let generation = self.large_generation;
-        let content_generation = large.content_generation;
-        let edits = large.edits.clone();
-        let task = cx.spawn_in(window, async move |this, cx| {
-            let mut offset = 0u64;
-            let mut line_number = 0u64;
-            let mut matches = Vec::new();
-            let mut last_reported = 0u64;
-            let mut scan_error = None;
-            let mut matcher = ByteSearchMatcher::new(&search_pattern);
-            let mut line_ended_with_newline = false;
-            let mut edited_line = edits.get(&line_number);
-            while offset < total_bytes {
-                let length = (total_bytes - offset).min(LARGE_INDEX_CHUNK as u64) as usize;
-                let chunk = match service.read_range(&path, offset, length).await {
-                    Ok(chunk) if !chunk.is_empty() => chunk,
-                    Ok(_) => {
-                        scan_error = Some(t!("sftp_editor.large_read_incomplete").to_string());
-                        break;
-                    }
-                    Err(error) => {
-                        scan_error = Some(format!("{error:#}"));
-                        break;
-                    }
-                };
-                let chunk_len = chunk.len() as u64;
-                for byte in chunk {
-                    if byte == b'\n' {
-                        let matched = edited_line
-                            .map_or_else(|| matcher.is_match(), |line| search_pattern.matches(line));
-                        if matched {
-                            if matches.len() < 10_000 {
-                                matches.push(line_number);
-                            }
-                        }
-                        matcher.reset();
-                        line_number += 1;
-                        edited_line = edits.get(&line_number);
-                        line_ended_with_newline = true;
-                    } else {
-                        if edited_line.is_none() {
-                            matcher.push(byte);
-                        }
-                        line_ended_with_newline = false;
-                    }
-                }
-                offset += chunk_len;
-                if offset == total_bytes || offset.saturating_sub(last_reported) >= 8 * LARGE_INDEX_CHUNK as u64 {
-                    last_reported = offset;
-                    let _ = this.update_in(cx, |this, _, cx| {
-                        if this.large_generation != generation
-                            || this
-                                .large
-                                .as_ref()
-                                .map_or(true, |large| {
-                                    large.content_generation != content_generation
-                                        || large.search_generation != search_generation
-                                })
-                        {
-                            return;
-                        }
-                        if let Some(large) = this.large.as_mut() {
-                            large.search_scanned_bytes = offset;
-                        }
-                        cx.notify();
-                    });
-                }
-            }
-            if !line_ended_with_newline || line_number == 0 || edits.contains_key(&line_number) {
-                let matched = edited_line
-                    .map_or_else(|| matcher.is_match(), |line| search_pattern.matches(line));
-                if matched && matches.len() < 10_000 {
-                    matches.push(line_number);
-                }
-            }
-            let _ = this.update_in(cx, |this, window, cx| {
-                if this.large_generation != generation
-                    || this
-                        .large
-                        .as_ref()
-                        .map_or(true, |large| {
-                            large.content_generation != content_generation
-                                || large.search_generation != search_generation
-                        })
-                {
-                    return;
-                }
-                if let Some(large) = this.large.as_mut() {
-                    large.searching = false;
-                    large.search_scanned_bytes = offset;
-                    large.search_error = scan_error.map(SharedString::from);
-                    large.search_results = matches;
-                    large.search_cursor = 0;
-                    if let Some(line) = large.search_results.first().copied() {
-                        this.jump_to_large_line(line, window, cx);
-                    }
-                }
-                this.large_search_task = None;
-                cx.notify();
-            });
-        });
-        self.large_search_task = Some(task);
-        cx.notify();
-    }
-
-    fn step_large_search(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(large) = self.large.as_mut() else {
-            return;
-        };
-        if large.search_results.is_empty() {
-            return;
-        }
-        if forward {
-            large.search_cursor = (large.search_cursor + 1) % large.search_results.len();
-        } else if large.search_cursor == 0 {
-            large.search_cursor = large.search_results.len() - 1;
-        } else {
-            large.search_cursor -= 1;
-        }
-        let line = large.search_results[large.search_cursor];
-        self.jump_to_large_line(line, window, cx);
-    }
-
-    fn jump_to_large_line(&mut self, line: u64, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(large) = self.large.as_mut() else {
-            return;
-        };
-        if large.indexing || large.page_sizes.is_empty() {
-            return;
-        }
-        let last_line = large.line_count.saturating_sub(1);
-        let line = line.min(last_line);
-        let page = (line / LARGE_PAGE_LINES) as usize;
-        if page >= large.page_sizes.len() {
-            return;
-        }
-        large.scroll.scroll_to_item(page, ScrollStrategy::Center);
-        let entity = cx.entity().downgrade();
-        window.on_next_frame(move |_, cx| {
-            let Some(this) = entity.upgrade() else {
-                return;
-            };
-            this.update(cx, |this, cx| {
-                let Some(large) = this.large.as_ref() else {
-                    return;
-                };
-                let page_top: f32 = large
-                    .page_sizes
-                    .iter()
-                    .take(page)
-                    .map(|size| size.height.as_f32())
-                    .sum();
-                let content_height: f32 = large
-                    .page_sizes
-                    .iter()
-                    .map(|size| size.height.as_f32())
-                    .sum();
-                let viewport_height = large.scroll.bounds().size.height.as_f32();
-                let max_offset = (content_height - viewport_height).max(0.);
-                let within_page = (line % LARGE_PAGE_LINES) as f32 * LARGE_LINE_HEIGHT.as_f32();
-                let target =
-                    (page_top + within_page - viewport_height * 0.5).clamp(0., max_offset);
-                large
-                    .scroll
-                    .set_offset(gpui_kit::point(large.scroll.offset().x, px(-target)));
-                cx.notify();
-            });
-        });
-        cx.notify();
     }
 
     /// 用手上那份原始字节按当前编码重解一遍。首次读到与换编码都走这里；
@@ -1319,9 +624,7 @@ impl SftpEditorPanel {
         }
         self.encoding = encoding;
         self.save_error = None;
-        if self.large.is_some() {
-            self.start_read(window, cx);
-        } else if self.bytes.is_some() {
+        if self.bytes.is_some() {
             self.decode_cached(window, cx);
         } else {
             // 上次连"字节"都没读到（网络、超限那一类）：换档顺手重试一次。
@@ -1400,10 +703,7 @@ impl SftpEditorPanel {
 
     /// 打开行跳转框。已经开着就把它收回焦点、全选，方便直接重输。
     fn open_goto_line(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !matches!(
-            self.read,
-            Read::Ready | Read::LargePending | Read::LargeReady
-        ) {
+        if !matches!(self.read, Read::Ready) || self.editor.is_none() {
             return;
         }
         let input = match self.goto.clone() {
@@ -1448,57 +748,22 @@ impl SftpEditorPanel {
         let Some(input) = self.goto.clone() else {
             return;
         };
+        let Some(editor) = self.editor.clone() else {
+            return;
+        };
         let query = input.read(cx).value().to_string();
-        if let Some(editor) = self.editor.clone() {
-            let line_count = editor.read(cx).text().lines_len();
-            let position = parse_goto(&query, line_count);
-            if position.is_none() && !query.trim().is_empty() {
-                return;
-            }
-            self.hide_goto_line(window, cx);
-            if let Some(position) = position {
-                // `set_cursor_position` 自己会把光标滚进视野并接过焦点；滚动量按
-                // 编辑器当前的排版算，折叠过的地方也不会跳歪。
-                editor.update(cx, |state, cx| {
-                    state.set_cursor_position(position, window, cx)
-                });
-            }
-        } else if matches!(self.read, Read::LargePending) {
-            let position = parse_goto(&query, usize::MAX);
-            if position.is_none() && !query.trim().is_empty() {
-                return;
-            }
-            self.hide_goto_line(window, cx);
-            if let Some(position) = position {
-                self.pending_location = Some(FileLocation {
-                    line: position.line as usize + 1,
-                    column: Some(position.character as usize + 1),
-                });
-            }
-        } else if let Some(large) = self.large.as_ref() {
-            if large.indexing {
-                let position = parse_goto(&query, usize::MAX);
-                if position.is_none() && !query.trim().is_empty() {
-                    return;
-                }
-                self.hide_goto_line(window, cx);
-                if let Some(position) = position {
-                    self.pending_location = Some(FileLocation {
-                        line: position.line as usize + 1,
-                        column: Some(position.character as usize + 1),
-                    });
-                }
-                return;
-            }
-            let line_count = large.line_count as usize;
-            let position = parse_goto(&query, line_count);
-            if position.is_none() && !query.trim().is_empty() {
-                return;
-            }
-            self.hide_goto_line(window, cx);
-            if let Some(position) = position {
-                self.jump_to_large_line(position.line as u64, window, cx);
-            }
+        let line_count = editor.read(cx).text().lines_len();
+        let position = parse_goto(&query, line_count);
+        if position.is_none() && !query.trim().is_empty() {
+            return;
+        }
+        self.hide_goto_line(window, cx);
+        if let Some(position) = position {
+            // `set_cursor_position` 自己会把光标滚进视野并接过焦点；滚动量按
+            // 编辑器当前的排版算，折叠过的地方也不会跳歪。
+            editor.update(cx, |state, cx| {
+                state.set_cursor_position(position, window, cx)
+            });
         }
     }
 
@@ -1579,14 +844,7 @@ impl SftpEditorPanel {
     /// `close_after` 是从关闭确认框里点“保存”过来的那一路：存成功了顺手把标签页关掉。
     /// 普通的 ⌘S / 工具栏“保存”传 `false` —— 那是“存下来接着编”，标签页留着。
     fn save(&mut self, close_after: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if self.saving {
-            return;
-        }
-        if matches!(self.read, Read::LargeReady) {
-            self.save_large(close_after, window, cx);
-            return;
-        }
-        if !matches!(self.read, Read::Ready) {
+        if !matches!(self.read, Read::Ready) || self.saving {
             return;
         }
         let Some(editor) = self.editor.clone() else {
@@ -1641,57 +899,6 @@ impl SftpEditorPanel {
                     }
                     Err(error) => {
                         // 留着这个标签页：内容还在编辑器里，改完可以直接再存一次。
-                        this.save_error = Some(SharedString::from(t!(
-                            "sftp_editor.save_failed",
-                            error => format!("{error:#}"),
-                        )));
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    fn save_large(&mut self, close_after: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(service) = self.service.clone() else {
-            return;
-        };
-        let Some(large) = self.large.as_ref() else {
-            return;
-        };
-        if large.edits.is_empty() {
-            return;
-        }
-        let replacements = large
-            .edits
-            .iter()
-            .map(|(line, bytes)| (*line, bytes.clone()))
-            .collect::<Vec<_>>();
-        let path = self.path.to_string();
-        let name = self.name.to_string();
-        self.saving = true;
-        self.save_error = None;
-        cx.notify();
-        cx.spawn_in(window, async move |this, cx| {
-            let outcome = service.rewrite_lines(&path, replacements).await;
-            _ = this.update_in(cx, |this, window, cx| {
-                this.saving = false;
-                match outcome {
-                    Ok(()) => {
-                        this.dirty = false;
-                        window.push_notification(t!("sftp_editor.saved", name => name), cx);
-                        let handler = this.on_saved.clone();
-                        handler(window, cx);
-                        if close_after {
-                            this.close_now(window, cx);
-                        } else {
-                            // 行替换可能改变文件大小和后续行的字节偏移。重新建立索引，
-                            // 让下一次跳转和尾部跟随都基于保存后的文件。
-                            this.start_read(window, cx);
-                        }
-                    }
-                    Err(error) => {
                         this.save_error = Some(SharedString::from(t!(
                             "sftp_editor.save_failed",
                             error => format!("{error:#}"),
@@ -2013,418 +1220,6 @@ impl SftpEditorPanel {
             .into_any_element()
     }
 
-    fn load_large_page(&mut self, page: usize, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(large) = self.large.as_mut() else {
-            return;
-        };
-        if page >= large.page_offsets.len()
-            || large.pages.contains_key(&page)
-            || !large.loading_pages.insert(page)
-        {
-            return;
-        }
-        let start = large.page_offsets[page];
-        let end = large
-            .page_offsets
-            .get(page + 1)
-            .copied()
-            .unwrap_or(large.total_bytes);
-        let is_last_page = page + 1 == large.page_offsets.len();
-        let content_generation = large.content_generation;
-        let generation = self.large_generation;
-        let encoding = self.encoding;
-        let path = self.path.clone();
-        let Some(service) = self.service.clone() else {
-            large.loading_pages.remove(&page);
-            return;
-        };
-        cx.spawn_in(window, async move |this, cx| {
-            let outcome =
-                read_large_page_lines(service, path, start, end, is_last_page).await;
-            _ = this.update_in(cx, |this, window, cx| {
-                if this.large_generation != generation
-                    || this.large.as_ref().map_or(true, |large| {
-                        large.content_generation != content_generation
-                    })
-                {
-                    return;
-                }
-                this.install_large_page(page, outcome, encoding, window, cx);
-            });
-        })
-        .detach();
-    }
-
-    fn install_large_page(
-        &mut self,
-        page: usize,
-        outcome: anyhow::Result<Vec<LargeRawLine>>,
-        encoding: TextEncoding,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(large) = self.large.as_mut() else {
-            return;
-        };
-        large.loading_pages.remove(&page);
-        match outcome {
-            Ok(raw_lines) => {
-                let line_start = page as u64 * LARGE_PAGE_LINES;
-                let mut lines = Vec::with_capacity(raw_lines.len());
-                let mut subscriptions = Vec::with_capacity(raw_lines.len());
-                for (index, raw_line) in raw_lines.into_iter().enumerate() {
-                    let number = line_start + index as u64;
-                    let displayed = large
-                        .edits
-                        .get(&number)
-                        .cloned()
-                        .unwrap_or_else(|| raw_line.bytes.clone());
-                    let text = decode_large_line(&displayed, encoding);
-                    let input = cx.new(|cx| InputState::new(window, cx).default_value(text));
-                    let input_for_event = input.clone();
-                    subscriptions.push(cx.subscribe(&input, move |this, _, event: &InputEvent, cx| {
-                        if matches!(event, InputEvent::Change) {
-                            this.on_large_line_change(number, &input_for_event, encoding, cx);
-                        }
-                    }));
-                    lines.push(LargeLine {
-                        number,
-                        original: raw_line.bytes,
-                        input,
-                        truncated: raw_line.truncated && !large.edits.contains_key(&number),
-                    });
-                }
-                large.pages.insert(page, LargePage { lines, _subscriptions: subscriptions });
-                large.page_errors.remove(&page);
-                while large.pages.len() > LARGE_PAGE_CACHE_LIMIT {
-                    let victim = large
-                        .pages
-                        .keys()
-                        .copied()
-                        .filter(|candidate| *candidate != page)
-                        .max_by_key(|candidate| candidate.abs_diff(page));
-                    let Some(victim) = victim else {
-                        break;
-                    };
-                    large.pages.remove(&victim);
-                }
-            }
-            Err(error) => {
-                large
-                    .page_errors
-                    .insert(page, SharedString::from(format!("{error:#}")));
-            }
-        }
-        cx.notify();
-    }
-
-    fn on_large_line_change(
-        &mut self,
-        line: u64,
-        input: &Entity<InputState>,
-        encoding: TextEncoding,
-        cx: &mut Context<Self>,
-    ) {
-        let value = input.read(cx).value().to_string();
-        let Some(bytes) = encode_large_line(&value, encoding, line) else {
-            self.save_error = Some(SharedString::from(t!(
-                "sftp_editor.encode_failed",
-                encoding => encoding.label(),
-            )));
-            self.dirty = true;
-            cx.notify();
-            return;
-        };
-        if let Some(large) = self.large.as_mut() {
-            let same_as_original = large
-                .pages
-                .values()
-                .flat_map(|page| page.lines.iter())
-                .find(|item| item.number == line)
-                .is_some_and(|item| item.original == bytes);
-            if same_as_original {
-                large.edits.remove(&line);
-            } else {
-                large.edits.insert(line, bytes);
-            }
-            self.dirty = !large.edits.is_empty();
-        }
-        self.save_error = None;
-        cx.notify();
-    }
-
-    fn render_large_page(
-        &mut self,
-        page: usize,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> gpui_kit::AnyElement {
-        self.load_large_page(page, window, cx);
-        let saving = self.saving;
-        let Some(large) = self.large.as_ref() else {
-            return div().h(LARGE_PAGE_HEIGHT).into_any_element();
-        };
-        let page_height = large
-            .page_sizes
-            .get(page)
-            .map_or(LARGE_PAGE_HEIGHT, |page| page.height);
-        let Some(page_data) = large.pages.get(&page) else {
-            let message = large
-                .page_errors
-                .get(&page)
-                .cloned()
-                .unwrap_or_else(|| SharedString::from(t!("sftp_editor.large_page_loading")));
-            return v_flex()
-                .h(page_height)
-                .w_full()
-                .justify_center()
-                .px_3()
-                .text_xs()
-                .text_color(cx.theme().muted_foreground)
-                .child(message)
-                .into_any_element();
-        };
-
-        let mono = cx.theme().mono_font_family.clone();
-        v_flex()
-            .h(page_height)
-            .w_full()
-            .children(page_data.lines.iter().map(|line| {
-                h_flex()
-                    .h(LARGE_LINE_HEIGHT)
-                    .w_full()
-                    .items_center()
-                    .child(
-                        div()
-                            .w(px(76.))
-                            .flex_shrink_0()
-                            .pr_2()
-                            .text_right()
-                            .font_family(mono.clone())
-                            .text_color(cx.theme().muted_foreground)
-                            .child(format!("{}", line.number + 1)),
-                    )
-                    .child(
-                        Input::new(&line.input)
-                            .small()
-                            .w_full()
-                            .bordered(false)
-                            .focus_bordered(false)
-                            .readonly(saving || line.truncated),
-                    )
-                    .when(line.truncated, |this| {
-                        this.child(
-                            div()
-                                .flex_shrink_0()
-                                .px_1()
-                                .text_color(cx.theme().muted_foreground)
-                                .child("…"),
-                        )
-                    })
-            }))
-            .into_any_element()
-    }
-
-    fn render_large_status(&self, cx: &mut Context<Self>) -> gpui_kit::AnyElement {
-        let Some(large) = self.large.as_ref() else {
-            return div().into_any_element();
-        };
-        let progress_bytes = large.scanned_bytes;
-        let progress = if large.total_bytes == 0 {
-            100.
-        } else {
-            (progress_bytes as f64 / large.total_bytes as f64 * 100.).clamp(0., 100.) as f32
-        };
-        let progress_label = if large.scanned_bytes < large.total_bytes {
-            t!(
-                "sftp_editor.large_read_progress",
-                bytes => format_bytes(large.scanned_bytes),
-                total => format_bytes(large.total_bytes)
-            )
-        } else {
-            t!(
-                "sftp_editor.large_read_complete",
-                bytes => format_bytes(large.scanned_bytes),
-                total => format_bytes(large.total_bytes),
-                lines => large.line_count,
-            )
-        };
-        let search_progress = large.searching.then(|| {
-            SharedString::from(t!(
-                "sftp_editor.large_search_progress",
-                bytes => format_bytes(large.search_scanned_bytes),
-                total => format_bytes(large.total_bytes)
-            ))
-        });
-        let search = large.search.clone();
-        let matches = if large.search_results.is_empty() {
-            SharedString::from(t!("sftp_editor.large_search_none"))
-        } else {
-            SharedString::from(t!(
-                "sftp_editor.large_search_matches",
-                current => large.search_cursor + 1,
-                total => large.search_results.len(),
-            ))
-        };
-        let search_error = large.search_error.clone();
-        let follow = large.follow;
-        v_flex()
-            .flex_shrink_0()
-            .w_full()
-            .gap_1()
-            .px_2()
-            .py_1()
-            .bg(palette::recessed(cx))
-            .border_b_1()
-            .border_color(cx.theme().border)
-            .child(
-                h_flex()
-                    .w_full()
-                    .items_center()
-                    .gap_2()
-                    .child(
-                        Progress::new(("sftp-editor-large-progress", cx.entity_id()))
-                            .xsmall()
-                            .flex_1()
-                            .value(progress)
-                            .color(palette::teal()),
-                    )
-                    .child(
-                        div()
-                            .flex_shrink_0()
-                            .text_xs()
-                            .font_family(cx.theme().mono_font_family.clone())
-                            .text_color(palette::idle(cx))
-                            .child(progress_label),
-                    ),
-            )
-            .when_some(search_progress, |this, label| {
-                this.child(
-                    div()
-                        .w_full()
-                        .text_xs()
-                        .text_color(cx.theme().muted_foreground)
-                        .child(label),
-                )
-            })
-            .child(
-                h_flex()
-                    .w_full()
-                    .items_center()
-                    .gap_1p5()
-                    .child(Input::new(&search).small().w(px(240.)))
-                    .child(
-                        Button::new("sftp-editor-large-search")
-                            .xsmall()
-                            .label(t!("sftp_editor.large_search"))
-                            .disabled(large.indexing || large.searching)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.run_large_search(window, cx)
-                            })),
-                    )
-                    .child(
-                        Button::new("sftp-editor-large-search-prev")
-                            .ghost()
-                            .xsmall()
-                            .icon(IconName::ChevronLeft)
-                            .disabled(large.search_results.is_empty() || large.searching)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.step_large_search(false, window, cx)
-                            })),
-                    )
-                    .child(
-                        div()
-                            .min_w(px(72.))
-                            .text_xs()
-                            .text_color(if search_error.is_some() {
-                                cx.theme().danger
-                            } else {
-                                cx.theme().muted_foreground
-                            })
-                            .child(search_error.unwrap_or(matches)),
-                    )
-                    .child(
-                        Button::new("sftp-editor-large-search-next")
-                            .ghost()
-                            .xsmall()
-                            .icon(IconName::ChevronRight)
-                            .disabled(large.search_results.is_empty() || large.searching)
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.step_large_search(true, window, cx)
-                            })),
-                    )
-                    .child(
-                        Button::new("sftp-editor-large-follow")
-                            .xsmall()
-                            .label(if follow {
-                                t!("sftp_editor.large_follow_on")
-                            } else {
-                                t!("sftp_editor.large_follow_off")
-                            })
-                            .when(follow, |this| this.primary())
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                if let Some(large) = this.large.as_mut() {
-                                    large.follow = !large.follow;
-                                    if large.follow {
-                                        large.scroll.scroll_to_bottom();
-                                    }
-                                }
-                                cx.notify();
-                            })),
-                    ),
-            )
-            .into_any_element()
-    }
-
-    fn render_large_body(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> gpui_kit::AnyElement {
-        let Some(large) = self.large.as_ref() else {
-            return div().flex_1().into_any_element();
-        };
-        if large.page_sizes.is_empty() {
-            return div()
-                .flex_1()
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_sm()
-                .text_color(cx.theme().muted_foreground)
-                .child(SharedString::from(t!("sftp_editor.large_indexing")))
-                .into_any_element();
-        }
-        let sizes = large.page_sizes.clone();
-        let scroll = large.scroll.clone();
-        if large.follow && large_at_bottom(scroll.offset().y, scroll.max_offset().y) {
-            scroll.scroll_to_bottom();
-        }
-        let _ = window;
-        div()
-            .id("sftp-editor-large-body")
-            .relative()
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .child(
-                v_virtual_list(
-                    cx.entity().clone(),
-                    "sftp-editor-large-pages",
-                    sizes,
-                    |this, visible, window, cx| {
-                        visible
-                            .map(|page| this.render_large_page(page, window, cx))
-                            .collect()
-                    },
-                )
-                .size_full()
-                .track_scroll(&scroll),
-            )
-            .child(Scrollbar::vertical(&scroll).id("sftp-editor-large-scrollbar"))
-            .into_any_element()
-    }
-
     fn close_now_or_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.dirty {
             self.confirm_close(window, cx);
@@ -2645,11 +1440,10 @@ impl Render for SftpEditorPanel {
             Read::Failed(reason) => Some(reason.clone()),
             _ => self.save_error.clone(),
         };
-        let loading = matches!(self.read, Read::Pending | Read::LargePending);
+        let loading = matches!(self.read, Read::Pending);
         let ready = matches!(self.read, Read::Ready);
-        let large_ready = matches!(self.read, Read::LargeReady);
         let saving = self.saving;
-        let can_save = (ready || large_ready) && !saving;
+        let can_save = ready && !saving;
 
         v_flex()
             .size_full()
@@ -2852,9 +1646,6 @@ impl Render for SftpEditorPanel {
                             ),
                     ),
             )
-            .when(self.large.is_some(), |this| {
-                this.child(self.render_large_status(cx))
-            })
             // 出错/失败横幅：读失败的原因或上一次保存失败的原因。
             .when_some(note, |this, reason| {
                 this.child(
@@ -2917,255 +1708,10 @@ impl Render for SftpEditorPanel {
                         ),
                 )
             })
-            .when(large_ready, |this| {
-                this.child(
-                    v_flex()
-                        .flex_1()
-                        .min_h_0()
-                        .w_full()
-                        .children(self.render_goto_bar(cx))
-                        .child(self.render_large_body(window, cx)),
-                )
-            })
     }
 }
 
-fn published_large_pages(page_offsets: &[u64], indexing: bool) -> usize {
-    if indexing {
-        page_offsets.len().saturating_sub(1)
-    } else {
-        page_offsets.len()
-    }
-}
-
-fn large_page_sizes(
-    page_offsets: &[u64],
-    line_count: u64,
-    indexing: bool,
-) -> Vec<Size<gpui_kit::Pixels>> {
-    let pages = published_large_pages(page_offsets, indexing);
-    let mut sizes = vec![size(px(0.), LARGE_PAGE_HEIGHT); pages];
-    if !indexing && let Some(last) = sizes.last_mut() {
-        let first_line = (pages.saturating_sub(1) as u64) * LARGE_PAGE_LINES;
-        let lines = line_count.saturating_sub(first_line).max(1);
-        *last = size(px(0.), px(LARGE_LINE_HEIGHT.as_f32() * lines as f32));
-    }
-    sizes
-}
-
-struct LargeRawLine {
-    bytes: Vec<u8>,
-    truncated: bool,
-}
-
-struct LargePageLineCollector {
-    lines: Vec<LargeRawLine>,
-    line: Vec<u8>,
-    line_truncated: bool,
-    ended_with_newline: bool,
-}
-
-impl LargePageLineCollector {
-    fn new() -> Self {
-        Self {
-            lines: Vec::new(),
-            line: Vec::new(),
-            line_truncated: false,
-            ended_with_newline: false,
-        }
-    }
-
-    fn push(&mut self, bytes: &[u8]) {
-        for byte in bytes {
-            if *byte == b'\n' {
-                if !self.line_truncated && self.line.last() == Some(&b'\r') {
-                    self.line.pop();
-                }
-                self.lines.push(LargeRawLine {
-                    bytes: std::mem::take(&mut self.line),
-                    truncated: self.line_truncated,
-                });
-                self.line_truncated = false;
-                self.ended_with_newline = true;
-            } else {
-                if self.line.len() < LARGE_LINE_DISPLAY_LIMIT {
-                    self.line.push(*byte);
-                } else {
-                    self.line_truncated = true;
-                }
-                self.ended_with_newline = false;
-            }
-        }
-    }
-
-    fn finish(mut self, include_trailing_empty: bool) -> Vec<LargeRawLine> {
-        if !self.ended_with_newline || self.lines.is_empty() || include_trailing_empty {
-            self.lines.push(LargeRawLine {
-                bytes: self.line,
-                truncated: self.line_truncated,
-            });
-        }
-        self.lines
-    }
-}
-
-async fn read_large_page_lines(
-    service: crate::service::EditorFileService,
-    path: SharedString,
-    start: u64,
-    end: u64,
-    include_trailing_empty: bool,
-) -> anyhow::Result<Vec<LargeRawLine>> {
-    let mut offset = start;
-    let mut collector = LargePageLineCollector::new();
-    while offset < end {
-        let requested = (end - offset).min(LARGE_PAGE_MAX_BYTES as u64) as usize;
-        let chunk = service.read_range(&path, offset, requested).await?;
-        if chunk.len() != requested {
-            anyhow::bail!("{}", t!("sftp_editor.large_read_incomplete"));
-        }
-        collector.push(&chunk);
-        offset += requested as u64;
-    }
-    Ok(collector.finish(include_trailing_empty))
-}
-
-/// 把一页的字节拆成行。非末页的结尾换行属于下一页的空行，末页则需要保留它。
-#[cfg(test)]
-fn split_large_page_lines(bytes: &[u8], include_trailing_empty: bool) -> Vec<Vec<u8>> {
-    let mut lines = Vec::new();
-    let mut line = Vec::new();
-    for byte in bytes {
-        if *byte == b'\n' {
-            if line.last() == Some(&b'\r') {
-                line.pop();
-            }
-            lines.push(std::mem::take(&mut line));
-        } else {
-            line.push(*byte);
-        }
-    }
-    if !line.is_empty() || lines.is_empty() || (include_trailing_empty && bytes.ends_with(b"\n")) {
-        lines.push(line);
-    }
-    lines
-}
-
-fn decode_large_line(bytes: &[u8], encoding: TextEncoding) -> String {
-    encoding
-        .decode(bytes)
-        .unwrap_or_else(|| String::from_utf8_lossy(bytes).into_owned())
-}
-
-fn encode_large_line(value: &str, encoding: TextEncoding, line: u64) -> Option<Vec<u8>> {
-    let mut bytes = encoding.encode(value)?;
-    if encoding == TextEncoding::Utf8Bom && line > 0 && bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
-        bytes.drain(..3);
-    }
-    Some(bytes)
-}
-
-#[derive(Clone)]
-struct ByteSearchPattern {
-    bytes: Vec<u8>,
-    prefix_lengths: Vec<usize>,
-}
-
-impl ByteSearchPattern {
-    fn new(bytes: Vec<u8>) -> Option<Self> {
-        if bytes.is_empty() {
-            return None;
-        }
-        let mut prefix_lengths = vec![0; bytes.len()];
-        let mut prefix = 0usize;
-        for index in 1..bytes.len() {
-            while prefix > 0 && bytes[index] != bytes[prefix] {
-                prefix = prefix_lengths[prefix - 1];
-            }
-            if bytes[index] == bytes[prefix] {
-                prefix += 1;
-            }
-            prefix_lengths[index] = prefix;
-        }
-        Some(Self {
-            bytes,
-            prefix_lengths,
-        })
-    }
-
-    fn matches(&self, bytes: &[u8]) -> bool {
-        let mut matcher = ByteSearchMatcher::new(self);
-        bytes.iter().copied().any(|byte| matcher.push(byte))
-    }
-}
-
-struct ByteSearchMatcher<'a> {
-    pattern: &'a ByteSearchPattern,
-    matched: usize,
-    found: bool,
-}
-
-impl<'a> ByteSearchMatcher<'a> {
-    fn new(pattern: &'a ByteSearchPattern) -> Self {
-        Self {
-            pattern,
-            matched: 0,
-            found: false,
-        }
-    }
-
-    fn push(&mut self, byte: u8) -> bool {
-        while self.matched > 0 && byte != self.pattern.bytes[self.matched] {
-            self.matched = self.pattern.prefix_lengths[self.matched - 1];
-        }
-        if byte == self.pattern.bytes[self.matched] {
-            self.matched += 1;
-        }
-        if self.matched == self.pattern.bytes.len() {
-            self.matched = self.pattern.prefix_lengths[self.matched - 1];
-            self.found = true;
-            return true;
-        }
-        false
-    }
-
-    fn is_match(&self) -> bool {
-        self.found
-    }
-
-    fn reset(&mut self) {
-        self.matched = 0;
-        self.found = false;
-    }
-}
-
-fn encode_large_search_pattern(query: &str, encoding: TextEncoding) -> Option<ByteSearchPattern> {
-    let mut bytes = encoding.encode(query)?;
-    if encoding == TextEncoding::Utf8Bom && bytes.starts_with(&[0xEF, 0xBB, 0xBF]) {
-        bytes.drain(..3);
-    }
-    ByteSearchPattern::new(bytes)
-}
-
-fn large_at_bottom(offset_y: gpui_kit::Pixels, max_offset_y: gpui_kit::Pixels) -> bool {
-    offset_y <= px(2.) - max_offset_y
-}
-
-fn format_bytes(bytes: u64) -> String {
-    const UNITS: [&str; 4] = ["B", "KiB", "MiB", "GiB"];
-    let mut value = bytes as f64;
-    let mut unit = 0usize;
-    while value >= 1024.0 && unit + 1 < UNITS.len() {
-        value /= 1024.0;
-        unit += 1;
-    }
-    if unit == 0 {
-        format!("{bytes} {}", UNITS[unit])
-    } else {
-        format!("{value:.1} {}", UNITS[unit])
-    }
-}
-
+/// 把 1 起数的 [`FileLocation`] 夹进 `[0, line_count - 1]`，转成编辑器要的 0 起数 [`Position`]。
 fn clamp_location(location: FileLocation, line_count: usize) -> Position {
     let row = location.line.max(1).min(line_count.max(1)) - 1;
     let column = location.column.unwrap_or(1).saturating_sub(1);

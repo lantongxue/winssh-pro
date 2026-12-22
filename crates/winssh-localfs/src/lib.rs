@@ -7,11 +7,9 @@
 //! 本地条目复用 [`FileEntry`]：两栏要画在同一套表头下，模型分两份只会让
 //! 显示口径漂移。差别只在几个字段本地给不出（属主名），那就是 `None`。
 
-use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
 
-use anyhow::{Context as _, Result, bail};
+use anyhow::{Context as _, Result};
 use gpui_kit::SharedString;
 
 use rust_i18n::t;
@@ -165,7 +163,11 @@ impl LocalFileService {
                 if metadata.len() > max_bytes {
                     anyhow::bail!(
                         "{}",
-                        t!("sftp_err.too_large_to_edit", bytes => metadata.len())
+                        t!(
+                            "sftp_err.too_large_to_edit",
+                            bytes => metadata.len(),
+                            limit => max_bytes,
+                        )
                     );
                 }
                 std::fs::read(&path).with_context(|| {
@@ -174,59 +176,6 @@ impl LocalFileService {
             })
             .await
             .with_context(|| t!("local_file.read_interrupted").to_string())?
-        })
-        .await
-    }
-
-    /// 返回文件字节数。目录交给调用方单独处理，避免把目录误当成空文件。
-    pub async fn file_len(path: PathBuf) -> Result<u64> {
-        winssh_db::run(async move {
-            tokio::task::spawn_blocking(move || {
-                let metadata = std::fs::metadata(&path).with_context(|| {
-                    t!("local_file.read_failed", path => path.display()).to_string()
-                })?;
-                if metadata.is_dir() {
-                    bail!(
-                        "{}",
-                        t!("sftp_err.cannot_edit_directory", path => path.display())
-                    );
-                }
-                Ok(metadata.len())
-            })
-            .await
-            .with_context(|| t!("local_file.read_interrupted").to_string())?
-        })
-        .await
-    }
-
-    /// 按字节范围读取文件，返回的数据长度最多为 `length`。
-    pub async fn read_range(path: PathBuf, offset: u64, length: usize) -> Result<Vec<u8>> {
-        winssh_db::run(async move {
-            tokio::task::spawn_blocking(move || {
-                let mut file = std::fs::File::open(&path).with_context(|| {
-                    t!("local_file.read_failed", path => path.display()).to_string()
-                })?;
-                file.seek(SeekFrom::Start(offset))?;
-                let mut bytes = Vec::with_capacity(length.min(256 * 1024));
-                let mut limited = file.take(length as u64);
-                limited.read_to_end(&mut bytes)?;
-                Ok(bytes)
-            })
-            .await
-            .with_context(|| t!("local_file.read_interrupted").to_string())?
-        })
-        .await
-    }
-
-    /// 以流式方式重建文件，只替换给出的零起始行号，行尾沿用原文件。
-    pub async fn rewrite_lines(path: PathBuf, replacements: Vec<(u64, Vec<u8>)>) -> Result<()> {
-        if replacements.is_empty() {
-            return Ok(());
-        }
-        winssh_db::run(async move {
-            tokio::task::spawn_blocking(move || rewrite_lines_blocking(&path, replacements))
-                .await
-                .with_context(|| t!("local_file.write_interrupted").to_string())?
         })
         .await
     }
@@ -278,129 +227,6 @@ impl LocalFileService {
         })
         .await
     }
-}
-
-fn rewrite_lines_blocking(path: &Path, mut replacements: Vec<(u64, Vec<u8>)>) -> Result<()> {
-    replacements.sort_by_key(|(line, _)| *line);
-    let mut source = std::fs::File::open(path).with_context(|| {
-        t!("local_file.read_failed", path => path.display()).to_string()
-    })?;
-    let temp = temporary_path(path);
-    let outcome = (|| {
-        let mut target = std::fs::File::create(&temp).with_context(|| {
-            t!("local_file.write_failed", path => temp.display()).to_string()
-        })?;
-        let mut input = [0u8; 64 * 1024];
-        let mut output = Vec::with_capacity(input.len());
-        let mut line_number = 0u64;
-        let mut replacement_index = 0usize;
-        let mut line_last_was_cr = false;
-
-        for window in replacements.windows(2) {
-            if window[0].0 >= window[1].0 {
-                bail!("line replacements must be sorted and unique");
-            }
-        }
-
-        loop {
-            let read = source.read(&mut input)?;
-            if read == 0 {
-                break;
-            }
-            for byte in &input[..read] {
-                if *byte == b'\n' {
-                    let replacement = replacements
-                        .get(replacement_index)
-                        .filter(|(line, _)| *line == line_number)
-                        .map(|(_, bytes)| bytes.as_slice());
-                    if replacements
-                        .get(replacement_index)
-                        .is_some_and(|(line, _)| *line < line_number)
-                    {
-                        bail!("line replacements must be sorted and unique");
-                    }
-                    if let Some(bytes) = replacement {
-                        if !output.is_empty() {
-                            target.write_all(&output)?;
-                            output.clear();
-                        }
-                        target.write_all(bytes)?;
-                        target.write_all(if line_last_was_cr { b"\r\n" } else { b"\n" })?;
-                        replacement_index += 1;
-                    } else {
-                        output.push(b'\n');
-                    }
-                    line_number += 1;
-                    line_last_was_cr = false;
-                } else {
-                    let replacing = replacements
-                        .get(replacement_index)
-                        .is_some_and(|(line, _)| *line == line_number);
-                    if replacing {
-                        line_last_was_cr = *byte == b'\r';
-                    } else {
-                        output.push(*byte);
-                    }
-                }
-                if output.len() >= input.len() {
-                    target.write_all(&output)?;
-                    output.clear();
-                }
-            }
-        }
-
-        let trailing_replacement = replacements
-            .get(replacement_index)
-            .filter(|(line, _)| *line == line_number)
-            .map(|(_, bytes)| bytes.as_slice());
-        if replacements
-            .get(replacement_index)
-            .is_some_and(|(line, _)| *line < line_number)
-        {
-            bail!("line replacements must be sorted and unique");
-        }
-        if let Some(bytes) = trailing_replacement {
-            if !output.is_empty() {
-                target.write_all(&output)?;
-                output.clear();
-            }
-            target.write_all(bytes)?;
-            replacement_index += 1;
-        }
-        if !output.is_empty() {
-            target.write_all(&output)?;
-        }
-        if replacement_index != replacements.len() {
-            bail!("line replacement is outside the file");
-        }
-        target.flush()?;
-        drop(target);
-        if path.exists() {
-            std::fs::remove_file(path).with_context(|| {
-                t!("sftp_err.overwrite_local", path => path.display()).to_string()
-            })?;
-        }
-        std::fs::rename(&temp, path).with_context(|| {
-            t!("sftp_err.rename_local", from => temp.display(), to => path.display()).to_string()
-        })?;
-        Ok(())
-    })();
-    if outcome.is_err() {
-        let _ = std::fs::remove_file(&temp);
-    }
-    outcome
-}
-
-fn temporary_path(path: &Path) -> PathBuf {
-    let stamp = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_nanos())
-        .unwrap_or_default();
-    let name = path
-        .file_name()
-        .map(|name| name.to_string_lossy())
-        .unwrap_or_else(|| "file".into());
-    path.with_file_name(format!(".{name}.winssh-{stamp}.part"))
 }
 
 /// 真正的删除。同步的 `std::fs`，跑在 blocking 线程上（大目录、网络盘都可能慢）。

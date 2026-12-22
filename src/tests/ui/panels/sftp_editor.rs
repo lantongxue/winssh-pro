@@ -1,10 +1,7 @@
 
 use super::{
     PATH_PROBE, RELOAD_PROBE, Read, SERVER_PROBE, ServerIdentity, SftpEditorPanel, can_reload,
-    ByteSearchMatcher, LargePageLineCollector, TextEncoding, encode_large_line,
-    encode_large_search_pattern, large_at_bottom, large_page_sizes, language_for,
-    language_for_shebang, open_after_host, parse_goto, published_large_pages,
-    split_large_page_lines,
+    language_for, language_for_shebang, open_after_host, parse_goto,
 };
 
 /// 编辑页开在打开它的那个会话标签页后面，关掉它要落回那一页。
@@ -277,92 +274,6 @@ fn parse_goto_clamps_out_of_range_lines_and_rejects_non_numbers() {
     assert_eq!(parse_goto("abc", 10), None);
     assert_eq!(parse_goto("12:abc", 10), None);
     assert_eq!(parse_goto("-3", 10), None);
-}
-
-#[test]
-fn large_page_split_keeps_lf_and_crlf_line_content() {
-    assert_eq!(
-        split_large_page_lines(b"one\r\ntwo\nthree", true),
-        vec![b"one".to_vec(), b"two".to_vec(), b"three".to_vec()]
-    );
-    assert_eq!(split_large_page_lines(b"", true), vec![Vec::<u8>::new()]);
-    assert_eq!(
-        split_large_page_lines(b"one\n", false),
-        vec![b"one".to_vec()]
-    );
-    assert_eq!(
-        split_large_page_lines(b"one\n", true),
-        vec![b"one".to_vec(), Vec::<u8>::new()]
-    );
-}
-
-#[test]
-fn large_page_collector_caps_a_single_line_and_keeps_following_rows() {
-    let mut collector = LargePageLineCollector::new();
-    let mut input = vec![b'x'; super::LARGE_LINE_DISPLAY_LIMIT + 9];
-    input.extend_from_slice(b"\nnext\n");
-    collector.push(&input[..super::LARGE_PAGE_MAX_BYTES.min(input.len())]);
-    collector.push(&input[super::LARGE_PAGE_MAX_BYTES.min(input.len())..]);
-
-    let lines = collector.finish(true);
-    assert_eq!(lines.len(), 3);
-    assert!(lines[0].truncated);
-    assert_eq!(lines[0].bytes.len(), super::LARGE_LINE_DISPLAY_LIMIT);
-    assert_eq!(lines[1].bytes, b"next");
-    assert!(lines[2].bytes.is_empty());
-}
-
-#[test]
-fn large_follow_uses_gpui_negative_scroll_offsets() {
-    assert!(large_at_bottom(gpui_kit::px(-798.), gpui_kit::px(800.)));
-    assert!(!large_at_bottom(gpui_kit::px(-600.), gpui_kit::px(800.)));
-}
-
-#[test]
-fn large_index_publishes_complete_pages_before_the_scan_finishes() {
-    assert_eq!(published_large_pages(&[0], true), 0);
-    assert_eq!(published_large_pages(&[0, 512], true), 1);
-    assert_eq!(published_large_pages(&[0, 512], false), 2);
-
-    let partial = large_page_sizes(&[0, 512], 129, true);
-    assert_eq!(partial.len(), 1);
-    assert_eq!(partial[0].height, super::LARGE_PAGE_HEIGHT);
-
-    let complete = large_page_sizes(&[0, 512], 129, false);
-    assert_eq!(complete.len(), 2);
-    assert_eq!(complete[0].height, super::LARGE_PAGE_HEIGHT);
-    assert_eq!(complete[1].height, super::LARGE_LINE_HEIGHT);
-}
-
-#[test]
-fn large_line_encoding_keeps_utf8_bom_only_on_first_line() {
-    assert_eq!(
-        encode_large_line("first", TextEncoding::Utf8Bom, 0),
-        Some(vec![0xEF, 0xBB, 0xBF, b'f', b'i', b'r', b's', b't'])
-    );
-    assert_eq!(
-        encode_large_line("second", TextEncoding::Utf8Bom, 1),
-        Some(b"second".to_vec())
-    );
-}
-
-#[test]
-fn large_search_matches_across_read_chunks_without_retaining_the_line() {
-    let pattern = encode_large_search_pattern("error-42", TextEncoding::Utf8)
-        .expect("搜索词应该能编码");
-    let mut matcher = ByteSearchMatcher::new(&pattern);
-    for byte in b"prefix error-42 suffix" {
-        matcher.push(*byte);
-    }
-    assert!(matcher.is_match(), "跨块输入中的关键字应该被匹配");
-}
-
-#[test]
-fn large_search_uses_the_selected_encoding_and_strips_utf8_bom_from_the_query() {
-    let pattern = encode_large_search_pattern("日志", TextEncoding::Utf8Bom)
-        .expect("UTF-8 BOM 搜索词应该能编码");
-    assert!(pattern.matches("前缀日志后缀".as_bytes()));
-    assert!(!pattern.bytes.starts_with(&[0xEF, 0xBB, 0xBF]));
 }
 
 #[test]

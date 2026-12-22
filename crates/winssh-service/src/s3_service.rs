@@ -386,48 +386,17 @@ impl S3Service {
                 .map_err(|error| remote(&action, error))?;
             let size = head.content_length.unwrap_or(0).max(0) as u64;
             if size > MAX_TEXT_BYTES {
-                bail!("{}", t!("sftp_err.too_large_to_edit", bytes => size));
+                bail!(
+                    "{}",
+                    t!(
+                        "sftp_err.too_large_to_edit",
+                        bytes => size,
+                        limit => MAX_TEXT_BYTES,
+                    )
+                );
             }
             bucket
                 .get_object(&key)
-                .await
-                .map(|data| data.to_vec())
-                .map_err(|error| remote(&action, error))
-        })
-        .await
-    }
-
-    /// 返回对象大小，不读取正文。
-    pub async fn file_len(&self, target: &str) -> Result<u64> {
-        let target = path::normalize(target);
-        let resolver = self.resolver.clone();
-        let label = target.clone();
-        crate::db::run(async move {
-            let (bucket, key) = resolver.locate_object(&label)?;
-            let action = t!("s3_err.action_read_file", path => label.clone());
-            let (head, _) = bucket
-                .head_object(&key)
-                .await
-                .map_err(|error| remote(&action, error))?;
-            Ok(head.content_length.unwrap_or(0).max(0) as u64)
-        })
-        .await
-    }
-
-    /// 按字节范围读取对象。
-    pub async fn read_range(&self, target: &str, offset: u64, length: usize) -> Result<Vec<u8>> {
-        if length == 0 {
-            return Ok(Vec::new());
-        }
-        let target = path::normalize(target);
-        let resolver = self.resolver.clone();
-        let label = target.clone();
-        crate::db::run(async move {
-            let (bucket, key) = resolver.locate_object(&label)?;
-            let action = t!("s3_err.action_read_file", path => label.clone());
-            let end = offset.saturating_add(length as u64).saturating_sub(1);
-            bucket
-                .get_object_range(&key, offset, Some(end))
                 .await
                 .map(|data| data.to_vec())
                 .map_err(|error| remote(&action, error))
@@ -453,50 +422,6 @@ impl S3Service {
                 .await
                 .map(drop)
                 .map_err(|error| remote(&t!("s3_err.action_save_file", path => target), error))
-        })
-        .await
-    }
-
-    /// 以流式方式重建对象，只替换给出的零起始行号。
-    pub async fn rewrite_lines(
-        &self,
-        target: &str,
-        replacements: Vec<(u64, Vec<u8>)>,
-    ) -> Result<()> {
-        if replacements.is_empty() {
-            return Ok(());
-        }
-        let target = path::normalize(target);
-        let resolver = self.resolver.clone();
-        let label = target.clone();
-        crate::db::run(async move {
-            let (bucket, key) = resolver.locate_object(&label)?;
-            let stamp = SystemTime::now()
-                .duration_since(SystemTime::UNIX_EPOCH)
-                .map(|duration| duration.as_nanos())
-                .unwrap_or_default();
-            let temp = std::env::temp_dir().join(format!("winssh-s3-rewrite-{stamp}.part"));
-            let result = async {
-                let mut source = bucket
-                    .get_object_stream(&key)
-                    .await
-                    .map_err(|error| remote(&t!("s3_err.action_read_file", path => label.clone()), error))?;
-                let mut sink = TokioFile::create(&temp).await?;
-                super::sftp_service::rewrite_line_stream(&mut source, &mut sink, &replacements)
-                    .await?;
-                sink.shutdown().await?;
-                let mut upload = TokioFile::open(&temp).await?;
-                bucket
-                    .put_object_stream(&mut upload, &key)
-                    .await
-                    .map_err(|error| {
-                        remote(&t!("s3_err.action_save_file", path => label.clone()), error)
-                    })?;
-                Ok::<(), anyhow::Error>(())
-            }
-            .await;
-            let _ = tokio::fs::remove_file(&temp).await;
-            result
         })
         .await
     }
