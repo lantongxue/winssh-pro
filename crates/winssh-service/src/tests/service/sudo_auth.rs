@@ -19,6 +19,7 @@ fn host(id: &str, auth_method: AuthMethod, password: &str, sftp: SftpSettings) -
         webdav: Default::default(),
         sftp,
         terminal_scheme: "".into(),
+        terminal_font_size: None,
         kind: HostKind::Ssh,
         id: id.into(),
         name: "prod".into(),

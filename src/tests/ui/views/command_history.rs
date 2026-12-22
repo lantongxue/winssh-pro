@@ -14,6 +14,7 @@ fn host() -> Host {
         webdav: Default::default(),
         sftp: Default::default(),
         terminal_scheme: "".into(),
+        terminal_font_size: None,
         kind: crate::host::HostKind::Ssh,
         id: "prod-k8s".into(),
         name: "Prod-K8s-Master-01".into(),

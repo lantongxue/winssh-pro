@@ -207,6 +207,54 @@ fn switching_the_scheme_reaches_every_pane(cx: &mut gpui_kit::TestAppContext) {
     });
 }
 
+/// 换外观（配色 + 字号覆盖）同样要推给每一个分屏窗格，不能只改活动窗格。
+#[gpui_kit::test]
+fn switching_appearance_reaches_every_pane(cx: &mut gpui_kit::TestAppContext) {
+    let (panel, cx) = draw_panel(cx);
+    cx.update(|window, cx| {
+        panel.update(cx, |panel, cx| {
+            panel.set_split(SplitLayout::Quad, window, cx)
+        })
+    });
+    cx.update(|_, cx| {
+        panel.update(cx, |panel, cx| {
+            panel.apply_session_appearance("nord".into(), Some(17.), cx)
+        })
+    });
+
+    panel.read_with(cx, |panel, cx| {
+        assert_eq!(panel.panes.len(), 4);
+        assert_eq!(panel.host.terminal_scheme, "nord");
+        assert_eq!(panel.host.terminal_font_size, Some(17.));
+        for (ix, pane) in panel.panes.iter().enumerate() {
+            assert_eq!(pane.read(cx).terminal_scheme(), "nord", "第 {ix} 半配色没跟上");
+            assert_eq!(
+                pane.read(cx).terminal_font_size(),
+                Some(17.),
+                "第 {ix} 半字号没跟上"
+            );
+        }
+    });
+
+    // 切回跟随全局字号（None）同样要推到每一个窗格。
+    cx.update(|_, cx| {
+        panel.update(cx, |panel, cx| {
+            panel.apply_session_appearance("nord".into(), None, cx)
+        })
+    });
+
+    panel.read_with(cx, |panel, cx| {
+        assert_eq!(panel.host.terminal_font_size, None);
+        for (ix, pane) in panel.panes.iter().enumerate() {
+            assert_eq!(
+                pane.read(cx).terminal_font_size(),
+                None,
+                "第 {ix} 半未切回跟随全局字号"
+            );
+        }
+    });
+}
+
 /// 三档分屏都要画得出来，包括中间那条拖得动的分隔条。
 #[gpui_kit::test]
 fn every_split_layout_draws(cx: &mut gpui_kit::TestAppContext) {

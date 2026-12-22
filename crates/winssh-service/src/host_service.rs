@@ -139,6 +139,9 @@ impl HostService {
                         webdav_settings: Set(crate::webdav::encode(&draft.webdav)),
                         sftp_settings: Set(winssh_domain::settings::sftp::encode(&draft.sftp)),
                         terminal_scheme: Set(draft.terminal_scheme.clone()),
+                        terminal_font_size: Set(crate::terminal::font::normalize_host_size(
+                            draft.terminal_font_size,
+                        )),
                         // shell 集成同理不在表单里，新主机一律不装 ——
                         // 往对端打字这件事只能由用户自己在命令历史那扇窗里开
                         // （[`Self::update_shell_integration`]）。
@@ -177,6 +180,9 @@ impl HostService {
                 webdav: draft.webdav,
                 sftp: draft.sftp,
                 terminal_scheme: draft.terminal_scheme.into(),
+                terminal_font_size: crate::terminal::font::normalize_host_size(
+                    draft.terminal_font_size,
+                ),
                 shell_integration: false,
                 favorites: Vec::new(),
             })
@@ -237,6 +243,9 @@ impl HostService {
                         webdav_settings: Set(crate::webdav::encode(&draft.webdav)),
                         sftp_settings: Set(winssh_domain::settings::sftp::encode(&draft.sftp)),
                         terminal_scheme: Set(draft.terminal_scheme.clone()),
+                        terminal_font_size: Set(crate::terminal::font::normalize_host_size(
+                            draft.terminal_font_size,
+                        )),
                     },
                 )
                 .await;
@@ -342,6 +351,7 @@ impl HostService {
                         webdav_settings: Set(source.webdav_settings.clone()),
                         sftp_settings: Set(source.sftp_settings.clone()),
                         terminal_scheme: Set(source.terminal_scheme.clone()),
+                        terminal_font_size: Set(source.terminal_font_size),
                         shell_integration: Set(source.shell_integration),
                         favorites: Set(source.favorites.clone()),
                     },
@@ -495,6 +505,35 @@ impl HostService {
         .await
     }
 
+    /// 记下这台主机的终端外观（配色方案与字号覆盖）。
+    ///
+    /// 空串配色与 `None` 字号都合法，分别表示"跟随全局"；正数字号落库前先夹回
+    /// 合法范围，非正或非有限值统一收成 `None`。
+    pub async fn update_terminal_appearance(
+        &self,
+        id: &str,
+        scheme: &str,
+        font_size: Option<f32>,
+    ) -> Result<()> {
+        let this = self.clone();
+        let id = id.to_owned();
+        let scheme = scheme.to_owned();
+        let font_size = crate::terminal::font::normalize_host_size(font_size);
+        db::run(async move {
+            let affected = this
+                .repo
+                .update_host_terminal_appearance(&this.db, &id, &scheme, font_size)
+                .await?;
+            ensure!(
+                affected == 1,
+                "{}",
+                t!("host_service.host_missing", id => id)
+            );
+            Ok(())
+        })
+        .await
+    }
+
     /// 把界面里拖出来的顺序写回数据库：每个分组落在哪个分组、排在第几位。
     /// 数据量就是侧边栏里那几十行，整体重写一次比算增量便宜，也省得算错。
     pub async fn persist_layout(&self, groups: &[HostGroup]) -> Result<()> {
@@ -633,6 +672,7 @@ fn hydrate_host(host: host::Model) -> Host {
         webdav: crate::webdav::decode(&host.webdav_settings),
         sftp: winssh_domain::settings::sftp::decode(&host.sftp_settings),
         terminal_scheme: host.terminal_scheme.into(),
+        terminal_font_size: crate::terminal::font::normalize_host_size(host.terminal_font_size),
         shell_integration: host.shell_integration,
         favorites: crate::host::decode_favorites(&host.favorites),
     }

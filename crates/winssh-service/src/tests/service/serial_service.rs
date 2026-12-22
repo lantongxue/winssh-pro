@@ -11,6 +11,7 @@ fn missing_host() -> Host {
         webdav: Default::default(),
         sftp: Default::default(),
         terminal_scheme: "".into(),
+        terminal_font_size: None,
         kind: HostKind::Serial,
         id: "test-serial-missing".into(),
         name: "serial-missing".into(),

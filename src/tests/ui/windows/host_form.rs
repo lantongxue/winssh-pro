@@ -35,6 +35,7 @@ fn keyed_host(key_content: &str, key_passphrase: &str) -> EditedHost {
             webdav: Default::default(),
             sftp: Default::default(),
             terminal_scheme: "".into(),
+            terminal_font_size: None,
             shell_integration: false,
             favorites: Vec::new(),
         },
@@ -80,6 +81,7 @@ fn serial_host() -> EditedHost {
             webdav: Default::default(),
             sftp: Default::default(),
             terminal_scheme: "".into(),
+            terminal_font_size: None,
             shell_integration: false,
             favorites: Vec::new(),
         },
@@ -243,6 +245,26 @@ fn a_stale_terminal_scheme_is_cleaned_before_it_is_saved(cx: &mut gpui_kit::Test
             .read_with(cx, |this, cx| this.build_draft(cx))
             .expect("这张表填得是全的");
         assert_eq!(draft.terminal_scheme, expected, "库里存的是 {stored:?}");
+    }
+}
+
+/// 编辑一台带字号覆盖的主机：字号覆盖原样带入表单并在落库前做合法化清洗。
+#[gpui_kit::test]
+fn host_terminal_font_size_is_normalized_before_it_is_saved(cx: &mut gpui_kit::TestAppContext) {
+    for (stored, expected) in [
+        (None, None),
+        (Some(16.), Some(16.)),
+        (Some(99.), Some(crate::terminal::font::MAX_SIZE)),
+        (Some(0.), None),
+    ] {
+        let (mut host, group) = keyed_host(KEY_TEXT, "hunter2");
+        host.terminal_font_size = stored;
+        let (form, cx) = draw_form(cx, Some((host, group)));
+
+        let (_, draft) = form
+            .read_with(cx, |this, cx| this.build_draft(cx))
+            .expect("这张表填得是全的");
+        assert_eq!(draft.terminal_font_size, expected, "库里存的是 {stored:?}");
     }
 }
 

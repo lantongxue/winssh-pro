@@ -79,3 +79,30 @@ fn an_unset_family_follows_the_theme() {
         "Hack"
     );
 }
+
+#[test]
+fn host_font_size_normalizes_invalid_values_and_falls_back_to_global() {
+    let _guard = exclusive_for_test();
+    set_global(TerminalFont {
+        family: SharedString::default(),
+        size: 15.,
+    });
+
+    // None、非正数、非有限值一律回落为"跟随全局"（None）。
+    assert_eq!(normalize_host_size(None), None);
+    assert_eq!(normalize_host_size(Some(0.)), None);
+    assert_eq!(normalize_host_size(Some(-4.)), None);
+    assert_eq!(normalize_host_size(Some(f32::NAN)), None);
+    assert_eq!(normalize_host_size(Some(f32::INFINITY)), None);
+
+    // 越界正数夹回合法范围。
+    assert_eq!(normalize_host_size(Some(3.)), Some(MIN_SIZE));
+    assert_eq!(normalize_host_size(Some(99.)), Some(MAX_SIZE));
+    assert_eq!(normalize_host_size(Some(18.)), Some(18.));
+
+    // 生效字号：主机覆盖优先，未设时回落全局。
+    assert_eq!(effective_size(None), 15.);
+    assert_eq!(effective_size(Some(0.)), 15.);
+    assert_eq!(effective_size(Some(20.)), 20.);
+    assert_eq!(effective_size(Some(100.)), MAX_SIZE);
+}

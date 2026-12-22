@@ -67,6 +67,7 @@ fn address_omits_the_default_port_of_each_kind() {
         webdav: Default::default(),
         sftp: Default::default(),
         terminal_scheme: "".into(),
+        terminal_font_size: None,
         shell_integration: false,
         favorites: Vec::new(),
     };
@@ -165,6 +166,7 @@ fn sample_ssh_host(id: &str, name: &str, jump_host_id: Option<&str>) -> Host {
         webdav: Default::default(),
         sftp: Default::default(),
         terminal_scheme: String::new().into(),
+        terminal_font_size: None,
         shell_integration: false,
         favorites: Vec::new(),
     }

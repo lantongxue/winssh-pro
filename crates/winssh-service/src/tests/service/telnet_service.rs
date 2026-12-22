@@ -13,6 +13,7 @@ fn unreachable_host() -> Host {
         webdav: Default::default(),
         sftp: Default::default(),
         terminal_scheme: "".into(),
+        terminal_font_size: None,
         kind: HostKind::Telnet,
         id: "test-telnet-unreachable".into(),
         name: "telnet-unreachable".into(),

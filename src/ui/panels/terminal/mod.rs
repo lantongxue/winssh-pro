@@ -85,7 +85,9 @@ use crate::{
             DockerContainerPanel, DockerNodePanel, DockerServicePanel, MonitorEvent, MonitorPanel,
             SessionGroupPanel, SftpPanel, SftpPanelEvent,
         },
-        pickers::scheme_picker::{SchemePicker, SchemePickerOptions},
+        pickers::scheme_picker::{
+            SchemeFontSize, SchemePicker, SchemePickerOptions, SchemePickerResult,
+        },
         theme::{AppIcon, palette},
         views::{
             CommandHistoryView, DockerView, DockerViewEvent, ForwardsHandler, ForwardsView,
@@ -314,6 +316,7 @@ fn display_host(id: String, name: SharedString, platform: SharedString) -> Host 
         webdav: Default::default(),
         sftp: Default::default(),
         terminal_scheme: "".into(),
+        terminal_font_size: None,
         shell_integration: false,
         favorites: Vec::new(),
     }
@@ -935,6 +938,7 @@ impl TerminalPanel {
             webdav: Default::default(),
             sftp: Default::default(),
             terminal_scheme: "".into(),
+            terminal_font_size: None,
             shell_integration: false,
             favorites: Vec::new(),
         };
@@ -2175,17 +2179,23 @@ impl TerminalPanel {
         .detach();
     }
 
-    /// 打开配色选择器：左栏一列可搜索的方案，右栏一整片真终端预览。
+    /// 打开配色选择器：左栏一列可搜索的方案，右栏一整片真终端预览与字号滑块。
     ///
-    /// 只有"确定"会走到这儿：选中本身只换选择器里那片预览，这条会话的终端
-    /// 一直等到点了确定才跟着换（见 [`Self::save_terminal_scheme`]）。
+    /// 只有"确定"会走到这儿：选中与拖动字号本身只换选择器里那片预览，这条会话的
+    /// 终端一直等到点了确定才跟着换（见 [`Self::save_terminal_appearance`]）。
     fn open_scheme_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        // 这个回调不走 `cx.listener`：它把参数递成 `&SharedString`，而选择器
-        // 给的是值（选中的 id 是它自己挪出来的一份）。拿实体自己 update 更直白。
+        // 这个回调不走 `cx.listener`：它把参数递成引用，而选择器交回的是所有权值。
+        // 拿实体自己 update 更直白。
         let panel = cx.entity();
-        let on_confirm: Rc<dyn Fn(SharedString, &mut Window, &mut App)> =
-            Rc::new(move |id, window, cx| {
-                panel.update(cx, |this, cx| this.save_terminal_scheme(id, window, cx));
+        let on_confirm: Rc<dyn Fn(SchemePickerResult, &mut Window, &mut App)> =
+            Rc::new(move |result, window, cx| {
+                let font_size = match result.font_size {
+                    SchemeFontSize::Host(size) => size,
+                    SchemeFontSize::Global(size) => Some(size),
+                };
+                panel.update(cx, |this, cx| {
+                    this.save_terminal_appearance(result.scheme, font_size, window, cx)
+                });
             });
 
         SchemePicker::open(
@@ -2196,6 +2206,7 @@ impl TerminalPanel {
                 follow_label: t!("host_form.terminal_scheme_follow").to_string().into(),
                 hint: t!("scheme_picker.hint_session").to_string().into(),
                 selected: self.host.terminal_scheme.clone(),
+                font_size: SchemeFontSize::Host(self.host.terminal_font_size),
                 on_confirm,
             },
             window,
@@ -2203,31 +2214,49 @@ impl TerminalPanel {
         );
     }
 
-    /// 换这条会话的配色，先在本会话里生效。
+    /// 换这条会话的配色与字号覆盖，先在本会话里生效。
     ///
     /// 新值推给**每一个**窗格，不只是活动的那一半：分屏出来的两条 shell 各自
-    /// 画各自的网格，只推一半的话，另一半点亮着的还是旧配色（同
+    /// 画各自的网格，只推一半的话，另一半点亮着的还是旧配色与旧字号（同
     /// [`Self::save_shell_integration`]）。
-    fn apply_session_scheme(&mut self, scheme: SharedString, cx: &mut Context<Self>) {
+    fn apply_session_appearance(
+        &mut self,
+        scheme: SharedString,
+        font_size: Option<f32>,
+        cx: &mut Context<Self>,
+    ) {
+        let font_size = crate::terminal::font::normalize_host_size(font_size);
         self.host.terminal_scheme = scheme.clone();
+        self.host.terminal_font_size = font_size;
         for pane in self.panes.clone() {
-            pane.update(cx, |pane, cx| pane.set_terminal_scheme(scheme.clone(), cx));
+            pane.update(cx, |pane, cx| {
+                pane.set_terminal_scheme(scheme.clone(), cx);
+                pane.set_terminal_font_size(font_size, cx);
+            });
         }
         cx.notify();
     }
 
-    /// 换配色并写回这台主机。
+    /// 换这条会话的配色（保持当前字号覆盖不变）。
+    #[cfg(test)]
+    fn apply_session_scheme(&mut self, scheme: SharedString, cx: &mut Context<Self>) {
+        self.apply_session_appearance(scheme, self.host.terminal_font_size, cx);
+    }
+
+    /// 换配色与字号并写回这台主机。
     ///
     /// 顺序和保存转发规则、保存 shell 集成一样：先在本会话里生效，再落库。
-    /// 落库失败只报一声 —— 颜色已经换了，用户看得见，那一句说的是"下次连上
+    /// 落库失败只报一声 —— 终端已经换好了，用户看得见，那一句说的是"下次连上
     /// 不一定是这一套"。
-    fn save_terminal_scheme(
+    fn save_terminal_appearance(
         &mut self,
         scheme: SharedString,
+        font_size: Option<f32>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.apply_session_scheme(scheme.clone(), cx);
+        let font_size = crate::terminal::font::normalize_host_size(font_size);
+        self.apply_session_appearance(scheme.clone(), font_size, cx);
 
         let Some(hosts) = self.hosts.clone() else {
             // 本机 Shell 没有主机记录。这一档根本走不到（那颗按钮跟着 `hosts`
@@ -2236,13 +2265,15 @@ impl TerminalPanel {
         };
         let id = self.host.id.clone();
         cx.spawn_in(window, async move |this, cx| {
-            let outcome = hosts.update_terminal_scheme(&id, &scheme).await;
+            let outcome = hosts
+                .update_terminal_appearance(&id, &scheme, font_size)
+                .await;
             this.update_in(cx, |_, window, cx| match outcome {
                 // 落库了才报：主机列表听见这一声会回库里重读一份快照
                 // （[`SessionEvent::HostChanged`]），跟 shell 集成那一条同理。
                 Ok(()) => cx.emit(SessionEvent::HostChanged),
                 Err(error) => window.push_notification(
-                    t!("terminal.save_terminal_scheme_failed", error => format!("{error:#}")),
+                    t!("terminal.save_terminal_appearance_failed", error => format!("{error:#}")),
                     cx,
                 ),
             })

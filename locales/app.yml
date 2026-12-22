@@ -1107,8 +1107,8 @@ scheme_picker.cancel:
   en: Cancel
   zh-CN: 取消
 scheme_picker.hint_settings:
-  en: Click a scheme to preview it here — nothing changes until you press OK.
-  zh-CN: 点击方案仅预览，点击「确定」后应用。
+  en: Preview schemes and font size here — nothing changes until you press OK.
+  zh-CN: 选配色或调字号仅预览，点击「确定」后应用。
 theme_picker.title:
   en: App Theme
   zh-CN: 界面主题
@@ -1125,8 +1125,8 @@ scheme_picker.hint_host_form:
   en: Pick one — it is saved together with the host.
   zh-CN: 选择后点击「确定」，随主机配置一并保存。
 scheme_picker.hint_session:
-  en: Click a scheme to preview it here; OK switches this session and saves it to the host.
-  zh-CN: 点击方案仅预览，点击「确定」后应用至当前会话并保存到主机。
+  en: Preview schemes and font size here; OK applies them to this session and saves them to the host.
+  zh-CN: 选配色或调字号仅预览，点击「确定」后应用至当前会话并保存到主机。
 settings.terminal_font:
   en: Font
   zh-CN: 字体
@@ -5057,6 +5057,9 @@ terminal.save_shell_integration_failed:
 terminal.save_terminal_scheme_failed:
   en: "The scheme is active in this session, but it could not be saved to this host: %{error}"
   zh-CN: 配色方案已在当前会话生效，但未能保存到此主机：%{error}
+terminal.save_terminal_appearance_failed:
+  en: "Terminal appearance is active in this session, but it could not be saved to this host: %{error}"
+  zh-CN: 终端外观已在当前会话生效，但未能保存到此主机：%{error}
 terminal.banner_local_ready:
   en: Local shell is ready.
   zh-CN: 本机 Shell 已就绪。

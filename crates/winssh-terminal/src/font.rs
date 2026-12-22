@@ -89,6 +89,21 @@ pub fn clamp_size(size: f32) -> f32 {
     }
 }
 
+/// 规范化主机级终端字号覆盖：`None`、非有限值或非正数一律视作"跟随全局"（`None`），
+/// 正数夹回 [`MIN_SIZE`]..=[`MAX_SIZE`]。
+///
+/// 库里那一列是可空 `REAL`，手改过或者将来跨版本读回来的值可能是 `0`、负数或 `NaN`，
+/// 过这一道后再交给渲染层，避免算出 0 宽的格子。
+pub fn normalize_host_size(size: Option<f32>) -> Option<f32> {
+    size.filter(|value| value.is_finite() && *value > 0.)
+        .map(clamp_size)
+}
+
+/// 这一格终端最终采用的字号：主机覆盖优先，未设时回落到 [`global`] 的字号。
+pub fn effective_size(host_size: Option<f32>) -> f32 {
+    normalize_host_size(host_size).unwrap_or_else(|| global().size)
+}
+
 /// 终端字体在进程里的那一份缓存。正本在库里（`settings` 表）。
 static GLOBAL: LazyLock<RwLock<TerminalFont>> =
     LazyLock::new(|| RwLock::new(TerminalFont::default()));

@@ -64,6 +64,7 @@ fn following_the_canvas_preserves_native_pixels_even_when_resize_is_unavailable(
                 webdav: Default::default(),
                 sftp: Default::default(),
                 terminal_scheme: "".into(),
+                terminal_font_size: None,
                 shell_integration: false,
                 favorites: Vec::new(),
             },

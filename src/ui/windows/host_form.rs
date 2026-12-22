@@ -43,7 +43,9 @@ use gpui_kit::{
 
 use crate::{
     credential::{Credential, CredentialKind},
-    ui::pickers::scheme_picker::{SchemePicker, SchemePickerOptions, scheme_trigger},
+    ui::pickers::scheme_picker::{
+        SchemeFontSize, SchemePicker, SchemePickerOptions, scheme_trigger,
+    },
     easytier::{
         DEFAULT_LISTEN_PORT, DEFAULT_SOCKS5_PORT, EasyTierAccess, EasyTierSettings, split_lines,
     },
@@ -57,7 +59,7 @@ use crate::{
         SerialSettings, SerialStopBits,
     },
     service::{HostService, LocalFileService, SerialService, SshService},
-    terminal::scheme,
+    terminal::{font, scheme},
     webdav::{AuthMode, WebdavSettings},
     ui::{
         theme::{AppIcon, appearance, palette},
@@ -547,6 +549,9 @@ pub struct HostForm {
     /// 左右分栏、带真终端预览的选择器（见 [`crate::ui::pickers::scheme_picker`]）。
     /// 它不落库，跟着"保存"一起走 —— `build_draft` 现读。
     terminal_scheme: SharedString,
+    /// 终端字号覆盖（px），`None` 是"跟随全局"。在选择器里随终端主题一起调节，
+    /// 跟着"保存"一起落库。
+    terminal_font_size: Option<f32>,
 }
 
 impl HostForm {
@@ -615,6 +620,9 @@ impl HostForm {
             Some((host, _)) => host.terminal_scheme.clone(),
             None => SharedString::default(),
         };
+        let terminal_font_size = editing.and_then(|(host, _)| {
+            font::normalize_host_size(host.terminal_font_size)
+        });
 
         let name = cx.new(|cx| {
             InputState::new(window, cx)
@@ -1326,6 +1334,7 @@ impl HostForm {
             vault_keys,
             vault_key_pick,
             terminal_scheme,
+            terminal_font_size,
         }
     }
 
@@ -1891,6 +1900,7 @@ impl HostForm {
                     Some(scheme) => scheme.id.to_string(),
                     None => String::new(),
                 },
+                terminal_font_size: font::normalize_host_size(self.terminal_font_size),
             },
         ))
     }
@@ -2391,6 +2401,7 @@ impl HostForm {
         let follow = SharedString::from(t!("host_form.terminal_scheme_follow").to_string());
         let open_selected = selected.clone();
         let open_follow = follow.clone();
+        let open_font_size = self.terminal_font_size;
         let form = cx.entity();
 
         field(
@@ -2407,11 +2418,17 @@ impl HostForm {
                             follow_label: open_follow.clone(),
                             hint: t!("scheme_picker.hint_host_form").to_string().into(),
                             selected: open_selected.clone(),
+                            font_size: SchemeFontSize::Host(open_font_size),
                             // 主机表单是显式保存：确定才把值写进表单，
                             // 再跟"保存"一起落库。
-                            on_confirm: Rc::new(move |id, _, cx| {
+                            on_confirm: Rc::new(move |result, _, cx| {
+                                let font_size = match result.font_size {
+                                    SchemeFontSize::Host(size) => font::normalize_host_size(size),
+                                    SchemeFontSize::Global(size) => Some(font::clamp_size(size)),
+                                };
                                 form.update(cx, |this, cx| {
-                                    this.terminal_scheme = id;
+                                    this.terminal_scheme = result.scheme;
+                                    this.terminal_font_size = font_size;
                                     cx.notify();
                                 });
                             }),
@@ -3725,6 +3742,7 @@ impl HostFormWindow {
                         updated_host.tags = draft.tags.clone();
                         updated_host.proxy = draft.proxy.clone();
                         updated_host.terminal_scheme = draft.terminal_scheme.clone().into();
+                        updated_host.terminal_font_size = draft.terminal_font_size;
                         updated_host.vnc = draft.vnc;
                         updated_host.rdp = draft.rdp.clone();
                         updated_host.easytier = draft.easytier.clone();

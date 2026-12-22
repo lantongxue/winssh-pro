@@ -12,6 +12,7 @@ fn host_of(name: &str, kind: HostKind, user: &str, hostname: &str, port: u16) ->
         webdav: Default::default(),
         sftp: Default::default(),
         terminal_scheme: "".into(),
+        terminal_font_size: None,
         id: name.into(),
         name: name.into(),
         kind,

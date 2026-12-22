@@ -13,6 +13,7 @@ fn sample_host(name: &str, hostname: &str, tags: Vec<&str>) -> Host {
         webdav: Default::default(),
         sftp: Default::default(),
         terminal_scheme: "".into(),
+        terminal_font_size: None,
         id: name.into(),
         name: name.into(),
         kind: HostKind::Ssh,

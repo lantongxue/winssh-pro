@@ -64,6 +64,7 @@ fn node(id: &str, ipv4: &str, socks5_port: u16, settings: EasyTierSettings) -> H
         webdav: Default::default(),
         sftp: Default::default(),
         terminal_scheme: "".into(),
+        terminal_font_size: None,
         easytier: EasyTierSettings {
             ipv4: ipv4.into(),
             node_name: id.into(),

@@ -35,6 +35,7 @@ fn host(intervals: MonitorIntervals) -> Host {
         webdav: Default::default(),
         sftp: Default::default(),
         terminal_scheme: "".into(),
+        terminal_font_size: None,
         kind: crate::host::HostKind::Ssh,
         id: "settings-test".into(),
         name: "web-01".into(),

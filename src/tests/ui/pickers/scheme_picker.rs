@@ -163,15 +163,51 @@ fn the_selected_id_resolves_back_to_its_row() {
         "越界的行没有 id"
     );
 }
-/// 选择器画得出来：弹层挂到了 `Root` 上，左栏那列与右栏那颗"确定"都上了屏。
+/// 字号配置模式：全局与主机覆盖的规范化、生效值与跟随全局标记。
+#[test]
+fn font_size_mode_normalizes_and_resolves_effective_size() {
+    let _guard = font::exclusive_for_test();
+    font::set_global(font::TerminalFont {
+        family: SharedString::default(),
+        size: 14.,
+    });
+
+    let global = SchemeFontSize::Global(99.).normalized();
+    assert_eq!(global, SchemeFontSize::Global(font::MAX_SIZE));
+    assert_eq!(global.effective(), font::MAX_SIZE);
+    assert!(!global.supports_follow_global());
+    assert!(!global.is_following_global());
+
+    let host_follow = SchemeFontSize::Host(None).normalized();
+    assert_eq!(host_follow, SchemeFontSize::Host(None));
+    assert_eq!(host_follow.effective(), 14.);
+    assert!(host_follow.supports_follow_global());
+    assert!(host_follow.is_following_global());
+
+    let host_invalid = SchemeFontSize::Host(Some(0.)).normalized();
+    assert_eq!(host_invalid, SchemeFontSize::Host(None));
+
+    let host_custom = SchemeFontSize::Host(Some(20.)).normalized();
+    assert_eq!(host_custom, SchemeFontSize::Host(Some(20.)));
+    assert_eq!(host_custom.effective(), 20.);
+    assert!(host_custom.supports_follow_global());
+    assert!(!host_custom.is_following_global());
+}
+
+/// 选择器画得出来：弹层挂到了 `Root` 上，左栏那列、右栏终端预览与底部字号滑块都上了屏。
 ///
 /// 弹层里的东西画不出来，"点了没反应"和坏了长得一模一样 —— 这条守着整棵树
-/// 从头画到尾不炸，也守住"起手选的那一套别被画一遍就改掉"（〔`scheme::global`〕
-/// 是界面每帧读的那份缓存，误写进去等于一开选择器就把全局配色换了）。
+/// 从头画到尾不炸，也守住"起手选的那一套别被画一遍就改掉"（`scheme::global` 与
+/// `font::global` 是界面每帧读的那份缓存，误写进去等于一开选择器就把全局配置换了）。
 #[gpui_kit::test]
 fn the_picker_draws_the_list_and_the_preview(cx: &mut gpui_kit::TestAppContext) {
-    let _guard = scheme::exclusive_for_test();
+    let _scheme_guard = scheme::exclusive_for_test();
+    let _font_guard = font::exclusive_for_test();
     scheme::set_global("gruvbox_dark");
+    font::set_global(font::TerminalFont {
+        family: SharedString::default(),
+        size: 14.,
+    });
     cx.update(gpui_kit::init);
 
     // 弹层归 `Root` 存，得有那一层才验得到（同设置窗那条弹窗用例）。底下
@@ -186,9 +222,10 @@ fn the_picker_draws_the_list_and_the_preview(cx: &mut gpui_kit::TestAppContext) 
         SchemePicker::open(
             SchemePickerOptions {
                 title: "配色方案".into(),
-                follow_label: "跟随界面主题".into(),
-                hint: "点一套即预览".into(),
+                follow_label: "跟随全局".into(),
+                hint: "选配色或调字号仅预览".into(),
                 selected: scheme::global(),
+                font_size: SchemeFontSize::Host(None),
                 on_confirm: Rc::new(|_, _, _| {}),
             },
             window,
@@ -202,8 +239,8 @@ fn the_picker_draws_the_list_and_the_preview(cx: &mut gpui_kit::TestAppContext) 
         visual.update(|window, cx| window.draw(cx).clear(cx));
     }
 
-    // 测试视口 1920×1080 下这一块是 478×617 上下（正文定高 648，扣掉底下
-    // 那行说明）。这里不钉具体数，钉的是"它有实实在在的一块地方"：塌成 0 高
+    // 测试视口 1920×1080 下这一块是 478×580 上下（正文定高 648，扣掉底下
+    // 那行说明和字号行）。这里不钉具体数，钉的是"它有实实在在的一块地方"：塌成 0 高
     // 的预览在界面上看着像"这块地方本来就是空的"，比量出来的小更难看穿。
     let preview = visual
         .debug_bounds(PREVIEW_PROBE)
@@ -213,11 +250,77 @@ fn the_picker_draws_the_list_and_the_preview(cx: &mut gpui_kit::TestAppContext) 
         "预览被压得不成样子（{:?}）—— 终端预览塌了",
         preview.size
     );
+
+    let font_bar = visual
+        .debug_bounds(FONT_SIZE_PROBE)
+        .expect("右栏底下的字号配置行没画出来");
+    assert!(
+        font_bar.size.width > px(300.) && font_bar.size.height > px(20.),
+        "字号配置行尺寸异常（{:?}）",
+        font_bar.size
+    );
+    assert!(
+        font_bar.origin.y >= preview.bottom(),
+        "字号配置行应当落在终端预览下方"
+    );
+
     assert_eq!(
         scheme::global(),
         "gruvbox_dark",
         "画一遍不该改掉选中的那一套"
     );
+    assert_eq!(font::global().size, 14., "画一遍不该改掉全局字号");
+}
+
+/// 主机模式下拖动字号会切为独立覆盖，点「跟随全局」则复位回 None 并同步滑块，
+/// 期间都不动全局字号缓存。
+#[gpui_kit::test]
+fn host_font_size_slider_toggles_between_custom_and_follow_global(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let _font_guard = font::exclusive_for_test();
+    font::set_global(font::TerminalFont {
+        family: SharedString::default(),
+        size: 13.,
+    });
+    cx.update(gpui_kit::init);
+
+    let (picker, visual) = cx.add_window_view(|window, cx| {
+        SchemePicker::new(
+            SchemePickerOptions {
+                title: "配色方案".into(),
+                follow_label: "跟随全局".into(),
+                hint: "仅预览".into(),
+                selected: SharedString::default(),
+                font_size: SchemeFontSize::Host(None),
+                on_confirm: Rc::new(|_, _, _| {}),
+            },
+            window,
+            cx,
+        )
+    });
+
+    picker.read_with(visual, |this, cx| {
+        assert_eq!(this.font_size, SchemeFontSize::Host(None));
+        assert_eq!(this.font_size_slider.read(cx).value().start(), 13.);
+    });
+
+    visual.update(|_, cx| {
+        picker.update(cx, |this, cx| this.set_font_size(18., cx));
+    });
+    picker.read_with(visual, |this, _| {
+        assert_eq!(this.font_size, SchemeFontSize::Host(Some(18.)));
+        assert_eq!(this.font_size.effective(), 18.);
+    });
+    assert_eq!(font::global().size, 13., "预览调字号不该改掉全局缓存");
+
+    visual.update(|window, cx| {
+        picker.update(cx, |this, cx| this.follow_global_font_size(window, cx));
+    });
+    picker.read_with(visual, |this, cx| {
+        assert_eq!(this.font_size, SchemeFontSize::Host(None));
+        assert_eq!(this.font_size_slider.read(cx).value().start(), 13.);
+    });
 }
 
 /// 弹层底下那点内容：这条用例只验选择器，空着就行。

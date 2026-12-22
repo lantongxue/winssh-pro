@@ -472,6 +472,7 @@ fn host_at(addr: SocketAddr) -> Host {
         webdav: Default::default(),
         sftp: Default::default(),
         terminal_scheme: "".into(),
+        terminal_font_size: None,
         id: "desk".into(),
         name: "desk".into(),
         kind: HostKind::Vnc,

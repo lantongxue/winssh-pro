@@ -179,6 +179,7 @@ impl QuickTarget {
             webdav: Default::default(),
             sftp: Default::default(),
             terminal_scheme: SharedString::default(),
+            terminal_font_size: None,
             shell_integration: false,
             favorites: Vec::new(),
         }

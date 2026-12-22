@@ -13,6 +13,7 @@ fn unreachable_host() -> Host {
         webdav: Default::default(),
         sftp: Default::default(),
         terminal_scheme: "".into(),
+        terminal_font_size: None,
         kind: crate::host::HostKind::Ssh,
         id: "test-unreachable".into(),
         name: "unreachable".into(),
@@ -100,6 +101,7 @@ fn prepare_dial_trust_covers_every_jump_hop_and_respects_overrides() {
             webdav: Default::default(),
             sftp: Default::default(),
             terminal_scheme: String::new(),
+            terminal_font_size: None,
         };
         let bastion = hosts.insert_host("生产", bastion_draft.clone()).await.unwrap();
 

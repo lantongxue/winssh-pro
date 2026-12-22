@@ -30,6 +30,7 @@ pub(crate) fn network_host(settings: EasyTierSettings) -> Host {
         webdav: Default::default(),
         sftp: Default::default(),
         terminal_scheme: "".into(),
+        terminal_font_size: None,
         shell_integration: false,
         favorites: Vec::new(),
     }

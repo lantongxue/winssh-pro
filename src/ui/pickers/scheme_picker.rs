@@ -19,10 +19,11 @@
 use std::rc::Rc;
 
 use gpui_kit::component::{
-    ActiveTheme as _, Icon, IconName, IndexPath, Selectable, WindowExt as _,
+    ActiveTheme as _, Icon, IconName, IndexPath, Selectable, Sizable as _, WindowExt as _,
     button::{Button, ButtonVariants as _},
     h_flex,
     list::{List, ListDelegate, ListEvent, ListState},
+    slider::{Slider, SliderEvent, SliderState},
     v_flex,
 };
 use gpui_kit::{
@@ -42,15 +43,16 @@ use crate::ui::theme::ansi;
 const LIST_WIDTH: f32 = 240.;
 /// 左栏一行的高度。定高才量得准，滚起来也才顺（见工程根上"渲染性能"那一节）。
 const ROW_HEIGHT: f32 = 28.;
-/// 预览里的字号与行高。不跟用户设的终端字号走：那块地方就十来行高，
-/// 字号一大预览只剩三行，反而看不出配色。
-const PREVIEW_FONT_SIZE: f32 = 12.;
-const PREVIEW_LINE_HEIGHT: f32 = 17.;
+/// 预览终端的行高倍数，与真实终端面板（`TerminalPane::LINE_HEIGHT`）一致：
+/// 拖动字号滑块时，预览里的字号和行距与实际会话完全一致。
+const PREVIEW_LINE_HEIGHT_FACTOR: f32 = 1.4;
 /// 触发行的高度。
 const TRIGGER_HEIGHT: f32 = 34.;
 
 /// 右栏那块预览的测试探针名，用处见 [`SchemePicker::render_preview`]。
 const PREVIEW_PROBE: &str = "scheme-picker-preview";
+/// 右栏底部字号配置行的测试探针名。
+const FONT_SIZE_PROBE: &str = "scheme-picker-font-size";
 
 /// 右栏那台终端里演的样例。
 ///
@@ -75,6 +77,56 @@ Your branch is up to date with 'origin/main'.\r\n\
 \x1b[31mmodified:   src/main.rs\x1b[0m\r\n\
 ";
 
+/// 配色选择器里的字号配置模式与值。
+///
+/// - [`Self::Global`]：全局设置页调用 —— 直接调节全局终端字号，没有"跟随全局"档。
+/// - [`Self::Host`]：终端会话或主机表单调用 —— `None` 表示跟随全局字号，
+///   `Some(size)` 表示这台主机独立的字号覆盖。
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum SchemeFontSize {
+    /// 全局终端字号（px）。
+    Global(f32),
+    /// 主机级终端字号覆盖（px），`None` 表示跟随全局。
+    Host(Option<f32>),
+}
+
+impl SchemeFontSize {
+    /// 规范化字号：全局值夹回合法范围，主机值按 [`font::normalize_host_size`] 处理。
+    pub fn normalized(self) -> Self {
+        match self {
+            Self::Global(size) => Self::Global(font::clamp_size(size)),
+            Self::Host(size) => Self::Host(font::normalize_host_size(size)),
+        }
+    }
+
+    /// 这一刻预览与滑块要显示的实际字号（px）。
+    pub fn effective(self) -> f32 {
+        match self {
+            Self::Global(size) => font::clamp_size(size),
+            Self::Host(size) => font::effective_size(size),
+        }
+    }
+
+    /// 是否支持"跟随全局"（仅主机 / 会话模式）。
+    pub fn supports_follow_global(self) -> bool {
+        matches!(self, Self::Host(_))
+    }
+
+    /// 是否为主机模式且当前处于"跟随全局"。
+    pub fn is_following_global(self) -> bool {
+        matches!(self, Self::Host(None))
+    }
+}
+
+/// 点击「确定」时交回的结果：选中的配色方案 id 与字号配置。
+#[derive(Clone, Debug, PartialEq)]
+pub struct SchemePickerResult {
+    /// 选中的配色方案 id，空串是"跟随"。
+    pub scheme: SharedString,
+    /// 字号配置，变体与打开时传入的 [`SchemeFontSize`] 一致。
+    pub font_size: SchemeFontSize,
+}
+
 /// 打开选择器要交代的那几件事。
 pub struct SchemePickerOptions {
     /// 弹窗标题："配色方案" / "终端主题"。
@@ -85,10 +137,12 @@ pub struct SchemePickerOptions {
     pub hint: SharedString,
     /// 现在选的那个 id，空串是跟随。
     pub selected: SharedString,
-    /// 点"确定"时回调一次，拿到的就是选中的那个 id。**只有这一条路会回调**
-    /// —— 选中本身只换右栏的预览（见模块文档）。带上 `Window` 是因为几个调用
-    /// 点都要落库，而落库是异步的、失败了得弹通知（`cx.spawn_in`）。
-    pub on_confirm: Rc<dyn Fn(SharedString, &mut Window, &mut App)>,
+    /// 初始字号配置（全局值或主机覆盖）。
+    pub font_size: SchemeFontSize,
+    /// 点"确定"时回调一次，拿到的就是选中的配色方案与字号。**只有这一条路会回调**
+    /// —— 选中和拖动字号本身只换右栏的预览（见模块文档）。带上 `Window` 是因为
+    /// 几个调用点都要落库，而落库是异步的、失败了得弹通知（`cx.spawn_in`）。
+    pub on_confirm: Rc<dyn Fn(SchemePickerResult, &mut Window, &mut App)>,
 }
 
 /// 终端配色选择器本体。一次性的：每次 [`SchemePicker::open`] 现搭一份，收起就散。
@@ -99,10 +153,15 @@ pub struct SchemePicker {
     preview: Entity<Emulator>,
     /// 现在选中的 id（空串是跟随）。它只决定右栏画的是哪一套。
     selected: SharedString,
+    /// 现在预览中的字号配置。只动右栏预览，点「确定」才交出去。
+    font_size: SchemeFontSize,
+    /// 右栏底部的字号滑块状态。
+    font_size_slider: Entity<SliderState>,
     /// "跟随"那一档的文案。右栏预览的说明行上要用（跟随档没有方案名可写）。
     follow_label: SharedString,
-    on_confirm: Rc<dyn Fn(SharedString, &mut Window, &mut App)>,
+    on_confirm: Rc<dyn Fn(SchemePickerResult, &mut Window, &mut App)>,
     _events: Subscription,
+    _slider_events: Subscription,
 }
 
 impl SchemePicker {
@@ -152,11 +211,17 @@ impl SchemePicker {
                             Button::new("scheme-picker-confirm")
                                 .label(t!("scheme_picker.confirm"))
                                 .on_click(move |_, window, cx| {
-                                    let (id, confirm) = {
+                                    let (result, confirm) = {
                                         let state = confirm_picker.read(cx);
-                                        (state.selected.clone(), state.on_confirm.clone())
+                                        (
+                                            SchemePickerResult {
+                                                scheme: state.selected.clone(),
+                                                font_size: state.font_size,
+                                            },
+                                            state.on_confirm.clone(),
+                                        )
                                     };
-                                    confirm(id, window, cx);
+                                    confirm(result, window, cx);
                                     window.close_dialog(cx);
                                 }),
                         ),
@@ -184,6 +249,25 @@ impl SchemePicker {
         let preview = Emulator::new_empty(cx);
         preview.update(cx, |emulator, cx| emulator.write_output(SAMPLE, cx));
 
+        let font_size = options.font_size.normalized();
+        let font_size_slider = cx.new(|_| {
+            SliderState::new()
+                .min(font::MIN_SIZE)
+                .max(font::MAX_SIZE)
+                .step(1.)
+                .default_value(font_size.effective())
+        });
+
+        let _slider_events = cx.subscribe_in(
+            &font_size_slider,
+            window,
+            |this, _, event: &SliderEvent, _, cx| {
+                if let SliderEvent::Change(value) = event {
+                    this.set_font_size(value.start().round(), cx);
+                }
+            },
+        );
+
         let _events = cx.subscribe_in(
             &list,
             window,
@@ -208,10 +292,39 @@ impl SchemePicker {
             list,
             preview,
             selected,
+            font_size,
+            font_size_slider,
             follow_label: options.follow_label,
             on_confirm: options.on_confirm,
             _events,
+            _slider_events,
         }
+    }
+
+    /// 滑块拖动时更新预览字号（只动这一屏，点「确定」才交出去）。
+    fn set_font_size(&mut self, size: f32, cx: &mut Context<Self>) {
+        let size = font::clamp_size(size);
+        let next = match self.font_size {
+            SchemeFontSize::Global(_) => SchemeFontSize::Global(size),
+            SchemeFontSize::Host(_) => SchemeFontSize::Host(Some(size)),
+        };
+        if next == self.font_size {
+            return;
+        }
+        self.font_size = next;
+        cx.notify();
+    }
+
+    /// 主机模式下切回"跟随全局"字号，并把滑块同步回当前全局字号。
+    fn follow_global_font_size(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.font_size.supports_follow_global() || self.font_size.is_following_global() {
+            return;
+        }
+        self.font_size = SchemeFontSize::Host(None);
+        let global_size = font::global().size;
+        self.font_size_slider
+            .update(cx, |slider, cx| slider.set_value(global_size, window, cx));
+        cx.notify();
     }
 
     /// 光标落到第 `ix` 行：右栏改画这一套。
@@ -245,13 +358,18 @@ impl SchemePicker {
             .child(List::new(&self.list).search_placeholder(t!("settings.terminal_scheme_search")))
     }
 
-    /// 右栏：一整片真终端，底下挂一行说明。
+    /// 右栏：一整片真终端，底下挂一行配色说明与一行字号调节。
     ///
     /// 说明行写的是**左栏打勾的那一行**（跟随档就写"跟随…"，不写它落到哪一套），
     /// 底下那条 16 色才是它实际用的颜色 —— 主机表单里选了"跟随全局"而全局挑的是
     /// Dracula 时，两边说的正是同一件事：名字说这是哪一档，色条说这一档现在长什么样。
-    fn render_preview(&self, cx: &App) -> impl IntoElement {
+    fn render_preview(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let scheme = scheme::find(&self.selected);
+        let effective_font_size = self.font_size.effective();
+        let preview_font_size = px(effective_font_size);
+        let supports_follow = self.font_size.supports_follow_global();
+        let is_following = self.font_size.is_following_global();
+
         v_flex()
             .flex_1()
             .min_w_0()
@@ -273,11 +391,11 @@ impl SchemePicker {
                     // 设了底色的格子，空白处是这一层透出来的（见
                     // [`crate::ui::theme::ansi::background_for_host`]）。
                     .bg(ansi::background_for_host(&self.selected, cx))
-                    // 字体跟着用户挑的终端字体走（预览就得是他自己的字），
-                    // 字号钉死 —— 理由见 [`PREVIEW_FONT_SIZE`]。
+                    // 字体与字号都跟着当前配置走：拖动下方滑块时这里即时重排，
+                    // 行高倍数与真终端一致。
                     .font_family(font::global().family_or(cx.theme().mono_font_family.clone()))
-                    .text_size(px(PREVIEW_FONT_SIZE))
-                    .line_height(px(PREVIEW_LINE_HEIGHT))
+                    .text_size(preview_font_size)
+                    .line_height(preview_font_size * PREVIEW_LINE_HEIGHT_FACTOR)
                     .child(
                         TerminalGridElement::new(self.preview.clone(), true, true)
                             .host_scheme(self.selected.clone()),
@@ -332,6 +450,52 @@ impl SchemePicker {
                                 .bg(rgb(color))
                         }),
                     )),
+            )
+            .child(
+                h_flex()
+                    .w_full()
+                    .flex_shrink_0()
+                    .pt_2()
+                    .border_t_1()
+                    .border_color(cx.theme().border)
+                    .items_center()
+                    .gap_3()
+                    .debug_selector(|| FONT_SIZE_PROBE.to_owned())
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .text_sm()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(t!("settings.terminal_font_size")),
+                    )
+                    .child(
+                        div().flex_1().min_w_0().child(
+                            Slider::new(&self.font_size_slider)
+                                .accessibility_label(t!("settings.terminal_font_size")),
+                        ),
+                    )
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .min_w(px(42.))
+                            .text_right()
+                            .font_family(cx.theme().mono_font_family.clone())
+                            .text_sm()
+                            .text_color(cx.theme().foreground)
+                            .child(format!("{}px", font::size_label(effective_font_size))),
+                    )
+                    .when(supports_follow, |this| {
+                        this.child(
+                            Button::new("scheme-picker-font-size-follow")
+                                .small()
+                                .outline()
+                                .selected(is_following)
+                                .label(t!("host_form.terminal_scheme_follow"))
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.follow_global_font_size(window, cx);
+                                })),
+                        )
+                    }),
             )
     }
 }

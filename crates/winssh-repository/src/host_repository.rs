@@ -269,6 +269,26 @@ impl HostRepository {
         Ok(result.rows_affected)
     }
 
+    /// 一次写回一台主机的终端配色与终端字号覆盖两列。
+    ///
+    /// 会话工具条上的配色选择器同时承载了配色方案与字号滑块，点「确定」时
+    /// 两列一并原子落库；`font_size` 为 `None` 表示跟随全局字号（写入 SQL NULL）。
+    pub async fn update_host_terminal_appearance(
+        &self,
+        conn: &impl ConnectionTrait,
+        id: &str,
+        scheme: &str,
+        font_size: Option<f32>,
+    ) -> Result<u64, DbErr> {
+        let result = host::Entity::update_many()
+            .col_expr(host::Column::TerminalScheme, Expr::value(scheme))
+            .col_expr(host::Column::TerminalFontSize, Expr::value(font_size))
+            .filter(host::Column::Id.eq(id))
+            .exec(conn)
+            .await?;
+        Ok(result.rows_affected)
+    }
+
     /// 只改一台主机的 SFTP 收藏夹那一列。
     ///
     /// 与上面三条同一个道理：调用方（SFTP 面板右侧那一颗 ⭐/📌）手上只有

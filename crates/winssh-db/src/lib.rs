@@ -68,7 +68,8 @@ const SCHEMA: [&str; 15] = [
         shell_integration INTEGER NOT NULL DEFAULT 0,
         favorites    TEXT    NOT NULL DEFAULT '',
         sftp_settings TEXT   NOT NULL DEFAULT '',
-        terminal_scheme TEXT NOT NULL DEFAULT ''
+        terminal_scheme TEXT NOT NULL DEFAULT '',
+        terminal_font_size REAL
     )",
     // 保险箱。和 hosts 之间没有外键：主机存的是凭据的内容本身，不是一个指向
     // 这里的 id（见 `crate::credential` 的模块文档），删一条凭据不牵动任何主机。
@@ -233,7 +234,7 @@ const SCHEMA: [&str; 15] = [
 
 /// 针对已存在的库文件的增量迁移。每条都是 `ADD COLUMN`，已存在时 SQLite
 /// 会报 `duplicate column name`，那是幂等的成功，不算错误。
-const MIGRATIONS: [&str; 37] = [
+const MIGRATIONS: [&str; 38] = [
     // 连接类型（见 [`crate::host::HostKind`]）。老库补出来的是 `ssh` ——
     // 这一列出现之前存的每一台主机都是 SSH，出厂值不改变任何人的行为。
     "ALTER TABLE hosts ADD COLUMN kind TEXT NOT NULL DEFAULT 'ssh'",
@@ -335,6 +336,10 @@ const MIGRATIONS: [&str; 37] = [
     // 方案 id 一个词，空串是出厂档"跟随全局"（设置里挑的那一套）—— 这一列
     // 出现之前每台主机的终端都跟着全局走，老库补出来不改变任何人的观感。
     "ALTER TABLE hosts ADD COLUMN terminal_scheme TEXT NOT NULL DEFAULT ''",
+    // ── 每主机终端字号 ──
+    // 可空 REAL（px），NULL 是出厂档"跟随全局"（设置里挑的那个字号）—— 这一列
+    // 出现之前每台主机的终端都跟着全局字号走，老库补出来不改变任何人的观感。
+    "ALTER TABLE hosts ADD COLUMN terminal_font_size REAL",
     // ── 智能助手：会话置顶 ──
     "ALTER TABLE ai_conversations ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0",
 ];

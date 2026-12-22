@@ -373,6 +373,14 @@ pub struct Host {
     /// 各配一套配色，开满一排终端一眼分得清哪个窗口在哪儿。凡进终端面板的
     /// 协议（SSH / Telnet / 串口）都用得上；别的协议主机原样存着但没人读。
     pub terminal_scheme: SharedString,
+    /// 终端字号覆盖（单位 px）：`None` 是出厂档"跟随全局"（设置里挑的那个字号），
+    /// `Some(size)` 为这台主机自己的字号（范围见 `winssh-terminal::font` 的
+    /// `MIN_SIZE..=MAX_SIZE`）。
+    ///
+    /// 进 [`HostDraft`]：和 [`Self::terminal_scheme`] 一样是按主机挑的终端外观，
+    /// 凡进终端面板的协议（SSH / Telnet / 串口）都用得上；别的协议主机原样存着
+    /// 但没人读。
+    pub terminal_font_size: Option<f32>,
     /// 每次连上这台机器，要不要往对端 shell 里装一份 OSC 133 标记。
     ///
     /// 不进 [`HostDraft`]：和采集节奏、转发规则一样，它是连上之后在命令历史
@@ -482,6 +490,8 @@ pub struct HostDraft {
     pub sftp: crate::settings::sftp::SftpSettings,
     /// 终端配色方案 id，空串是"跟随全局"。见 [`Host::terminal_scheme`]。
     pub terminal_scheme: String,
+    /// 终端字号覆盖（px），`None` 是"跟随全局"。见 [`Host::terminal_font_size`]。
+    pub terminal_font_size: Option<f32>,
 }
 
 /// 一台主机的运行时状态。

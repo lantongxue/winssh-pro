@@ -1055,6 +1055,19 @@ impl TerminalPane {
         cx.notify();
     }
 
+    /// 这台主机的终端字号覆盖换了，标签页把新值推下来。
+    ///
+    /// 同 [`Self::set_terminal_scheme`]：`None` 表示跟随全局终端字号；
+    /// 通知重画后下一帧 [`TerminalGridElement::prepaint`] 会按新字号重算行列数并通知对端 resize。
+    pub fn set_terminal_font_size(&mut self, font_size: Option<f32>, cx: &mut Context<Self>) {
+        let font_size = font::normalize_host_size(font_size);
+        if self.host.terminal_font_size == font_size {
+            return;
+        }
+        self.host.terminal_font_size = font_size;
+        cx.notify();
+    }
+
     /// 测试用：窗格手上那份主机的配色。
     ///
     /// 私有的，只有[标签页那边的用例]量得到 —— 那一条钉的是"推给每一个窗格"，
@@ -1063,6 +1076,12 @@ impl TerminalPane {
     #[cfg(test)]
     pub(crate) fn terminal_scheme(&self) -> &SharedString {
         &self.host.terminal_scheme
+    }
+
+    /// 测试用：窗格手上那份主机的终端字号覆盖。
+    #[cfg(test)]
+    pub(crate) fn terminal_font_size(&self) -> Option<f32> {
+        self.host.terminal_font_size
     }
 
     /// 往这条 shell 里装一份 OSC 133 集成。
@@ -3086,7 +3105,7 @@ impl Render for TerminalPane {
         // 落到系统里会退回比例字体，一行字就排不成格子了。
         let terminal_font = font::global();
         let font_family = terminal_font.family_or(cx.theme().mono_font_family.clone());
-        let font_size = px(terminal_font.size);
+        let font_size = px(font::effective_size(self.host.terminal_font_size));
 
         let suppress_sticky =
             emulator.read(cx).zmodem_progress().is_some() || self.smart_upload.is_some();

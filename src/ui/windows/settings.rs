@@ -51,7 +51,9 @@ use crate::terminal::right_click::{self, RightClickMode};
 use crate::terminal::scheme;
 use crate::terminal::smart_drop;
 use crate::ui::dialogs::{BackupRestoreDialog, UpdateDialog};
-use crate::ui::pickers::scheme_picker::{SchemePicker, SchemePickerOptions, scheme_trigger};
+use crate::ui::pickers::scheme_picker::{
+    SchemeFontSize, SchemePicker, SchemePickerOptions, scheme_trigger,
+};
 use crate::ui::pickers::theme_picker::{ThemePicker, ThemePickerOptions, theme_trigger};
 use crate::ui::theme::{AppIcon, appearance, font as theme_font, logo, palette};
 use crate::zmodem::config as zmodem_config;
@@ -274,7 +276,23 @@ fn open_scheme_picker(window: &mut Window, cx: &mut App) {
             follow_label: t!("settings.terminal_scheme_follow").to_string().into(),
             hint: t!("scheme_picker.hint_settings").to_string().into(),
             selected: scheme::global(),
-            on_confirm: Rc::new(|id, _, cx| persist_terminal_scheme(id, cx)),
+            font_size: SchemeFontSize::Global(font::global().size),
+            on_confirm: Rc::new(|result, _, cx| {
+                persist_terminal_scheme(result.scheme, cx);
+                if let SchemeFontSize::Global(size) = result.font_size {
+                    let current = font::global();
+                    let next_size = font::clamp_size(size);
+                    if (next_size - current.size).abs() > f32::EPSILON {
+                        persist_terminal_font(
+                            TerminalFont {
+                                size: next_size,
+                                ..current
+                            },
+                            cx,
+                        );
+                    }
+                }
+            }),
         },
         window,
         cx,

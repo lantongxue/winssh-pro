@@ -31,6 +31,7 @@ fn draft(name: &str) -> HostDraft {
         webdav: Default::default(),
         sftp: Default::default(),
         terminal_scheme: String::new(),
+        terminal_font_size: None,
     }
 }
 
@@ -68,6 +69,7 @@ fn draft_with_auth(
         webdav: Default::default(),
         sftp: Default::default(),
         terminal_scheme: String::new(),
+        terminal_font_size: None,
     }
 }
 
@@ -136,6 +138,56 @@ fn terminal_scheme_survives_insert_update_readback_and_duplicate() {
         // 副本照抄（duplicate_host 那条独立的 ActiveModel 路径）。
         let copy = service.duplicate_host(&host.id).await.unwrap();
         assert_eq!(copy.terminal_scheme, "");
+    });
+}
+
+/// 终端字号覆盖那一列：插入、读回、更新、置空（跟随全局）与复制都要完整保留，
+/// 且非法或越界值在落库前会被规范化。
+#[test]
+fn terminal_font_size_survives_insert_update_readback_and_duplicate() {
+    db::runtime().block_on(async {
+        let service = service().await;
+
+        let mut web = draft("web-01");
+        web.terminal_font_size = Some(18.);
+        let host = service.insert_host("生产环境", web).await.unwrap();
+        assert_eq!(host.terminal_font_size, Some(18.));
+
+        let groups = service.load_groups().await.unwrap();
+        assert_eq!(groups[0].hosts[0].terminal_font_size, Some(18.));
+
+        // 副本照抄主机级字号覆盖。
+        let copy = service.duplicate_host(&host.id).await.unwrap();
+        assert_eq!(copy.terminal_font_size, Some(18.));
+
+        // 越界值被夹回上限；非正数归为 None（跟随全局）。
+        let mut web = draft("web-01");
+        web.terminal_font_size = Some(99.);
+        service
+            .update_host(&host.id, "生产环境", web)
+            .await
+            .unwrap();
+        let groups = service.load_groups().await.unwrap();
+        let updated = groups[0]
+            .hosts
+            .iter()
+            .find(|h| h.id == host.id)
+            .expect("原主机还在");
+        assert_eq!(updated.terminal_font_size, Some(crate::terminal::font::MAX_SIZE));
+
+        let mut web = draft("web-01");
+        web.terminal_font_size = None;
+        service
+            .update_host(&host.id, "生产环境", web)
+            .await
+            .unwrap();
+        let groups = service.load_groups().await.unwrap();
+        let updated = groups[0]
+            .hosts
+            .iter()
+            .find(|h| h.id == host.id)
+            .expect("原主机还在");
+        assert_eq!(updated.terminal_font_size, None);
     });
 }
 
@@ -647,6 +699,55 @@ fn the_terminal_scheme_round_trips_and_the_empty_value_means_follow() {
         assert!(
             service
                 .update_terminal_scheme("查无此机", "dracula")
+                .await
+                .is_err(),
+            "主机不存在时应当报错"
+        );
+    });
+}
+
+/// 会话工具条一次写回配色方案与字号覆盖两列：两列都要落库，None 代表跟随全局，
+/// 越界值夹回合法范围，主机不存在时报错。
+#[test]
+fn terminal_appearance_round_trips_scheme_and_font_size() {
+    db::runtime().block_on(async {
+        let service = service().await;
+        let host = service.insert_host("分组", draft("web-01")).await.unwrap();
+        assert_eq!(host.terminal_scheme, "");
+        assert_eq!(host.terminal_font_size, None, "新主机字号跟随全局");
+
+        service
+            .update_terminal_appearance(&host.id, "dracula", Some(16.))
+            .await
+            .unwrap();
+        let groups = service.load_groups().await.unwrap();
+        assert_eq!(groups[0].hosts[0].terminal_scheme, "dracula");
+        assert_eq!(groups[0].hosts[0].terminal_font_size, Some(16.));
+
+        // 切回跟随全局（空配色 + None 字号）。
+        service
+            .update_terminal_appearance(&host.id, "", None)
+            .await
+            .unwrap();
+        let groups = service.load_groups().await.unwrap();
+        assert_eq!(groups[0].hosts[0].terminal_scheme, "");
+        assert_eq!(groups[0].hosts[0].terminal_font_size, None);
+
+        // 非法字号会被规范化。
+        service
+            .update_terminal_appearance(&host.id, "nord", Some(2.))
+            .await
+            .unwrap();
+        let groups = service.load_groups().await.unwrap();
+        assert_eq!(groups[0].hosts[0].terminal_scheme, "nord");
+        assert_eq!(
+            groups[0].hosts[0].terminal_font_size,
+            Some(crate::terminal::font::MIN_SIZE)
+        );
+
+        assert!(
+            service
+                .update_terminal_appearance("查无此机", "dracula", Some(16.))
                 .await
                 .is_err(),
             "主机不存在时应当报错"

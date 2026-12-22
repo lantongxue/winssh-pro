@@ -165,6 +165,7 @@ fn test_host() -> Host {
         webdav: Default::default(),
         sftp: Default::default(),
         terminal_scheme: "".into(),
+        terminal_font_size: None,
         shell_integration: false,
         favorites: Vec::new(),
     }
@@ -399,6 +400,7 @@ fn audio_setting_drives_the_playback_flag() {
         webdav: Default::default(),
         sftp: Default::default(),
         terminal_scheme: "".into(),
+        terminal_font_size: None,
         shell_integration: false,
         favorites: Vec::new(),
     };

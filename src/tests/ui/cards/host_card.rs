@@ -30,6 +30,7 @@ fn sample_host(kind: HostKind, platform: &str) -> Host {
         webdav: Default::default(),
         sftp: Default::default(),
         terminal_scheme: "".into(),
+        terminal_font_size: None,
         shell_integration: false,
         favorites: Vec::new(),
     }

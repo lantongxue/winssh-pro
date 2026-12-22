@@ -114,6 +114,9 @@ pub struct Model {
     /// 认不出的 id 渲染时也按跟随全局处置，不在这里清洗。
     #[sea_orm(default_value = "")]
     pub terminal_scheme: String,
+    /// 终端字号覆盖（px），`None`（SQL NULL）是出厂档"跟随全局"。
+    /// 见 `crate::host::Host::terminal_font_size`；读回时在服务层夹回合法范围。
+    pub terminal_font_size: Option<f32>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
