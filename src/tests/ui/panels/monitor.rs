@@ -122,6 +122,28 @@ fn saving_an_out_of_range_interval_clamps_it_in_place(cx: &mut gpui_kit::TestApp
     });
 }
 
+/// 状态栏采集支持每秒一轮，不能被错误地夹回原来的 2 秒下限。
+#[gpui_kit::test]
+fn status_interval_accepts_one_second(cx: &mut gpui_kit::TestAppContext) {
+    let (panel, cx) = draw_settings(cx, MonitorIntervals::default());
+
+    cx.update(|window, cx| {
+        panel.update(cx, |panel, cx| {
+            panel
+                .status_input
+                .update(cx, |state, cx| state.set_value("1", window, cx));
+            let typed = panel.typed_intervals(cx).expect("1 秒应是有效输入");
+            assert_eq!(typed.status_secs, 1);
+            panel.apply_intervals(typed, window, cx);
+        });
+    });
+
+    panel.read_with(cx, |panel, cx| {
+        assert_eq!(panel.intervals.status_secs, 1);
+        assert_eq!(panel.status_input.read(cx).value(), "1");
+    });
+}
+
 /// 把那一格清空就不保存，正在生效的那一档原样不动。
 ///
 /// 空格子是这条路上唯一真的会出现的"不是数字"：输入框自己带着数字模式，
