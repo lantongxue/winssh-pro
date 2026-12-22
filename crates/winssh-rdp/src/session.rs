@@ -94,7 +94,7 @@ use ironrdp_input::{Database, Operation};
 use ironrdp_pdu::fast_path::{
     EncryptionFlags, FastPathHeader, FastPathUpdatePdu, Fragmentation, UpdateCode,
 };
-use ironrdp_pdu::gcc::KeyboardType;
+use ironrdp_pdu::gcc::{ChannelName, KeyboardType};
 use ironrdp_pdu::geometry::InclusiveRectangle;
 use ironrdp_pdu::rdp::capability_sets::{MajorPlatformType, client_codecs_capabilities};
 use ironrdp_pdu::rdp::client_info::{CompressionType, TimezoneInfo};
@@ -107,7 +107,9 @@ use ironrdp_session::image::DecodedImage;
 use ironrdp_session::{
     ActiveStage, ActiveStageBuilder, ActiveStageOutput, GracefulDisconnectReason,
 };
-use ironrdp_svc::SvcProcessorMessages;
+use ironrdp_svc::{
+    CompressionCondition, SvcClientProcessor, SvcMessage, SvcProcessor, SvcProcessorMessages,
+};
 use ironrdp_tls::upgrade as tls_upgrade;
 use ironrdp_tokio::reqwest::ReqwestNetworkClient;
 use ironrdp_tokio::{
@@ -451,11 +453,84 @@ fn attach_audio(
     let state = RdpsndDvcState::new(Box::new(playback.clone())).with_clock(audio::clock());
     let lossy = state.clone();
     connector.attach_static_channel(Rdpsnd::new(Box::new(playback)).with_clock(audio::clock()));
-    connector.attach_static_channel(Rdpdr::new(Box::new(NoopRdpdrBackend), client_name));
+    connector.attach_static_channel(TolerantRdpdr::new(client_name));
     drdynvc
         .with_dynamic_channel_factory(DVC_CHANNEL_NAME, move || state.channel())
         .with_dynamic_channel_factory(LOSSY_DVC_CHANNEL_NAME, move || lossy.lossy_channel())
 }
+
+/// RDPDR is required for Windows to create the remote audio device, even though
+/// this client does not redirect any drives, printers, or smart cards.
+///
+/// A few RDP servers send a `Client ID Confirm` with a different ID or repeat
+/// the server capability request during the audio-device handshake. IronRDP
+/// treats those server quirks as fatal channel errors. There is no device state
+/// to recover for the empty backend, so consume only those two errors and keep
+/// the desktop and audio channels alive. Every other RDPDR error is still
+/// propagated to the session loop.
+#[derive(Debug)]
+struct TolerantRdpdr {
+    inner: Rdpdr,
+    logged_client_id_mismatch: bool,
+    logged_duplicate_capability: bool,
+}
+
+const RDPDR_UNEXPECTED_CLIENT_ID: &str =
+    "received RDPDR client ID confirm for an unexpected client ID";
+const RDPDR_DUPLICATE_SERVER_CAPABILITY: &str =
+    "received duplicate RDPDR server capability request";
+
+impl TolerantRdpdr {
+    fn new(client_name: String) -> Self {
+        Self {
+            inner: Rdpdr::new(Box::new(NoopRdpdrBackend), client_name),
+            logged_client_id_mismatch: false,
+            logged_duplicate_capability: false,
+        }
+    }
+}
+
+ironrdp_core::impl_as_any!(TolerantRdpdr);
+
+impl SvcProcessor for TolerantRdpdr {
+    fn channel_name(&self) -> ChannelName {
+        Rdpdr::NAME
+    }
+
+    fn compression_condition(&self) -> CompressionCondition {
+        CompressionCondition::WhenRdpDataIsCompressed
+    }
+
+    fn process(&mut self, payload: &[u8]) -> PduResult<Vec<SvcMessage>> {
+        match self.inner.process(payload) {
+            Err(error) if error.to_string().contains(RDPDR_UNEXPECTED_CLIENT_ID) => {
+                if !self.logged_client_id_mismatch {
+                    log::warn!(
+                        "RDPDR server confirmed an unexpected client ID; continuing without device redirection"
+                    );
+                    self.logged_client_id_mismatch = true;
+                }
+                Ok(Vec::new())
+            }
+            Err(error)
+                if error
+                    .to_string()
+                    .contains(RDPDR_DUPLICATE_SERVER_CAPABILITY) =>
+            {
+                if !self.logged_duplicate_capability {
+                    log::warn!(
+                        "RDPDR server repeated its capability request; continuing with the existing negotiation"
+                    );
+                    self.logged_duplicate_capability = true;
+                }
+                Ok(Vec::new())
+            }
+            result => result,
+        }
+    }
+}
+
+impl SvcClientProcessor for TolerantRdpdr {}
 
 /// 报给服务器的客户端名：主机配置的名字，没起名就用应用名。
 fn client_name(host: &Host) -> String {
@@ -551,16 +626,14 @@ fn connector_config(
     };
 
     let client_name = client_name(host);
+    let login = normalize_rdp_login(host.user.as_ref(), &settings.domain);
 
     ironrdp_connector::Config {
         credentials: Credentials::UsernamePassword {
-            username: host.user.to_string(),
+            username: login.username,
             password: host.password.to_string(),
         },
-        domain: match settings.domain.trim() {
-            "" => None,
-            domain => Some(domain.to_owned()),
-        },
+        domain: login.domain,
         enable_tls: settings.security.enable_tls(),
         enable_credssp: settings.security.enable_credssp(),
         enable_standard_rdp_security: false,
@@ -618,6 +691,35 @@ fn connector_config(
     }
 }
 
+/// 把主机表单里的 RDP 登录名整理成 IronRDP 能无歧义解释的一对值。
+///
+/// `ironrdp-connector` 会在显式域存在时调用 `sspi::Username::new`，这会把
+/// 用户名当作**未限定**的账号来组合成 `DOMAIN\user`。因此已经带限定符的
+/// 登录名必须保留原样并清空独立域字段，否则 `DOMAIN\user` 会被判作混合格式，
+/// `user@example.com` 则会被误解成 `DOMAIN\user@example.com`。
+#[derive(Debug, PartialEq, Eq)]
+struct RdpLogin {
+    username: String,
+    domain: Option<String>,
+}
+
+fn normalize_rdp_login(username: &str, domain: &str) -> RdpLogin {
+    let username = username.trim();
+    let domain = domain.trim();
+
+    if username.contains(['\\', '@']) {
+        return RdpLogin {
+            username: username.to_owned(),
+            domain: None,
+        };
+    }
+
+    RdpLogin {
+        username: username.to_owned(),
+        domain: (!domain.is_empty()).then(|| domain.to_owned()),
+    }
+}
+
 /// 报到 `TS_UD_CS_CORE` 里的客户端平台，按编译目标来。
 fn platform() -> MajorPlatformType {
     if cfg!(windows) {
@@ -637,6 +739,20 @@ fn platform() -> MajorPlatformType {
 fn connect_error(error: ConnectorError) -> anyhow::Error {
     match error.kind() {
         ConnectorErrorKind::AccessDenied => anyhow!("{}", t!("rdp.access_denied")),
+        // Windows uses STATUS_LOGON_FAILURE for both invalid credentials and a
+        // local/domain account that is not allowed to log on through RDP.  Keep
+        // the protocol status in logs, but give the user the checks that can
+        // actually resolve this failure instead of exposing only IronRDP's
+        // nested `InvalidToken` wording.
+        ConnectorErrorKind::Credssp(sspi_error)
+            if sspi_error.nstatus == Some(sspi::credssp::NStatusCode::LOGON_FAILURE) =>
+        {
+            log::warn!(
+                "RDP CredSSP logon rejected by the server: {}",
+                error.report()
+            );
+            anyhow!("{}", t!("rdp.auth_logon_failure"))
+        }
         ConnectorErrorKind::Credssp(_) => {
             anyhow!("{}", t!("rdp.auth_failed", detail => error.report()))
         }

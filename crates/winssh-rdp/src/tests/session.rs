@@ -1,4 +1,3 @@
-
 #[path = "gfx.rs"]
 mod gfx;
 #[path = "session/live.rs"]
@@ -15,6 +14,11 @@ use ironrdp_pdu::fast_path::{
 use ironrdp_pdu::pointer::{ColorPointerAttribute, Point16};
 use ironrdp_pdu::rdp::headers::{CompressionFlags, ShareControlPdu, ShareDataPdu};
 use ironrdp_pdu::surface_commands::{FrameAction, FrameMarkerPdu, SurfaceCommand};
+use ironrdp_rdpdr::pdu::RdpdrPdu;
+use ironrdp_rdpdr::pdu::efs::{
+    Capabilities, CoreCapability, CoreCapabilityKind, VERSION_MINOR_12, VersionAndIdPdu,
+    VersionAndIdPduKind,
+};
 
 const INITIAL_SHARE_ID: u32 = 0x10000;
 
@@ -425,7 +429,86 @@ fn audio_channels_bring_the_device_redirection_channel_along() {
     // 事故："远程桌面没有声音"。Windows 是经 RDPDR 给会话建"远程音频"设备
     // 的：只报 rdpsnd 不报 rdpdr，服务器不开 AUDIO_PLAYBACK_DVC、也不在静态
     // 通道上发格式表，三条声音通道一个字节都收不到。这条断言掉了就是它回来了。
-    assert!(connector.static_channels.get_by_type::<Rdpdr>().is_some());
+    assert!(
+        connector
+            .static_channels
+            .get_by_channel_name(&Rdpdr::NAME)
+            .is_some()
+    );
+}
+
+fn encoded_rdpdr_server_announce(client_id: u32) -> Vec<u8> {
+    encode_vec(&RdpdrPdu::VersionAndIdPdu(VersionAndIdPdu {
+        version_major: 1,
+        version_minor: VERSION_MINOR_12,
+        client_id,
+        kind: VersionAndIdPduKind::ServerAnnounceRequest,
+    }))
+    .expect("encode RDPDR server announce")
+}
+
+fn encoded_rdpdr_client_id_confirm(client_id: u32) -> Vec<u8> {
+    encode_vec(&RdpdrPdu::VersionAndIdPdu(VersionAndIdPdu {
+        version_major: 1,
+        version_minor: VERSION_MINOR_12,
+        client_id,
+        kind: VersionAndIdPduKind::ServerClientIdConfirm,
+    }))
+    .expect("encode RDPDR client ID confirm")
+}
+
+fn encoded_rdpdr_server_capability() -> Vec<u8> {
+    encode_vec(&RdpdrPdu::CoreCapability(CoreCapability {
+        capabilities: Capabilities::new().clone_inner(),
+        kind: CoreCapabilityKind::ServerCoreCapabilityRequest,
+    }))
+    .expect("encode RDPDR server capability request")
+}
+
+#[test]
+fn rdpdr_client_id_mismatch_does_not_disconnect_the_desktop_session() {
+    let mut rdpdr = TolerantRdpdr::new("test".into());
+    rdpdr
+        .process(&encoded_rdpdr_server_announce(0x1234))
+        .expect("process RDPDR server announce");
+
+    // Some Windows RDP servers confirm a different ID while bringing up the
+    // remote audio device. The empty RDPDR backend has no state to recover.
+    assert!(
+        rdpdr
+            .process(&encoded_rdpdr_client_id_confirm(0x5678))
+            .expect("ignore the known RDPDR client ID mismatch")
+            .is_empty()
+    );
+}
+
+#[test]
+fn rdpdr_duplicate_server_capability_does_not_disconnect_the_desktop_session() {
+    let mut rdpdr = TolerantRdpdr::new("test".into());
+    let capability = encoded_rdpdr_server_capability();
+    assert_eq!(
+        rdpdr
+            .process(&capability)
+            .expect("process the first RDPDR server capability request")
+            .len(),
+        1
+    );
+
+    // The first response was already sent. A repeated request is a harmless
+    // server-side retransmission for this empty device-redirection backend.
+    assert!(
+        rdpdr
+            .process(&capability)
+            .expect("ignore the duplicate RDPDR server capability request")
+            .is_empty()
+    );
+}
+
+#[test]
+fn rdpdr_unrelated_protocol_errors_still_disconnect_the_channel() {
+    let mut rdpdr = TolerantRdpdr::new("test".into());
+
+    assert!(rdpdr.process(&[]).is_err());
 }
 
 /// 主机没起名时报应用名，不报空串（空的客户端名在服务器的会话列表里是一行空白）。
@@ -439,4 +522,73 @@ fn client_name_falls_back_to_the_application_name() {
         ..named
     };
     assert_eq!(client_name(&unnamed), "WinSSH-Pro");
+}
+
+#[test]
+fn local_rdp_login_leaves_the_domain_empty() {
+    assert_eq!(
+        normalize_rdp_login("  Administrator  ", "  "),
+        RdpLogin {
+            username: "Administrator".into(),
+            domain: None,
+        }
+    );
+}
+
+#[test]
+fn qualified_down_level_rdp_login_is_not_requalified() {
+    // A DOMAIN\\user value must reach SSPI as one qualified username. Supplying
+    // the separate domain as well makes `Username::new` reject the mixed format.
+    assert_eq!(
+        normalize_rdp_login("DOMAIN\\user", "OTHER"),
+        RdpLogin {
+            username: "DOMAIN\\user".into(),
+            domain: None,
+        }
+    );
+}
+
+#[test]
+fn upn_rdp_login_is_not_converted_to_a_down_level_name() {
+    // `user@example.com` is a UPN. Passing a separate domain would turn it into
+    // `DOMAIN\\user@example.com`, which is a different Windows account name.
+    assert_eq!(
+        normalize_rdp_login("user@example.com", "DOMAIN"),
+        RdpLogin {
+            username: "user@example.com".into(),
+            domain: None,
+        }
+    );
+}
+
+#[test]
+fn bare_rdp_login_uses_the_explicit_domain() {
+    assert_eq!(
+        normalize_rdp_login("user", "  DOMAIN  "),
+        RdpLogin {
+            username: "user".into(),
+            domain: Some("DOMAIN".into()),
+        }
+    );
+}
+
+#[test]
+fn credssp_logon_failure_is_classified_as_a_user_actionable_error() {
+    let error = ConnectorError::new(
+        "CredSSP",
+        ConnectorErrorKind::Credssp(sspi::Error::new_with_nstatus(
+            sspi::ErrorKind::InvalidToken,
+            "CredSSP server returned an error status",
+            sspi::credssp::NStatusCode::LOGON_FAILURE,
+        )),
+    );
+
+    let message = connect_error(error).to_string();
+
+    // STATUS_LOGON_FAILURE is the server's generic bad-credentials/account-policy
+    // response.  The UI should tell the user what to check instead of exposing
+    // only the nested SSPI parser error.
+    assert!(message.contains("RDP"));
+    assert!(message.contains("username"));
+    assert!(message.contains("password"));
 }

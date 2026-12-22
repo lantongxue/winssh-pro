@@ -2121,6 +2121,9 @@ rdp.access_denied:
 rdp.auth_failed:
   en: "RDP authentication failed: %{detail}"
   zh-CN: RDP 认证失败：%{detail}
+rdp.auth_logon_failure:
+  en: "The RDP server rejected the logon. Check the username, password and Windows domain. Leave the domain empty for a local account, and make sure the account is allowed to sign in through Remote Desktop."
+  zh-CN: "RDP 服务器拒绝了登录。请检查用户名、密码和 Windows 域；本地账号请将域留空，并确认该账号被允许通过远程桌面登录。"
 rdp.negotiation_failed:
   en: "RDP negotiation failed: %{detail}"
   zh-CN: RDP 协商失败：%{detail}
