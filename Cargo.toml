@@ -805,3 +805,6 @@ gpui_platform_linux = { path = "vendor/gpui_platform_linux" }
 # 这个，而不是逻辑本身。
 [profile.dev.package."*"]
 opt-level = 3
+
+[profile.dev]
+debug = "line-tables-only" # 或者直接 debug = false
