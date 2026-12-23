@@ -50,7 +50,8 @@ VERSION="$(sed -n 's/^version = "\([^"]*\)".*/\1/p' Cargo.toml | head -n1)"
 plutil -replace CFBundleShortVersionString -string "${VERSION}" "${CONTENTS_DIR}/Info.plist"
 plutil -replace CFBundleVersion -string "${VERSION}" "${CONTENTS_DIR}/Info.plist"
 
-# 3. 拷贝图标
+# 3. 拷贝图标。app-icon.icns 的主体按 macOS Dock 的安全区制作，
+#    保持 1024x1024 画布并在四周留透明边距，避免视觉尺寸大于同栏应用。
 cp assets/app-icon.icns "${RESOURCES_DIR}/app-icon.icns"
 
 echo "✅ Successfully built ${APP_NAME}.app with application icon!"
