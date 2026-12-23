@@ -32,5 +32,6 @@ pub(crate) use session_status::{format_rate, fps_cell, latency_color, link_stats
 // （见 [`session_info`]）。
 #[cfg(test)]
 pub(crate) use session_info::{
-    DUPLICATE_PROBE, RECONNECT_PROBE, SCHEME_PROBE, SFTP_PROBE, SPLIT_GROUP_PROBE,
+    DIRECTORY_PROBE, DUPLICATE_PROBE, RECONNECT_PROBE, SCHEME_PROBE, SFTP_PROBE,
+    SPLIT_GROUP_PROBE,
 };

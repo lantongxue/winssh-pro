@@ -207,6 +207,12 @@ session_info.copy_address_tooltip:
 session_info.address_copied:
   en: Host address copied
   zh-CN: 已复制主机地址
+session_info.copy_directory_tooltip:
+  en: Click to copy current path
+  zh-CN: 点击复制当前路径
+session_info.directory_copied:
+  en: Current path copied
+  zh-CN: 已复制当前路径
 session_info.tunnels:
   en: Tunnels
   zh-CN: 端口转发

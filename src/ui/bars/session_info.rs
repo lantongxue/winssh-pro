@@ -71,6 +71,10 @@ pub(crate) const DUPLICATE_PROBE: &str = "session-info-duplicate";
 /// 命令块模式切换按钮的测试探针名。理由同 [`RECONNECT_PROBE`]。
 pub(crate) const BLOCK_MODE_PROBE: &str = "session-info-block-mode";
 
+/// 当前目录的测试探针名。路径点击复制的用例在标签页那一层，理由同
+/// [`RECONNECT_PROBE`]。
+pub(crate) const DIRECTORY_PROBE: &str = "session-info-directory";
+
 type Handler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
 /// 点开「会话组」下拉时现建菜单内容，避免在渲染时缓存过期的分组列表。
@@ -510,6 +514,8 @@ impl RenderOnce for SessionInfoBar {
         let duplicate = self.render_duplicate(cx);
         let reconnect = self.render_reconnect(cx);
         let scheme = self.render_scheme(cx);
+        let directory_for_copy = self.directory.clone();
+        let directory_is_known = directory_for_copy.as_ref() != "—";
 
         h_flex()
             .flex_shrink_0()
@@ -568,10 +574,32 @@ impl RenderOnce for SessionInfoBar {
                     .child(
                         // 目录是这里唯一会变长的东西，所以让它吃掉截断。
                         div()
+                            .id("session-info-directory")
+                            .debug_selector(|| DIRECTORY_PROBE.to_owned())
                             .min_w_0()
                             .truncate()
                             .font_family(cx.theme().mono_font_family.clone())
                             .text_color(palette::sky())
+                            .when(directory_is_known, |this| {
+                                let directory = directory_for_copy.clone();
+                                this.cursor(CursorStyle::PointingHand)
+                                    .hover(|style| style.text_color(cx.theme().foreground))
+                                    .tooltip(move |window, cx| {
+                                        Tooltip::new(SharedString::from(t!(
+                                            "session_info.copy_directory_tooltip"
+                                        )))
+                                        .build(window, cx)
+                                    })
+                                    .on_click(move |_, window, cx| {
+                                        cx.write_to_clipboard(ClipboardItem::new_string(
+                                            directory.to_string(),
+                                        ));
+                                        window.push_notification(
+                                            t!("session_info.directory_copied"),
+                                            cx,
+                                        );
+                                    })
+                            })
                             .child(self.directory),
                     ),
             )

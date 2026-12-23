@@ -3,7 +3,8 @@ use super::*;
 
 use crate::service::HostService;
 use crate::ui::bars::{
-    DUPLICATE_PROBE, RECONNECT_PROBE, SCHEME_PROBE, SFTP_PROBE, SPLIT_GROUP_PROBE,
+    DIRECTORY_PROBE, DUPLICATE_PROBE, RECONNECT_PROBE, SCHEME_PROBE, SFTP_PROBE,
+    SPLIT_GROUP_PROBE,
 };
 
 /// 把这一栏完整画一遍：layout → prepaint → paint 全走完。
@@ -30,6 +31,50 @@ fn the_panel_draws_all_the_way_through(cx: &mut gpui_kit::TestAppContext) {
     // 再画一帧：第一帧和后续帧走的不是同一条路（元素状态、焦点、
     // 上一帧量出来的网格尺寸都只有第二帧才读得到）。
     cx.update(|window, cx| window.draw(cx).clear(cx));
+}
+
+/// 信息栏里的当前目录可以直接复制，复制内容取自终端上报的完整路径。
+#[gpui_kit::test]
+fn clicking_the_current_directory_copies_it_to_the_clipboard(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let (panel, cx) = draw_panel(cx);
+    let pane = panel.read_with(cx, |panel, _| panel.active_pane().expect("活动窗格").clone());
+    let emulator = pane.read_with(cx, |pane, _| {
+        pane.emulator().cloned().expect("空终端应该有模拟器")
+    });
+
+    cx.update(|_, cx| {
+        emulator.update(cx, |emulator, cx| {
+            emulator.write_output(b"\x1b]7;file://host/opt\x07", cx);
+        });
+    });
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+
+    let directory = cx
+        .debug_bounds(DIRECTORY_PROBE)
+        .expect("信息栏上应该显示当前目录");
+    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string("unchanged".to_owned()));
+    cx.simulate_click(directory.center(), gpui_kit::Modifiers::none());
+
+    let copied = cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(copied.as_deref(), Some("/opt"));
+}
+
+/// 没有终端上报目录时显示破折号，点击该占位文本不能覆盖剪贴板。
+#[gpui_kit::test]
+fn clicking_an_unknown_current_directory_does_not_copy(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let (_panel, cx) = draw_panel(cx);
+    let directory = cx
+        .debug_bounds(DIRECTORY_PROBE)
+        .expect("信息栏上应该显示目录占位符");
+    cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string("unchanged".to_owned()));
+    cx.simulate_click(directory.center(), gpui_kit::Modifiers::none());
+
+    let copied = cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(copied.as_deref(), Some("unchanged"));
 }
 
 /// 库里有这台主机时，快捷键路径（`has_history`）能正常挂上且信息栏不再多出按钮。
@@ -494,10 +539,14 @@ fn draw_panel(
 fn dock_harness(
     cx: &mut gpui_kit::TestAppContext,
 ) -> (Entity<Harness>, &mut gpui_kit::VisualTestContext) {
-    use gpui_kit::component::dock::{DockSkin, panel_handle};
+    use gpui_kit::component::{
+        Root,
+        dock::{DockSkin, panel_handle},
+    };
 
     cx.update(gpui_kit::init);
-    let (harness, cx) = cx.add_window_view(|window, cx| {
+    let mut harness_slot = None;
+    let (_root, cx) = cx.add_window_view(|window, cx| {
         let (dock_area, _skin) = DockSkin::dock_area("test-dock", Some(1), window, cx);
         let panel = TerminalPanel::new_detached(dock_area.downgrade(), window, cx);
         dock_area.update(cx, |area, cx| {
@@ -509,10 +558,13 @@ fn dock_harness(
                 cx,
             );
         });
-        Harness { dock_area, panel }
+        let harness = cx.new(|_| Harness { dock_area, panel });
+        harness_slot = Some(harness.clone());
+        // 路径点击会弹通知，测试窗口也要有组件库的 Root 承接通知状态。
+        Root::new(harness, window, cx)
     });
     cx.update(|window, cx| window.draw(cx).clear(cx));
-    (harness, cx)
+    (harness_slot.expect("测试面板刚建出来"), cx)
 }
 
 /// 存活状态翻面了才报，没变就不报。
