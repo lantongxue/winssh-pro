@@ -33,5 +33,5 @@ pub(crate) use session_status::{format_rate, fps_cell, latency_color, link_stats
 #[cfg(test)]
 pub(crate) use session_info::{
     DIRECTORY_PROBE, DUPLICATE_PROBE, RECONNECT_PROBE, SCHEME_PROBE, SFTP_PROBE,
-    SPLIT_GROUP_PROBE,
+    SPLIT_GROUP_PROBE, TIMESTAMPS_PROBE,
 };

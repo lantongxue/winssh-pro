@@ -33,12 +33,12 @@ use gpui_kit::component::{
     ActiveTheme as _, Icon, IconName, Sizable as _, tooltip::Tooltip,
 };
 use gpui_kit::{
-    AnyElement, App, AvailableSpace, BorderStyle, Bounds, Corners, CursorStyle, Edges, Element,
-    ElementId, Entity, Font, FontFeatures, FontStyle, FontWeight, GlobalElementId, Hitbox,
-    HitboxBehavior, Hsla, InspectorElementId, InteractiveElement as _, IntoElement, LayoutId,
-    MouseButton, PaintQuad, Pixels, Point, Rgba, ShapedLine, SharedString, StrikethroughStyle,
-    Style, Styled as _, TextAlign, TextRun, UnderlineStyle, Window, div, fill, outline, point, px,
-    quad, relative, size, transparent_black,
+    AnyElement, App, AvailableSpace, BorderStyle, Bounds, ClipboardItem, Corners, CursorStyle,
+    Edges, Element, ElementId, Entity, Font, FontFeatures, FontStyle, FontWeight, GlobalElementId,
+    Hitbox, HitboxBehavior, Hsla, InspectorElementId, InteractiveElement as _, IntoElement,
+    LayoutId, MouseButton, PaintQuad, Pixels, Point, Rgba, ShapedLine, SharedString,
+    StrikethroughStyle, Style, Styled as _, TextAlign, TextRun, UnderlineStyle, Window, div, fill,
+    outline, point, px, quad, relative, size, transparent_black,
 };
 use gpui_kit::{ParentElement as _, StatefulInteractiveElement as _};
 use rust_i18n::t;
@@ -46,7 +46,7 @@ use rust_i18n::t;
 use crate::{
     terminal::{
         CommandFold, Content, Emulator, GridCell, GridPoint, LinkMatch, SearchState,
-        TerminalBounds, is_default_background,
+        TerminalBounds, VisibleTimestamp, is_default_background, timestamps,
     },
     ui::{
         elements::boxdraw,
@@ -65,6 +65,13 @@ const PADDING_X: Pixels = px(8.);
 /// 启用命令块后的左侧固定留白：`4px` 外边距 + `26px` 折叠导轨槽 + `2px` 字符前呼吸间距。
 /// 折叠、搜索、滚动都不改变终端列数。
 const FOLD_GUTTER: Pixels = px(32.);
+/// 方案 A 极简时间槽最小宽度（左留白 + 状态微点 + `HH:MM:SS` + 右留白）。
+const TIMESTAMP_GUTTER_MIN_WIDTH: Pixels = px(68.);
+/// 方案 A 时间槽内文字与右侧 1px 分隔线的呼吸间距。
+const TIMESTAMP_PAD_RIGHT: Pixels = px(8.);
+/// 方案 A 时间槽内失败 / 运行态圆点直径与文字间距。
+const TIMESTAMP_DOT_SIZE: Pixels = px(4.);
+const TIMESTAMP_DOT_GAP: Pixels = px(4.);
 /// 命令块左右外边距，让块边线与终端左右边沿拉开微弱空隙，不贴死面板边框。
 const BLOCK_MARGIN_X: Pixels = px(4.);
 /// 块内左侧导轨槽宽：容纳居中箭头与竖向导轨，右侧仍留 2px 再进入首列字符。
@@ -305,6 +312,49 @@ pub enum GridBlockAction {
 }
 
 type BlockActionHandler = Rc<dyn Fn(GridBlockAction, &mut Window, &mut App)>;
+type TimestampCopyHandler = Rc<dyn Fn(SharedString, &mut Window, &mut App)>;
+
+/// 方案 A 极简时间槽的表面与语义配色（自动适配任意明暗终端配色方案）。
+#[derive(Clone, Copy)]
+struct TimestampColors {
+    gutter_bg: Hsla,
+    divider: Hsla,
+    text: Hsla,
+    running: Hsla,
+    failed: Hsla,
+    hover_bg: Hsla,
+    beacon: Hsla,
+}
+
+impl TimestampColors {
+    fn from_palette(pal: &AnsiPalette) -> Self {
+        let bg = pal.background();
+        let fg = pal.foreground();
+        if is_light_background(bg) {
+            let teal: Hsla = gpui_kit::rgb(0x158f72).into();
+            Self {
+                gutter_bg: over(fg.opacity(0.028), bg),
+                divider: fg.opacity(0.085),
+                text: fg.opacity(0.54),
+                running: teal,
+                failed: gpui_kit::rgb(0xcd3131).into(),
+                hover_bg: fg.opacity(0.055),
+                beacon: teal.opacity(0.70),
+            }
+        } else {
+            let teal = palette::teal();
+            Self {
+                gutter_bg: over(fg.opacity(0.022), bg),
+                divider: fg.opacity(0.075),
+                text: fg.opacity(0.48),
+                running: teal,
+                failed: gpui_kit::rgb(0xf14c4c).into(),
+                hover_bg: fg.opacity(0.065),
+                beacon: teal.opacity(0.70),
+            }
+        }
+    }
+}
 
 /// 按命令块稳定 `id` 分配的 6 组低刺激语义色。
 /// 相邻命令块（`id` 连续递增）必落不同色相，且滚动、折叠或删旧块都不跳色；
@@ -735,6 +785,12 @@ pub struct GridLayout {
     live_beacon: Option<PaintQuad>,
     /// 本屏可见命令块的交互控件（折叠箭头、可点导轨、折叠胶囊、悬停快捷栏、吸顶条）。
     fold_controls: Vec<AnyElement>,
+    /// 方案 A 极简时间槽的底色、1px 竖线、状态圆点与实时输入标（全部原生 `PaintQuad`）。
+    timestamp_quads: Vec<PaintQuad>,
+    /// 方案 A 时间槽内已排版的 `HH:MM:SS` 文本，直接 `ShapedLine::paint` 绘制。
+    timestamp_lines: Vec<(Point<Pixels>, ShapedLine)>,
+    /// 方案 A 时间槽内可见命令行的悬停详情与点击复制热区。
+    timestamp_controls: Vec<AnyElement>,
 }
 
 /// 光标画成的那一块。
@@ -780,6 +836,8 @@ pub struct TerminalGridElement {
     suppress_sticky: bool,
     /// 网格内命令块交互按钮回调；未接回调时折叠控件回退直接调 `Emulator::toggle_fold`。
     on_block_action: Option<BlockActionHandler>,
+    /// 点击时间戳复制完整时间后的回调（供窗格弹出轻量通知）；未接回调时仅写剪贴板。
+    on_timestamp_copy: Option<TimestampCopyHandler>,
 }
 
 /// 见 [`TerminalGridElement::on_input`]。
@@ -799,6 +857,7 @@ impl TerminalGridElement {
             copied_block: None,
             suppress_sticky: false,
             on_block_action: None,
+            on_timestamp_copy: None,
         }
     }
 
@@ -862,6 +921,15 @@ impl TerminalGridElement {
         self
     }
 
+    /// 点击左侧时间戳或命令块表头时间胶囊时的回调（已格式化为 `YYYY-MM-DD HH:MM:SS`）。
+    pub fn on_timestamp_copy(
+        mut self,
+        handler: impl Fn(SharedString, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_timestamp_copy = Some(Rc::new(handler));
+        self
+    }
+
     fn dispatch_block_action(
         emulator: &Entity<Emulator>,
         handler: &Option<BlockActionHandler>,
@@ -888,7 +956,7 @@ impl TerminalGridElement {
     }
 
     /// 折叠控件独立排版，不参与网格尺寸计算，只为本屏可见命令块创建。
-    /// 绘制与命中顺序：导轨热区 → 折叠箭头 → 折叠胶囊 → 右侧常驻快捷栏 → 顶边吸顶条。
+    /// 绘制与命中顺序：导轨热区 → 折叠箭头 → 折叠胶囊 → 表头时间胶囊 → 右侧常驻快捷栏 → 顶边吸顶条。
     fn prepaint_folds(
         &self,
         bounds: &TerminalBounds,
@@ -898,11 +966,26 @@ impl TerminalGridElement {
         window: &mut Window,
         cx: &mut App,
     ) -> Vec<AnyElement> {
-        let (fold_data, pill_cols, sticky_preview) = {
+        let (
+            fold_data,
+            running_fold,
+            visible_timestamps,
+            show_timestamps,
+            screen_lines,
+            pill_cols,
+            sticky_preview,
+        ) = {
             let emulator = self.emulator.read(cx);
             let content = emulator.content();
             let folds = content.folds.to_vec();
-            if folds.is_empty() {
+            let running_fold = content.running_fold;
+            let show_timestamps = emulator.command_timestamps();
+            let visible_timestamps = if show_timestamps {
+                content.timestamps.clone()
+            } else {
+                Vec::new()
+            };
+            if folds.is_empty() && visible_timestamps.is_empty() {
                 return Vec::new();
             }
             let pill_cols: Vec<Option<usize>> = folds
@@ -924,7 +1007,15 @@ impl TerminalGridElement {
                         .block_command_preview(fold.id)
                         .map(|cmd| (fold, cmd))
                 });
-            (folds, pill_cols, sticky_preview)
+            (
+                folds,
+                running_fold,
+                visible_timestamps,
+                show_timestamps,
+                content.screen_lines,
+                pill_cols,
+                sticky_preview,
+            )
         };
 
         let block_left = block_outer_left(bounds);
@@ -1054,8 +1145,11 @@ impl TerminalGridElement {
             controls.push(arrow);
         }
 
-        // 先为本屏每个可见命令头排版右侧常驻操作栏，并记下左边界供折叠胶囊避让。
+        // 先为本屏每个可见命令头排版右侧常驻操作栏，并记下左边界供时间胶囊与折叠胶囊避让。
         let mut docks: Vec<(u64, usize, Pixels, AnyElement)> = Vec::with_capacity(fold_data.len());
+        let mut block_time_chips: Vec<AnyElement> = Vec::new();
+        let mut placed_ts_ids: Vec<u64> = Vec::new();
+        let ts_colors = TimestampColors::from_palette(palette);
         for fold in &fold_data {
             let Some(row) = fold.arrow_row else {
                 continue;
@@ -1076,7 +1170,107 @@ impl TerminalGridElement {
             let dock_x = (dock_right - measured.width).max(bounds.bounds.origin.x + px(36.));
             let dock_y = inner_top + (inner_h - measured.height) * 0.5;
             dock.prepaint_at(point(dock_x, dock_y), window, cx);
-            docks.push((id, row, dock_x, dock));
+
+            // 命令块模式下不叠双左槽：将时间融合进命令块表头操作栏左侧的紧凑胶囊。
+            let mut left_edge = dock_x;
+            if show_timestamps
+                && let Some(ts) = visible_timestamps
+                    .iter()
+                    .find(|ts| ts.row >= fold.start_row && ts.row < fold.header_end_row)
+            {
+                let chip_h = (inner_h - px(2.)).clamp(px(13.), DOCK_HEIGHT);
+                let mut chip = build_block_timestamp_chip(
+                    ts,
+                    &chrome,
+                    &ts_colors,
+                    chip_h,
+                    &mono_font,
+                    self.on_timestamp_copy.clone(),
+                );
+                let chip_size = chip.layout_as_root(
+                    size(AvailableSpace::MaxContent, AvailableSpace::Definite(chip_h)),
+                    window,
+                    cx,
+                );
+                let chip_x = dock_x - px(6.) - chip_size.width;
+                if chip_x > bounds.bounds.origin.x + px(48.) {
+                    let chip_y = inner_top + (inner_h - chip_size.height) * 0.5;
+                    chip.prepaint_at(point(chip_x, chip_y), window, cx);
+                    left_edge = chip_x;
+                    placed_ts_ids.push(ts.id);
+                    block_time_chips.push(chip);
+                }
+            }
+            docks.push((id, row, left_edge, dock));
+        }
+
+        // 运行中的命令块若处于视口内且开启了时间显示，在表头右端同样放一枚青碧色计时胶囊。
+        if show_timestamps
+            && let Some(running) = running_fold
+            && !running.clipped_top
+            && running.header_end_row > running.start_row
+            && let Some(ts) = visible_timestamps
+                .iter()
+                .find(|ts| ts.row >= running.start_row && ts.row < running.header_end_row)
+        {
+            let chrome = BlockChrome::for_running(palette);
+            let row = running.start_row;
+            let row_top = row_layout.band_top(row) + BLOCK_INSET_Y + px(1.);
+            let row_bottom = row_layout.band_bottom(row) - px(1.);
+            let inner_h = (row_bottom - row_top).max(px(10.));
+            let chip_h = (inner_h - px(2.)).clamp(px(13.), DOCK_HEIGHT);
+            let mut chip = build_block_timestamp_chip(
+                ts,
+                &chrome,
+                &ts_colors,
+                chip_h,
+                &mono_font,
+                self.on_timestamp_copy.clone(),
+            );
+            let chip_size = chip.layout_as_root(
+                size(AvailableSpace::MaxContent, AvailableSpace::Definite(chip_h)),
+                window,
+                cx,
+            );
+            let chip_x = block_right - px(6.) - chip_size.width;
+            if chip_x > bounds.bounds.origin.x + px(48.) {
+                let chip_y = row_top + (inner_h - chip_size.height) * 0.5;
+                chip.prepaint_at(point(chip_x, chip_y), window, cx);
+                placed_ts_ids.push(ts.id);
+                block_time_chips.push(chip);
+            }
+        }
+
+        // 命令块模式下无输出的短命令（如 `btop -lc`、`cd /tmp`）不会生成可折叠区块，
+        // 仍在同行右端补一枚紧凑时间胶囊，避免切换命令块模式后这类命令丢失时间显示。
+        if show_timestamps {
+            let neutral = BlockChrome::for_running(palette);
+            for ts in &visible_timestamps {
+                if ts.row >= screen_lines || placed_ts_ids.contains(&ts.id) {
+                    continue;
+                }
+                let row_y = row_layout.cell_top(ts.row as i32);
+                let chip_h = (bounds.line_height - px(2.)).clamp(px(13.), PILL_HEIGHT);
+                let mut chip = build_block_timestamp_chip(
+                    ts,
+                    &neutral,
+                    &ts_colors,
+                    chip_h,
+                    &mono_font,
+                    self.on_timestamp_copy.clone(),
+                );
+                let chip_size = chip.layout_as_root(
+                    size(AvailableSpace::MaxContent, AvailableSpace::Definite(chip_h)),
+                    window,
+                    cx,
+                );
+                let chip_x = block_right - px(6.) - chip_size.width;
+                if chip_x > bounds.bounds.origin.x + px(48.) {
+                    let chip_y = row_y + (bounds.line_height - chip_size.height) * 0.5;
+                    chip.prepaint_at(point(chip_x, chip_y), window, cx);
+                    block_time_chips.push(chip);
+                }
+            }
         }
 
         // 3. 折叠态行内摘要胶囊（紧跟命令行最后一个非空字符之后，自动避让右侧常驻操作栏）。
@@ -1156,7 +1350,8 @@ impl TerminalGridElement {
             controls.push(pill);
         }
 
-        // 4. 右侧常驻快捷操作栏压在胶囊之上。
+        // 4. 表头时间胶囊与右侧常驻快捷操作栏压在折叠胶囊之上。
+        controls.extend(block_time_chips);
         for (_, _, _, dock) in docks {
             controls.push(dock);
         }
@@ -1845,11 +2040,23 @@ impl Element for TerminalGridElement {
         // 行高取整像素：整数行距让自绘的横线在每一行上厚度一致，也让上下相邻
         // 两格的竖线正好接上。这一条和 tty7 的 `TerminalElement::prepaint` 一致。
         let line_height = px(f32::from(line_height).round()).max(px(1.));
-        let left = if self.emulator.read(cx).block_mode() {
-            FOLD_GUTTER
-        } else {
-            PADDING_X
+        let (block_mode, timestamps_enabled, in_alt_screen) = {
+            let em = self.emulator.read(cx);
+            (em.block_mode(), em.command_timestamps(), em.in_alt_screen())
         };
+        let show_timestamp_gutter = timestamps_enabled && !block_mode && !in_alt_screen;
+        let ts_font_size = timestamp_font_size(font_size);
+        let timestamp_gutter = if show_timestamp_gutter {
+            let ts_digit_w = cx
+                .text_system()
+                .advance(font_id, ts_font_size, '0')
+                .map(|advance| advance.width)
+                .unwrap_or(ts_font_size * 0.6);
+            timestamp_gutter_width(ts_digit_w)
+        } else {
+            px(0.)
+        };
+        let left = left_inset(block_mode, show_timestamp_gutter, timestamp_gutter);
         let available_width = (bounds.size.width - left - PADDING_X).max(cell_width);
         let available_height = (bounds.size.height - PADDING_TOP - PADDING_BOTTOM).max(line_height);
         let cols = (available_width / cell_width).floor().max(1.) as usize;
@@ -1999,8 +2206,43 @@ impl Element for TerminalGridElement {
         );
         let live_beacon =
             Self::prepaint_live_beacon(content, &grid_bounds, &row_layout, folds_enabled);
-        let fold_controls =
-            self.prepaint_folds(&grid_bounds, &row_layout, bounds, &palette, window, cx);
+        let fold_controls = if block_mode {
+            self.prepaint_folds(&grid_bounds, &row_layout, bounds, &palette, window, cx)
+        } else {
+            Vec::new()
+        };
+        let (timestamp_quads, timestamp_lines, timestamp_controls) = if show_timestamp_gutter {
+            let (quads, ts_lines, visible_ts) = {
+                let emulator = self.emulator.read(cx);
+                let content = emulator.content();
+                prepaint_timestamp_gutter_visuals(
+                    content,
+                    &grid_bounds,
+                    &row_layout,
+                    bounds,
+                    timestamp_gutter,
+                    &font,
+                    ts_font_size,
+                    &palette,
+                    window,
+                )
+            };
+            let ts_colors = TimestampColors::from_palette(&palette);
+            let controls = prepaint_timestamp_hit_targets(
+                &visible_ts,
+                &grid_bounds,
+                &row_layout,
+                bounds,
+                timestamp_gutter,
+                &ts_colors,
+                self.on_timestamp_copy.clone(),
+                window,
+                cx,
+            );
+            (quads, ts_lines, controls)
+        } else {
+            (Vec::new(), Vec::new(), Vec::new())
+        };
         GridLayout {
             bounds: grid_bounds,
             row_layout,
@@ -2018,6 +2260,9 @@ impl Element for TerminalGridElement {
             block_highlights,
             live_beacon,
             fold_controls,
+            timestamp_quads,
+            timestamp_lines,
+            timestamp_controls,
         }
     }
 
@@ -2032,6 +2277,21 @@ impl Element for TerminalGridElement {
         cx: &mut App,
     ) {
         let bounds = &layout.bounds;
+
+        // 方案 A 极简时间槽底色、1px 竖线、状态微点与实时输入标：原生四边形，零 flex 成本。
+        for quad in &layout.timestamp_quads {
+            window.paint_quad(quad.clone());
+        }
+        for (origin, line) in &layout.timestamp_lines {
+            let _ = line.paint(
+                *origin,
+                bounds.line_height,
+                TextAlign::Left,
+                None,
+                window,
+                cx,
+            );
+        }
 
         // 先铺命令块的圆角微浮表面与表头底色，再铺 ANSI 单元底色。这样原终端颜色、
         // diff 底色和选区仍然优先，只在默认终端底色上呈现清晰的块级层次。
@@ -2180,6 +2440,9 @@ impl Element for TerminalGridElement {
             window.set_cursor_style(CursorStyle::IBeam, &layout.hitbox);
         }
         for control in &mut layout.fold_controls {
+            control.paint(window, cx);
+        }
+        for control in &mut layout.timestamp_controls {
             control.paint(window, cx);
         }
     }
@@ -2831,6 +3094,376 @@ fn link_runs(
         runs.push(Bounds::new(origin, size(width.ceil(), bounds.line_height)));
     }
     runs
+}
+
+/// 方案 A 极简时间槽字号：随终端字号温和缩放，限定在 10–13px 保证紧凑可读。
+fn timestamp_font_size(terminal_font_size: Pixels) -> Pixels {
+    px((f32::from(terminal_font_size) * 0.85).clamp(10., 13.))
+}
+
+/// 方案 A 极简时间槽宽度：装得下 `4px` 状态微点 + `4px` 间距 + `HH:MM:SS`（8 格）+ 左右留白。
+fn timestamp_gutter_width(ts_digit_width: Pixels) -> Pixels {
+    px((f32::from(ts_digit_width) * 8. + 22.).ceil()).max(TIMESTAMP_GUTTER_MIN_WIDTH)
+}
+
+/// 计算终端网格第 0 列距容器左沿的像素偏移。
+///
+/// - 命令块模式：`FOLD_GUTTER`（32px，时间融合进命令块表头，不叠双左槽）；
+/// - 普通模式且开启执行时间（非备用屏）：`timestamp_gutter + PADDING_X`；
+/// - 其它（关闭执行时间或进入 `btop`/`vim` 备用屏）：`PADDING_X`（8px）。
+fn left_inset(block_mode: bool, show_timestamp_gutter: bool, timestamp_gutter: Pixels) -> Pixels {
+    if block_mode {
+        FOLD_GUTTER
+    } else if show_timestamp_gutter {
+        timestamp_gutter + PADDING_X
+    } else {
+        PADDING_X
+    }
+}
+
+/// 方案 A 左侧时间槽的静态与文字层：底色、1px 竖线、状态点、当前编辑行标与 `HH:MM:SS`。
+#[allow(clippy::too_many_arguments)]
+fn prepaint_timestamp_gutter_visuals(
+    content: &Content,
+    bounds: &TerminalBounds,
+    row_layout: &RowLayout,
+    outer_bounds: Bounds<Pixels>,
+    gutter_width: Pixels,
+    font: &Font,
+    ts_font_size: Pixels,
+    palette: &AnsiPalette,
+    window: &mut Window,
+) -> (
+    Vec<PaintQuad>,
+    Vec<(Point<Pixels>, ShapedLine)>,
+    Vec<VisibleTimestamp>,
+) {
+    let colors = TimestampColors::from_palette(palette);
+    let mut quads = Vec::with_capacity(content.timestamps.len() + 3);
+    let mut lines = Vec::with_capacity(content.timestamps.len());
+
+    // 1. 连续的微暗时间槽底色与右侧 1px 极细分隔竖线。
+    quads.push(fill(
+        Bounds::new(
+            outer_bounds.origin,
+            size(gutter_width, outer_bounds.size.height),
+        ),
+        colors.gutter_bg,
+    ));
+    quads.push(fill(
+        Bounds::new(
+            point(outer_bounds.origin.x + gutter_width - px(1.), outer_bounds.origin.y),
+            size(px(1.), outer_bounds.size.height),
+        ),
+        colors.divider,
+    ));
+
+    // 2. 每条可见命令行的 `HH:MM:SS` 及失败 / 运行中状态微点。
+    let right_edge = outer_bounds.origin.x + gutter_width - TIMESTAMP_PAD_RIGHT;
+    for ts in &content.timestamps {
+        if ts.row >= content.screen_lines {
+            continue;
+        }
+        let text_color = if ts.running {
+            colors.running
+        } else {
+            colors.text
+        };
+        let label = SharedString::from(timestamps::format_hms(ts.started_at_ms));
+        let mut run = build_text_run(&cell_key(text_color), font);
+        run.len = label.len();
+        let shaped = window.text_system().shape_line(
+            label,
+            ts_font_size,
+            std::slice::from_ref(&run),
+            None,
+        );
+        let text_x = (right_edge - shaped.width)
+            .floor()
+            .max(outer_bounds.origin.x + px(4.));
+        let row_y = row_layout.cell_top(ts.row as i32);
+        lines.push((point(text_x, row_y), shaped));
+
+        let dot_color = if ts.running {
+            Some(colors.running)
+        } else if ts.failed() {
+            Some(colors.failed)
+        } else {
+            None
+        };
+        if let Some(color) = dot_color {
+            let dot_x = (text_x - TIMESTAMP_DOT_GAP - TIMESTAMP_DOT_SIZE)
+                .floor()
+                .max(outer_bounds.origin.x + px(3.));
+            let dot_y = row_y + (bounds.line_height - TIMESTAMP_DOT_SIZE) * 0.5;
+            quads.push(
+                fill(
+                    Bounds::new(
+                        point(dot_x, dot_y),
+                        size(TIMESTAMP_DOT_SIZE, TIMESTAMP_DOT_SIZE),
+                    ),
+                    color,
+                )
+                .corner_radii(TIMESTAMP_DOT_SIZE * 0.5),
+            );
+        }
+    }
+
+    // 3. 当前实时编辑行（尚未提交命令的光标行）左侧落一枚克制的青碧色竖标。
+    if let Some(cursor) = content.cursor {
+        let line = cursor.point.line + content.display_offset as i32;
+        if line >= 0 && (line as usize) < content.screen_lines {
+            let row = line as usize;
+            let has_ts = content.timestamps.iter().any(|ts| ts.row == row);
+            if !has_ts {
+                let w = px(2.5);
+                let h = (bounds.line_height - px(8.)).clamp(px(8.), px(11.));
+                let x = right_edge - w;
+                let y = row_layout.cell_top(line) + (bounds.line_height - h) * 0.5;
+                quads.push(
+                    fill(Bounds::new(point(x, y), size(w, h)), colors.beacon).corner_radii(w * 0.5),
+                );
+            }
+        }
+    }
+
+    (quads, lines, content.timestamps.clone())
+}
+
+/// 方案 A 左侧时间槽的轻量交互热区：悬停弹出完整详情卡片，单击复制时间戳且不触发终端选区。
+#[allow(clippy::too_many_arguments)]
+fn prepaint_timestamp_hit_targets(
+    visible_timestamps: &[VisibleTimestamp],
+    bounds: &TerminalBounds,
+    row_layout: &RowLayout,
+    outer_bounds: Bounds<Pixels>,
+    gutter_width: Pixels,
+    colors: &TimestampColors,
+    on_copy: Option<TimestampCopyHandler>,
+    window: &mut Window,
+    cx: &mut App,
+) -> Vec<AnyElement> {
+    if visible_timestamps.is_empty() {
+        return Vec::new();
+    }
+    let hit_w = (gutter_width - px(1.)).max(px(1.));
+    let hover_bg = colors.hover_bg;
+    let mut controls = Vec::with_capacity(visible_timestamps.len());
+    for ts in visible_timestamps {
+        let id = ts.id;
+        let tip_data = ts.clone();
+        let copy_text = SharedString::from(timestamps::format_date_time(ts.started_at_ms));
+        let on_copy = on_copy.clone();
+        let mut hit = div()
+            .id(("terminal-ts-gutter", id))
+            .debug_selector(move || format!("terminal-ts-gutter-{id}"))
+            .w(hit_w)
+            .h(bounds.line_height)
+            .cursor_pointer()
+            .hover(move |this| this.bg(hover_bg))
+            .tooltip(move |window, cx| build_timestamp_tooltip(&tip_data, window, cx))
+            .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                window.prevent_default();
+                cx.stop_propagation();
+            })
+            .on_click(move |_, window, cx| {
+                cx.stop_propagation();
+                cx.write_to_clipboard(ClipboardItem::new_string(copy_text.to_string()));
+                if let Some(handler) = &on_copy {
+                    handler(copy_text.clone(), window, cx);
+                }
+            })
+            .into_any_element();
+        let row_y = row_layout.cell_top(ts.row as i32);
+        hit.prepaint_as_root(
+            point(outer_bounds.origin.x, row_y),
+            size(
+                AvailableSpace::Definite(hit_w),
+                AvailableSpace::Definite(bounds.line_height),
+            ),
+            window,
+            cx,
+        );
+        controls.push(hit);
+    }
+    controls
+}
+
+/// 命令块模式下的融合时间胶囊：摆在块表头快捷操作栏左侧，不额外占左侧宽度。
+fn build_block_timestamp_chip(
+    ts: &VisibleTimestamp,
+    chrome: &BlockChrome,
+    colors: &TimestampColors,
+    chip_h: Pixels,
+    mono_font: &SharedString,
+    on_copy: Option<TimestampCopyHandler>,
+) -> AnyElement {
+    let id = ts.id;
+    let tip_data = ts.clone();
+    let copy_text = SharedString::from(timestamps::format_date_time(ts.started_at_ms));
+    let label = SharedString::from(timestamps::format_hms(ts.started_at_ms));
+    let fg = if ts.running {
+        colors.running
+    } else if ts.failed() {
+        colors.failed
+    } else {
+        chrome.pill_fg
+    };
+    let pill_bg = chrome.pill_bg;
+    let pill_bg_hover = chrome.pill_bg_hover;
+    let pill_border = chrome.pill_border;
+    let pill_border_hover = chrome.pill_border_hover;
+
+    let mut chip = div()
+        .id(("terminal-block-ts", id))
+        .debug_selector(move || format!("terminal-block-ts-{id}"))
+        .occlude()
+        .h(chip_h)
+        .px(px(6.))
+        .flex()
+        .items_center()
+        .gap(px(4.))
+        .rounded(px(4.))
+        .border_1()
+        .border_color(pill_border)
+        .bg(pill_bg)
+        .font_family(mono_font.clone())
+        .text_size(px(10.5))
+        .line_height(px(13.))
+        .text_color(fg)
+        .hover(move |this| this.bg(pill_bg_hover).border_color(pill_border_hover))
+        .cursor_pointer()
+        .tooltip(move |window, cx| build_timestamp_tooltip(&tip_data, window, cx))
+        .on_mouse_down(MouseButton::Left, |_, window, cx| {
+            window.prevent_default();
+            cx.stop_propagation();
+        })
+        .on_click(move |_, window, cx| {
+            cx.stop_propagation();
+            cx.write_to_clipboard(ClipboardItem::new_string(copy_text.to_string()));
+            if let Some(handler) = &on_copy {
+                handler(copy_text.clone(), window, cx);
+            }
+        });
+    if ts.failed() {
+        chip = chip.child(
+            div()
+                .size(TIMESTAMP_DOT_SIZE)
+                .rounded_full()
+                .bg(colors.failed),
+        );
+    } else if ts.running {
+        chip = chip.child(
+            div()
+                .size(TIMESTAMP_DOT_SIZE)
+                .rounded_full()
+                .bg(colors.running),
+        );
+    }
+    chip.child(Icon::new(AppIcon::Clock).with_size(px(10.)).text_color(fg))
+        .child(label)
+        .into_any_element()
+}
+
+/// 悬停时间戳时弹出的详情卡片：命令摘要、完整开始/结束时刻、执行耗时与退出码。
+fn build_timestamp_tooltip(
+    ts: &VisibleTimestamp,
+    window: &mut Window,
+    cx: &mut App,
+) -> gpui_kit::AnyView {
+    let command = ts.command.clone();
+    let started = SharedString::from(timestamps::format_date_time(ts.started_at_ms));
+    let ended = ts
+        .ended_at_ms
+        .map(|ms| SharedString::from(timestamps::format_date_time(ms)));
+    let duration = SharedString::from(timestamps::format_duration(ts.duration_ms));
+    let duration_ms = ts.duration_ms;
+    let running = ts.running;
+    let exit_code = ts.exit_code;
+
+    Tooltip::element(move |_, cx| {
+        let fg = cx.theme().foreground;
+        let muted = cx.theme().muted_foreground;
+        let border = cx.theme().border;
+        let mono = cx.theme().mono_font_family.clone();
+
+        let mut card = div().py_1().px_0p5().text_xs().min_w(px(196.));
+        if !command.is_empty() {
+            card = card.child(
+                div()
+                    .pb_1()
+                    .mb_1()
+                    .border_b_1()
+                    .border_color(border)
+                    .font_family(mono.clone())
+                    .text_color(fg)
+                    .max_w(px(280.))
+                    .truncate()
+                    .child(SharedString::from(format!("$ {command}"))),
+            );
+        }
+
+        let started_line = SharedString::from(t!("command_timestamps.started", time => started));
+        card = card.child(div().font_family(mono.clone()).text_color(fg).child(started_line));
+
+        if let Some(ended) = &ended {
+            let ended_line = SharedString::from(t!("command_timestamps.ended", time => ended));
+            card = card.child(
+                div()
+                    .font_family(mono.clone())
+                    .text_color(muted)
+                    .child(ended_line),
+            );
+        } else if running {
+            card = card.child(
+                div()
+                    .text_color(palette::teal())
+                    .child(SharedString::from(t!("command_timestamps.running"))),
+            );
+        }
+
+        let dur_color = if running {
+            palette::teal()
+        } else if duration_ms >= 3_000 {
+            palette::amber()
+        } else {
+            fg
+        };
+        let dur_line = SharedString::from(t!("command_timestamps.duration", duration => duration));
+        card = card.child(
+            div()
+                .font_family(mono.clone())
+                .text_color(dur_color)
+                .child(dur_line),
+        );
+
+        if let Some(code) = exit_code {
+            let (label, color) = if code == 0 {
+                (
+                    SharedString::from(t!("command_timestamps.exit_code_ok")),
+                    palette::green(),
+                )
+            } else {
+                (
+                    SharedString::from(t!("command_timestamps.exit_code_fail", code => code)),
+                    cx.theme().danger,
+                )
+            };
+            card = card.child(div().text_color(color).child(label));
+        }
+
+        card.child(
+            div()
+                .pt_1()
+                .mt_1()
+                .border_t_1()
+                .border_color(border)
+                .text_size(px(10.5))
+                .text_color(muted)
+                .child(SharedString::from(t!("command_timestamps.click_to_copy"))),
+        )
+    })
+    .build(window, cx)
 }
 
 #[cfg(test)]

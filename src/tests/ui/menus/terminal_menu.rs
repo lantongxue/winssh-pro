@@ -67,6 +67,7 @@ fn disabled_folding_ignores_a_previous_block_hit() {
             Find,
             CopyAll,
             Clear,
+            ToggleCommandTimestamps,
             ToggleBlockMode,
             Close
         ]

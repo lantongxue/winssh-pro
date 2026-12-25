@@ -43,6 +43,8 @@ tokio = { workspace = true }
 futures = { workspace = true }
 # 光标/字体/配色的共享状态与文本用 gpui 的类型。
 gpui-kit = { workspace = true }
+# 终端时间槽按本地时区格式化 `HH:MM:SS` 与完整日期时间。
+chrono = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 anyhow = { workspace = true }

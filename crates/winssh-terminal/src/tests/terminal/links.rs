@@ -40,6 +40,7 @@ fn content(rows: Vec<Vec<GridCell>>, columns: usize) -> Content {
         mode: Default::default(),
         folds: Vec::new(),
         running_fold: None,
+        timestamps: Vec::new(),
     }
 }
 
@@ -164,6 +165,7 @@ fn url_at_follows_wrapline_across_rows() {
         mode: Default::default(),
         folds: Vec::new(),
         running_fold: None,
+        timestamps: Vec::new(),
     };
 
     // 鼠标在第二行 'a' 上（第 0 列）。
@@ -585,6 +587,7 @@ fn link_at_follows_wrapline_for_file_paths() {
         mode: Default::default(),
         folds: Vec::new(),
         running_fold: None,
+        timestamps: Vec::new(),
     };
 
     let m = link_at(&snap, GridPoint { line: 1, column: 2 }, true).unwrap();

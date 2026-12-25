@@ -10,6 +10,7 @@ struct Offline {
     marks: MarkScanner,
     state: CommandState,
     blocks: BlockTracker,
+    timestamps: TimestampTracker,
     cwd: Option<String>,
     recorded: Vec<CommandRun>,
 }
@@ -24,6 +25,7 @@ impl Offline {
             marks: MarkScanner::default(),
             state: CommandState::Idle,
             blocks: BlockTracker::default(),
+            timestamps: TimestampTracker::default(),
             cwd: None,
             recorded: Vec::new(),
         }
@@ -38,6 +40,7 @@ impl Offline {
             &mut self.marks,
             &mut self.state,
             &mut self.blocks,
+            &mut self.timestamps,
             &mut self.recorded,
         );
         if let Some(cwd) = self.marks.take_cwd() {

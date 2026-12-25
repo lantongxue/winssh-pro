@@ -1525,6 +1525,21 @@ impl TerminalPanel {
         }
     }
 
+    /// 活动窗格当前是否开启了命令执行时间显示。
+    pub fn command_timestamps(&self, cx: &App) -> bool {
+        self.active_pane()
+            .is_some_and(|pane| pane.read(cx).command_timestamps())
+    }
+
+    /// 切换活动窗格的命令执行时间显示并把焦点收回到终端。
+    pub fn toggle_command_timestamps(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(pane) = self.active_pane().cloned() {
+            pane.update(cx, |pane, cx| pane.toggle_command_timestamps(cx));
+            self.focus_active(window, cx);
+            cx.notify();
+        }
+    }
+
     /// 往活动窗格里打一行命令并回车。
     fn send_line(&self, cmd: &str, cx: &mut App) {
         let Some(pane) = self.active_pane().cloned() else {
@@ -2965,6 +2980,7 @@ impl Render for TerminalPanel {
         let saved_host = self.hosts.is_some();
         let sftp_open = self.sftp_open;
         let block_mode = self.block_mode(cx);
+        let command_timestamps = self.command_timestamps(cx);
         let terminal = self.render_panes(window, cx);
 
         v_flex()
@@ -3004,6 +3020,10 @@ impl Render for TerminalPanel {
                         Self::build_session_group_menu(panel.clone(), dock_area.clone(), menu, cx)
                     })
                 })
+                .command_timestamps(command_timestamps)
+                .on_command_timestamps(cx.listener(|this, _, window, cx| {
+                    this.toggle_command_timestamps(window, cx);
+                }))
                 .block_mode(block_mode)
                 .on_block_mode(cx.listener(|this, _, window, cx| {
                     this.toggle_block_mode(window, cx);

@@ -4,7 +4,7 @@ use super::*;
 use crate::service::HostService;
 use crate::ui::bars::{
     DIRECTORY_PROBE, DUPLICATE_PROBE, RECONNECT_PROBE, SCHEME_PROBE, SFTP_PROBE,
-    SPLIT_GROUP_PROBE,
+    SPLIT_GROUP_PROBE, TIMESTAMPS_PROBE,
 };
 
 /// 把这一栏完整画一遍：layout → prepaint → paint 全走完。
@@ -821,6 +821,27 @@ fn wsl_gets_file_panel_and_monitor_but_not_the_ssh_only_tunnel() {
     assert!(!Source::Local.has_file_panel());
     assert!(!Source::Local.has_monitor());
     assert!(!Source::Local.over_ssh());
+}
+
+/// 信息栏提供独立的「执行时间」快捷开关，单击即可切换当前活动窗格的左槽显示。
+#[gpui_kit::test]
+fn the_bar_draws_a_command_timestamps_button_and_toggles_active_pane(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let _guard = crate::terminal::timestamps::exclusive_for_test();
+    let (panel, cx) = draw_panel(cx);
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+
+    let btn = cx
+        .debug_bounds(TIMESTAMPS_PROBE)
+        .expect("信息栏上应展示命令执行时间切换按钮");
+    assert!(btn.size.width > px(0.) && btn.size.height > px(0.));
+
+    let before = panel.read_with(cx, |panel, cx| panel.command_timestamps(cx));
+    cx.simulate_click(btn.center(), gpui_kit::Modifiers::none());
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let after = panel.read_with(cx, |panel, cx| panel.command_timestamps(cx));
+    assert_ne!(before, after, "单击信息栏「执行时间」按钮应切换活动窗格开关");
 }
 
 struct Harness {

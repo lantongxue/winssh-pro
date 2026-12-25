@@ -47,6 +47,7 @@ use super::{
     projection::Projection,
     search::SearchState,
     semantic::{Mark, MarkScanner, command_bounds},
+    timestamps::{TimestampTracker, VisibleTimestamp},
 };
 
 use super::shell_integration::should_record;
@@ -315,6 +316,8 @@ pub struct Content {
     pub folds: Vec<CommandFold>,
     /// 当前屏幕上正在执行中的命令块区域（已回车提交、等待下一条提示符）。
     pub running_fold: Option<RunningFold>,
+    /// 当前屏幕上可见的命令执行时间锚点（已换算为投影后的屏幕行号）。
+    pub timestamps: Vec<VisibleTimestamp>,
     pub cursor: Option<Cursor>,
     pub selection: Option<SelectionRange>,
     /// 可见区域相对缓冲底部的偏移，0 表示贴着最新的输出。
@@ -495,6 +498,8 @@ pub struct Emulator {
     command: CommandState,
     /// 命令块模式的状态与已完成区块列表。
     blocks: BlockTracker,
+    /// 命令执行时间追踪器（与命令块并行，未开显示时也在后台轻量记录）。
+    timestamps: TimestampTracker,
     /// 已经认出来、还没被取走的那几条。通常最多一条 —— 界面在事件里当场就取。
     recorded: Vec<CommandRun>,
     /// 终端内搜索。`None` 表示搜索栏没开着，那时下面两个字段也没有意义。
@@ -597,6 +602,7 @@ impl Emulator {
                 marks: MarkScanner::default(),
                 command: CommandState::Idle,
                 blocks: BlockTracker::default(),
+                timestamps: TimestampTracker::default(),
                 recorded: Vec::new(),
                 bounds,
                 content: Content::default(),
@@ -653,6 +659,7 @@ impl Emulator {
                 marks: MarkScanner::default(),
                 command: CommandState::Idle,
                 blocks: BlockTracker::default(),
+                timestamps: TimestampTracker::default(),
                 recorded: Vec::new(),
                 bounds,
                 content: Content::default(),
@@ -712,6 +719,7 @@ impl Emulator {
                 marks: MarkScanner::default(),
                 command: CommandState::Idle,
                 blocks: BlockTracker::default(),
+                timestamps: TimestampTracker::default(),
                 recorded: Vec::new(),
                 bounds,
                 content: Content::default(),
@@ -773,6 +781,7 @@ impl Emulator {
                 marks: MarkScanner::default(),
                 command: CommandState::Idle,
                 blocks: BlockTracker::default(),
+                timestamps: TimestampTracker::default(),
                 recorded: Vec::new(),
                 bounds,
                 content: Content::default(),
@@ -821,6 +830,7 @@ impl Emulator {
                 marks: MarkScanner::default(),
                 command: CommandState::Idle,
                 blocks: BlockTracker::default(),
+                timestamps: TimestampTracker::default(),
                 recorded: Vec::new(),
                 bounds,
                 content: Content::default(),
@@ -895,6 +905,27 @@ impl Emulator {
 
     pub fn block_mode(&self) -> bool {
         self.blocks.enabled
+    }
+
+    /// 切换是否展示命令执行时间（不影响后台持续记录，重新开启可立刻回看历史命令时间）。
+    pub fn set_command_timestamps(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.timestamps.enabled == enabled {
+            return;
+        }
+        self.timestamps.enabled = enabled;
+        self.refresh(cx);
+    }
+
+    pub fn command_timestamps(&self) -> bool {
+        self.timestamps.enabled
+    }
+
+    /// 当前是否正处于备用屏（`btop`、`vim`、`tmux` 等全屏 TUI 程序）。
+    ///
+    /// 供 `TerminalGridElement::prepaint` 在计算左右留白之前实时查询，
+    /// 进入备用屏首帧即可收起时间槽，将完整列宽还给全屏程序。
+    pub fn in_alt_screen(&self) -> bool {
+        self.term.lock().mode().contains(TermMode::ALT_SCREEN)
     }
 
     pub fn folds_enabled(&self) -> bool {
@@ -1018,7 +1049,8 @@ impl Emulator {
             return;
         }
         self.exited = true;
-        // 断开连接时只结算对端明确标记过的命令。
+        // 断开连接时只结算对端明确标记过的命令，同时结束时间槽中的运行态命令。
+        self.timestamps.finish_on_exit();
         if let Some(run) = self.command.finish(None) {
             self.recorded.push(run);
             cx.emit(EmulatorEvent::CommandRecorded);
@@ -1051,15 +1083,19 @@ impl Emulator {
 
         {
             let mut term = self.term.lock();
-            let reflow = self.blocks.enabled
-                && (term.columns() != bounds.num_columns()
-                    || term.history_size()
-                        + term.screen_lines().saturating_sub(bounds.num_lines())
-                        > SCROLL_HISTORY_LINES);
-            let starts = reflow.then(|| self.blocks.logical_starts(&term));
+            let geometry_changed = term.columns() != bounds.num_columns()
+                || term.history_size() + term.screen_lines().saturating_sub(bounds.num_lines())
+                    > SCROLL_HISTORY_LINES;
+            let block_reflow = self.blocks.enabled && geometry_changed;
+            let ts_reflow = self.timestamps.has_records() && geometry_changed;
+            let block_starts = block_reflow.then(|| self.blocks.logical_starts(&term));
+            let ts_starts = ts_reflow.then(|| self.timestamps.logical_starts(&term));
             term.resize(bounds);
-            if let Some(starts) = starts {
+            if let Some(starts) = block_starts {
                 self.blocks.reflow(&term, &starts);
+            }
+            if let Some(starts) = ts_starts {
+                self.timestamps.reflow(&term, &starts);
             }
         }
         match &self.transport {
@@ -1126,6 +1162,7 @@ impl Emulator {
             &mut self.marks,
             &mut self.command,
             &mut self.blocks,
+            &mut self.timestamps,
             &mut self.recorded,
         );
         if let Some(cwd) = self.marks.take_cwd()
@@ -1158,13 +1195,21 @@ impl Emulator {
         self.scroll(Scroll::Bottom, cx);
         let bytes: Cow<'static, [u8]> = bytes.into();
         // 只看提交动作。括号粘贴以 ESC [ 201 ~ 结束，粘贴正文里的换行不算回车。
-        if self.blocks.enabled && !bytes.is_empty() {
-            let submit = matches!(bytes.last(), Some(b'\r' | b'\n'));
-            self.blocks.input(&self.term.lock(), submit, || {
-                self.cwd
-                    .clone()
-                    .or_else(|| super::cwd::parse_title_directory(self.title.as_deref()?))
-            });
+        if !bytes.is_empty() {
+            let term = self.term.lock();
+            if self.blocks.enabled {
+                let submit = matches!(bytes.last(), Some(b'\r' | b'\n'));
+                self.blocks.input(&term, submit, || {
+                    self.cwd
+                        .clone()
+                        .or_else(|| super::cwd::parse_title_directory(self.title.as_deref()?))
+                });
+            }
+            let started = self.timestamps.on_input(&term, &bytes);
+            drop(term);
+            if started {
+                self.refresh(cx);
+            }
         }
         match &self.transport {
             Transport::Pty(pty) => pty.notify(bytes),
@@ -1909,6 +1954,7 @@ impl Emulator {
         term.scroll_display(Scroll::Bottom);
         drop(term);
         self.blocks.clear();
+        self.timestamps.clear();
         self.refresh(cx);
     }
 
@@ -2098,6 +2144,8 @@ impl Emulator {
         self.blocks
             .visible(&term, &view, self.search.is_some(), &mut folds);
         let running_fold = self.blocks.running(&term, &view, self.search.is_some());
+        let mut timestamps = std::mem::take(&mut self.content.timestamps);
+        self.timestamps.visible(&term, &view, &mut timestamps);
         if view.is_identity() {
             cells.reserve(content.display_iter.size_hint().0);
             cells.extend(content.display_iter.map(|cell| GridCell {
@@ -2126,6 +2174,7 @@ impl Emulator {
             cells,
             folds,
             running_fold,
+            timestamps,
             cursor: cursor(content.cursor, content.mode).and_then(|mut c| {
                 c.point = project(c.point)?;
                 Some(c)
@@ -2215,7 +2264,8 @@ fn last_lines(text: &str, count: usize) -> String {
     lines[end.saturating_sub(count)..end].join("\n")
 }
 
-/// 屏幕和 OSC 历史解析器共用原始字节。折叠只读取解析完成的主屏网格。
+/// 屏幕和 OSC 历史解析器共用原始字节。折叠与命令时间只读取解析完成的主屏网格。
+#[allow(clippy::too_many_arguments)]
 fn feed(
     bytes: &[u8],
     term: &FairMutex<Term<EventProxy>>,
@@ -2223,6 +2273,7 @@ fn feed(
     marks: &mut MarkScanner,
     state: &mut CommandState,
     tracker: &mut BlockTracker,
+    timestamps: &mut TimestampTracker,
     recorded: &mut Vec<CommandRun>,
 ) -> bool {
     let mut term = term.lock();
@@ -2232,7 +2283,8 @@ fn feed(
     // 若单批输出连余量都打满，就按实际留存的网格重建，避免旧锚点隐藏无关内容。
     const RESERVE: usize = 512;
     while !rest.is_empty() {
-        let tracking = tracker.enabled && !term.mode().contains(TermMode::ALT_SCREEN);
+        let on_main = !term.mode().contains(TermMode::ALT_SCREEN);
+        let tracking = on_main && (tracker.enabled || timestamps.has_records());
         let limit = if tracking {
             // 普通 LF 最多每字节滚动一行，分段避免高速输出反复触发全量重建。
             term.grid_mut()
@@ -2247,25 +2299,59 @@ fn feed(
         debug_assert!(consumed > 0, "OSC 扫描器没有前进");
         let (head, tail) = rest.split_at(if consumed == 0 { rest.len() } else { consumed });
         parser.advance(&mut *term, head);
-        if tracker.enabled && !term.mode().contains(TermMode::ALT_SCREEN) {
+        if !term.mode().contains(TermMode::ALT_SCREEN) {
             let evicted = term.history_size().saturating_sub(SCROLL_HISTORY_LINES);
-            term.grid_mut().update_history(SCROLL_HISTORY_LINES);
-            if marks.reset() || evicted >= RESERVE {
-                tracker.clear();
-            } else {
-                tracker.evict(evicted as i32);
+            if tracking {
+                term.grid_mut().update_history(SCROLL_HISTORY_LINES);
+            }
+            if tracker.enabled {
+                if marks.reset() || evicted >= RESERVE {
+                    tracker.clear();
+                } else {
+                    tracker.evict(evicted as i32);
+                }
+            }
+            if timestamps.has_records() {
+                if marks.reset() || evicted >= RESERVE {
+                    timestamps.clear();
+                } else {
+                    timestamps.evict(evicted as i32);
+                }
             }
         }
         if !term.mode().contains(TermMode::ALT_SCREEN)
             && let Some(mark) = mark
-            && let Some(run) = state.apply(mark, &term)
         {
-            recorded.push(run);
+            match state.apply(mark, &term) {
+                MarkOutcome::Started { command, start_row } => {
+                    timestamps.on_osc133_start(&term, start_row, &command);
+                }
+                MarkOutcome::Finished(run) => {
+                    timestamps.on_osc133_end(run.exit_code);
+                    recorded.push(run);
+                }
+                MarkOutcome::PromptStart => {
+                    timestamps.on_osc133_end(None);
+                }
+                MarkOutcome::EndedWithoutCommand(code) => {
+                    timestamps.on_osc133_end(code);
+                }
+                MarkOutcome::None => {}
+            }
         }
         rest = tail;
     }
     tracker.sync(&term);
+    timestamps.sync(&term);
     recorded.len() != before
+}
+
+enum MarkOutcome {
+    None,
+    Started { command: String, start_row: i32 },
+    Finished(CommandRun),
+    PromptStart,
+    EndedWithoutCommand(Option<i32>),
 }
 
 /// 持久命令历史只接受 Shell 自己发出的语义标记，不使用本地折叠的推断结果。
@@ -2283,23 +2369,37 @@ impl CommandState {
         Some(CommandRun { command, exit_code })
     }
 
-    fn apply(&mut self, mark: Mark, term: &Term<EventProxy>) -> Option<CommandRun> {
+    fn apply(&mut self, mark: Mark, term: &Term<EventProxy>) -> MarkOutcome {
         match mark {
-            Mark::PromptStart => return self.finish(None),
-            Mark::CommandEnd(code) => return self.finish(code),
+            Mark::PromptStart => match self.finish(None) {
+                Some(run) => MarkOutcome::Finished(run),
+                None => MarkOutcome::PromptStart,
+            },
+            Mark::CommandEnd(code) => match self.finish(code) {
+                Some(run) => MarkOutcome::Finished(run),
+                None => MarkOutcome::EndedWithoutCommand(code),
+            },
             Mark::PromptEnd => {
                 *self = Self::Prompt {
                     column: term.grid().cursor.point.column.0,
                 };
+                MarkOutcome::None
             }
             Mark::CommandStart => {
                 if let Self::Prompt { column } = *self {
-                    *self = read_command(term, column)
-                        .map_or(Self::Idle, |command| Self::Running { command });
+                    match read_command(term, column) {
+                        Some((command, start_row)) => {
+                            *self = Self::Running {
+                                command: command.clone(),
+                            };
+                            return MarkOutcome::Started { command, start_row };
+                        }
+                        None => *self = Self::Idle,
+                    }
                 }
+                MarkOutcome::None
             }
         }
-        None
     }
 }
 
@@ -2433,8 +2533,8 @@ impl<T: tty::EventedPty> tty::EventedPty for TapPty<T> {
     }
 }
 
-/// 从屏幕上把命令文本刮下来。范围怎么圈的见 [`command_bounds`]。
-fn read_command(term: &Term<EventProxy>, prompt_column: usize) -> Option<String> {
+/// 从屏幕上把命令文本连同逻辑起始行一起刮下来。范围怎么圈的见 [`command_bounds`]。
+fn read_command(term: &Term<EventProxy>, prompt_column: usize) -> Option<(String, i32)> {
     let last_column = term.last_column().0;
     let topmost_line = term.topmost_line().0;
     let cursor = term.grid().cursor.point;
@@ -2459,7 +2559,8 @@ fn read_command(term: &Term<EventProxy>, prompt_column: usize) -> Option<String>
         AlacPoint::new(Line(bounds.end_line), Column(bounds.end_column)),
     );
     let text = text.trim();
-    should_record(text).then(|| text.to_owned())
+    let start_row = term.history_size() as i32 + bounds.start_line;
+    should_record(text).then(|| (text.to_owned(), start_row))
 }
 
 /// 只带 Shift 的修饰键组合。别的组合（Ctrl、Alt、Command）要么已经被

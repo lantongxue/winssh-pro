@@ -75,6 +75,9 @@ pub(crate) const BLOCK_MODE_PROBE: &str = "session-info-block-mode";
 /// [`RECONNECT_PROBE`]。
 pub(crate) const DIRECTORY_PROBE: &str = "session-info-directory";
 
+/// 命令执行时间切换按钮的测试探针名。理由同 [`RECONNECT_PROBE`]。
+pub(crate) const TIMESTAMPS_PROBE: &str = "session-info-timestamps";
+
 type Handler = Box<dyn Fn(&ClickEvent, &mut Window, &mut App)>;
 
 /// 点开「会话组」下拉时现建菜单内容，避免在渲染时缓存过期的分组列表。
@@ -107,6 +110,8 @@ pub struct SessionInfoBar {
     sftp_active: bool,
     block_mode: bool,
     on_block_mode: Option<Handler>,
+    command_timestamps: bool,
+    on_command_timestamps: Option<Handler>,
     group_menu: Option<GroupMenuBuilder>,
 }
 
@@ -135,6 +140,8 @@ impl SessionInfoBar {
             sftp_active: false,
             block_mode: false,
             on_block_mode: None,
+            command_timestamps: false,
+            on_command_timestamps: None,
             group_menu: None,
         }
     }
@@ -216,6 +223,21 @@ impl SessionInfoBar {
         handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.on_block_mode = Some(Box::new(handler));
+        self
+    }
+
+    /// 命令执行时间左槽是否开启。
+    pub fn command_timestamps(mut self, active: bool) -> Self {
+        self.command_timestamps = active;
+        self
+    }
+
+    /// 切换命令执行时间显示。没接回调就不画。
+    pub fn on_command_timestamps(
+        mut self,
+        handler: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        self.on_command_timestamps = Some(Box::new(handler));
         self
     }
 
@@ -350,6 +372,45 @@ impl SessionInfoBar {
                 }))
             })
             .into_any_element()
+    }
+
+    /// 命令执行时间那一颗。开启时以青碧色浅底与描边点亮，与命令块 / SFTP 同一套反馈。
+    fn render_command_timestamps(&mut self, cx: &App) -> Option<AnyElement> {
+        let handler = self.on_command_timestamps.take()?;
+        let tone = palette::teal();
+        let mut btn = Button::new("session-info-timestamps")
+            .xsmall()
+            .icon(
+                Icon::new(AppIcon::Clock)
+                    .with_size(ICON_SIZE)
+                    .text_color(if self.command_timestamps {
+                        tone
+                    } else {
+                        palette::idle(cx)
+                    }),
+            )
+            .label(t!("session_info.timestamps"))
+            .tooltip(if self.command_timestamps {
+                t!("session_info.timestamps_hide")
+            } else {
+                t!("session_info.timestamps_show")
+            })
+            .debug_selector(|| TIMESTAMPS_PROBE.to_owned())
+            .on_click(handler);
+        btn = if self.command_timestamps {
+            btn.custom(
+                ButtonCustomVariant::new(cx)
+                    .color(tone.opacity(0.15))
+                    .foreground(tone)
+                    .hover(tone.opacity(0.22))
+                    .active(tone.opacity(0.28)),
+            )
+            .border_1()
+            .border_color(tone.opacity(0.4))
+        } else {
+            btn.ghost()
+        };
+        Some(btn.into_any_element())
     }
 
     /// 命令块模式那一颗。开启时以天蓝色浅底与描边点亮，与分屏 / SFTP 按钮同一套反馈。
@@ -508,6 +569,7 @@ impl RenderOnce for SessionInfoBar {
         // 先把右半边那几组画出来：下面那条链会一段段把 `self` 拆开搬进元素里，
         // 到右半边的时候就借不到 `&self` 了。
         let group_menu = self.render_group_menu(cx);
+        let command_timestamps = self.render_command_timestamps(cx);
         let block_mode = self.render_block_mode(cx);
         let split_group = self.render_split_group(cx);
         let sftp = self.render_sftp(cx);
@@ -609,6 +671,7 @@ impl RenderOnce for SessionInfoBar {
                     .items_center()
                     .gap_1()
                     .children(group_menu)
+                    .children(command_timestamps)
                     .children(block_mode)
                     .child(split_group)
                     .children(sftp)

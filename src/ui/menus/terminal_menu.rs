@@ -63,6 +63,8 @@ pub enum TerminalAction {
     Clear,
     /// 切换命令块模式。
     ToggleBlockMode,
+    /// 切换命令执行时间左槽显示。
+    ToggleCommandTimestamps,
     /// 右键命中的命令块，折叠状态决定菜单显示“展开”还是“折叠”。
     ToggleFold {
         id: u64,
@@ -96,6 +98,7 @@ impl TerminalAction {
             Self::Find,
             Self::CopyAll,
             Self::Clear,
+            Self::ToggleCommandTimestamps,
             Self::ToggleBlockMode,
         ]
         .into_iter()
@@ -113,6 +116,7 @@ impl TerminalAction {
             Self::CopyAll => t!("terminal_menu.copy_all"),
             Self::Clear => t!("terminal_menu.clear"),
             Self::ToggleBlockMode => t!("terminal_menu.toggle_block_mode"),
+            Self::ToggleCommandTimestamps => t!("terminal_menu.toggle_command_timestamps"),
             Self::ToggleFold {
                 collapsed: true, ..
             } => t!("command_blocks.expand"),

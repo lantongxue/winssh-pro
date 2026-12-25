@@ -234,6 +234,15 @@ session_info.blocks_show:
 session_info.blocks_hide:
   en: Exit Command Block Mode
   zh-CN: 关闭命令块模式
+session_info.timestamps:
+  en: Time
+  zh-CN: 执行时间
+session_info.timestamps_show:
+  en: Show Command Execution Time
+  zh-CN: 显示命令执行时间
+session_info.timestamps_hide:
+  en: Hide Command Execution Time
+  zh-CN: 隐藏命令执行时间
 session_info.monitor:
   en: Top Monitor
   zh-CN: 资源监控
@@ -1163,6 +1172,12 @@ settings.terminal_command_blocks:
 settings.terminal_command_blocks_desc:
   en: Click the arrow next to a command in the terminal to collapse or expand its output. WinSSH Pro detects commands from terminal echo without injecting shell scripts.
   zh-CN: 单击终端命令行左侧的箭头即可折叠或展开输出。命令根据终端回显识别，无需向 Shell 注入脚本。
+settings.terminal_command_timestamps:
+  en: Show Command Execution Time by Default
+  zh-CN: 默认显示命令执行时间
+settings.terminal_command_timestamps_desc:
+  en: Display a subtle timestamp gutter before each command in the terminal. Auto-hides in full-screen apps like vim or btop, and never interferes with text selection.
+  zh-CN: 在终端命令行左侧的独立时间槽内显示每条命令的执行时刻（悬停查看耗时与退出码）。全屏程序自动隐藏，拖选复制不受干扰。
 settings.tab_proxy:
   en: Network Proxy
   zh-CN: 网络代理
@@ -1545,6 +1560,9 @@ terminal_menu.clear:
 terminal_menu.toggle_block_mode:
   en: Toggle Command Block Mode
   zh-CN: 切换命令块模式
+terminal_menu.toggle_command_timestamps:
+  en: Toggle Command Execution Time
+  zh-CN: 切换命令执行时间
 terminal_menu.close:
   en: Close Session
   zh-CN: 关闭会话
@@ -1601,6 +1619,32 @@ command_blocks.status_total:
 command_blocks.status_folded:
   en: "%{total} blocks · %{collapsed} folded"
   zh-CN: "%{total} 块 · %{collapsed} 已折叠"
+
+# ── 命令执行时间 ─────────────────────────────────────────────────────────
+command_timestamps.started:
+  en: "Started: %{time}"
+  zh-CN: "开始时间：%{time}"
+command_timestamps.ended:
+  en: "Ended: %{time}"
+  zh-CN: "结束时间：%{time}"
+command_timestamps.running:
+  en: Running…
+  zh-CN: 执行中…
+command_timestamps.duration:
+  en: "Duration: %{duration}"
+  zh-CN: "执行耗时：%{duration}"
+command_timestamps.exit_code_ok:
+  en: "Exit Code: 0 (OK)"
+  zh-CN: "退出码：0（成功）"
+command_timestamps.exit_code_fail:
+  en: "Exit Code: %{code} (Failed)"
+  zh-CN: "退出码：%{code}（失败）"
+command_timestamps.click_to_copy:
+  en: Click to copy timestamp
+  zh-CN: 单击复制时间戳
+command_timestamps.copied:
+  en: "Timestamp copied: %{time}"
+  zh-CN: "已复制时间戳：%{time}"
 
 # ── 主机右键菜单 ─────────────────────────────────────────────────────────
 host_menu.open_terminal:
