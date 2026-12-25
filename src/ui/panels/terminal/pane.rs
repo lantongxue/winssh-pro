@@ -355,6 +355,8 @@ pub struct TerminalPane {
     file_links_enabled: bool,
     /// 每个窗格独立切换，重连后沿用当前窗格的命令折叠设置。
     block_mode: bool,
+    /// 每个窗格独立切换，重连后沿用当前窗格的命令执行时间显示设置。
+    command_timestamps: bool,
     /// 当前指针悬停的命令块 id（每帧最多 1 枚，不触发多余重绘）。
     hovered_block: Option<u64>,
     /// 刚刚触发复制的命令块 id，用于短暂展示绿色打勾反馈。
@@ -410,6 +412,7 @@ impl TerminalPane {
                 reported_mouse_buttons: HashSet::new(),
                 file_links_enabled,
                 block_mode: crate::terminal::block_mode::global(),
+                command_timestamps: crate::terminal::timestamps::global(),
                 hovered_block: None,
                 copied_block: None,
                 copied_block_epoch: 0,
@@ -1095,7 +1098,8 @@ impl TerminalPane {
 
     fn attach_emulator(&self, emulator: &Entity<Emulator>, cx: &mut Context<Self>) {
         emulator.update(cx, |emulator, cx| {
-            emulator.set_block_mode(self.block_mode, cx)
+            emulator.set_block_mode(self.block_mode, cx);
+            emulator.set_command_timestamps(self.command_timestamps, cx);
         });
         cx.observe(emulator, |_, _, cx| cx.notify()).detach();
         cx.subscribe(
@@ -1415,6 +1419,23 @@ impl TerminalPane {
     /// 开关文件路径 Ctrl/Cmd 点击打开（容器内嵌终端的文件系统与宿主机隔离，需要关闭）。
     pub fn set_file_links_enabled(&mut self, enabled: bool) {
         self.file_links_enabled = enabled;
+    }
+
+    /// 当前窗格是否显示命令执行时间。
+    pub fn command_timestamps(&self) -> bool {
+        self.command_timestamps
+    }
+
+    pub fn toggle_command_timestamps(&mut self, cx: &mut Context<Self>) {
+        self.command_timestamps = !self.command_timestamps;
+        self.clear_hover_link(cx);
+        if let Some(emulator) = &self.emulator {
+            emulator.update(cx, |emulator, cx| {
+                emulator.set_command_timestamps(self.command_timestamps, cx)
+            });
+        }
+        cx.emit(TerminalPaneEvent::Changed);
+        cx.notify();
     }
 
     /// 当前窗格是否允许折叠命令输出。
@@ -2917,6 +2938,10 @@ impl TerminalPane {
                 self.toggle_block_mode(cx);
                 cx.focus_self(window);
             }
+            TerminalAction::ToggleCommandTimestamps => {
+                self.toggle_command_timestamps(cx);
+                cx.focus_self(window);
+            }
             TerminalAction::ToggleFold { id, .. } => {
                 self.clear_hover_link(cx);
                 emulator.update(cx, |emulator, cx| emulator.toggle_fold(id, cx));
@@ -3110,6 +3135,7 @@ impl Render for TerminalPane {
         let suppress_sticky =
             emulator.read(cx).zmodem_progress().is_some() || self.smart_upload.is_some();
         let pane_for_blocks = cx.entity().downgrade();
+        let pane_for_timestamps = cx.entity().downgrade();
         let grid = TerminalGridElement::new(emulator, focused, self.cursor_visible)
             .host_scheme(self.host.terminal_scheme.clone())
             .preedit(self.preedit.clone())
@@ -3127,6 +3153,14 @@ impl Render for TerminalPane {
             .on_block_action(move |action, window, cx| {
                 let _ = pane_for_blocks.update(cx, |pane, cx| {
                     pane.on_grid_block_action(action, window, cx);
+                });
+            })
+            .on_timestamp_copy(move |time, _, cx| {
+                let _ = pane_for_timestamps.update(cx, |_, cx| {
+                    cx.emit(TerminalPaneEvent::Notify(SharedString::from(t!(
+                        "command_timestamps.copied",
+                        time => time
+                    ))));
                 });
             })
             .on_input({

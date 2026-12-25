@@ -30,7 +30,7 @@ use crate::{
         block_mode, cursor,
         font::{self, TerminalFont},
         right_click::{self, RightClickMode},
-        scheme, smart_drop,
+        scheme, smart_drop, timestamps,
     },
     ui_font::{self, UiFont},
     ui_logo::{self, LogoStyle},
@@ -62,6 +62,8 @@ const TERMINAL_RIGHT_CLICK_KEY: &str = "terminal.right_click";
 const TERMINAL_SMART_DROP_KEY: &str = "terminal.smart_drop";
 /// 终端默认命令块模式在 `settings` 表里的键。存的是 "true" 或 "false"。
 const TERMINAL_COMMAND_BLOCKS_KEY: &str = "terminal.command_blocks";
+/// 终端默认显示命令执行时间在 `settings` 表里的键。存的是 "true" 或 "false"。
+const TERMINAL_COMMAND_TIMESTAMPS_KEY: &str = "terminal.command_timestamps";
 /// 关窗缩托盘在 `settings` 表里的键。存的是 "true" 或 "false"。
 const CLOSE_TO_TRAY_KEY: &str = "tray.close_to_tray";
 /// 数据备份同步配置在 `settings` 表里的键。存的是一份 JSON。
@@ -132,6 +134,7 @@ impl SettingService {
                 this.load_ui_logo().await,
                 this.load_terminal_smart_drop().await,
                 this.load_terminal_command_blocks().await,
+                this.load_terminal_command_timestamps().await,
             )
         });
         match loaded.0 {
@@ -200,6 +203,12 @@ impl SettingService {
             Ok(enabled) => block_mode::set_global(enabled),
             Err(error) => {
                 log::warn!("终端命令块模式设置读不出来，这次运行按默认关闭处理：{error:#}")
+            }
+        }
+        match loaded.16 {
+            Ok(enabled) => timestamps::set_global(enabled),
+            Err(error) => {
+                log::warn!("终端命令执行时间设置读不出来，这次运行按默认开启处理：{error:#}")
             }
         }
     }
@@ -486,6 +495,33 @@ impl SettingService {
         db::run(async move {
             this.repo
                 .set(&this.db, TERMINAL_COMMAND_BLOCKS_KEY, &encoded)
+                .await
+                .map_err(Into::into)
+        })
+        .await
+    }
+
+    /// 库里那份终端命令执行时间设置。没写过就是出厂档（开启）。
+    pub async fn load_terminal_command_timestamps(&self) -> Result<bool> {
+        let this = self.clone();
+        db::run(async move {
+            let raw = this
+                .repo
+                .get(&this.db, TERMINAL_COMMAND_TIMESTAMPS_KEY)
+                .await?;
+            Ok(timestamps::decode(&raw.unwrap_or_default()))
+        })
+        .await
+    }
+
+    /// 写回终端命令执行时间设置，并同时换掉进程里那份缓存。
+    pub async fn save_terminal_command_timestamps(&self, enabled: bool) -> Result<()> {
+        timestamps::set_global(enabled);
+        let this = self.clone();
+        let encoded = timestamps::encode(enabled);
+        db::run(async move {
+            this.repo
+                .set(&this.db, TERMINAL_COMMAND_TIMESTAMPS_KEY, &encoded)
                 .await
                 .map_err(Into::into)
         })

@@ -26,6 +26,7 @@ fn every_icon_path_resolves_to_bytes() {
         AppIcon::FolderPlus.path(),
         AppIcon::FolderSync.path(),
         AppIcon::Gauge.path(),
+        AppIcon::Clock.path(),
         AppIcon::History.path(),
         AppIcon::Home.path(),
         AppIcon::Key.path(),

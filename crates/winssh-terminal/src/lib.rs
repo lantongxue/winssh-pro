@@ -42,6 +42,7 @@ mod search;
 mod semantic;
 pub mod shell_integration;
 pub mod smart_drop;
+pub mod timestamps;
 pub mod wsl;
 
 pub use blocks::{CommandFold, RunningFold};
@@ -51,3 +52,4 @@ pub use emulator::{
 };
 pub use links::{FileLink, LinkMatch, LinkTarget, UrlMatch};
 pub use search::{SearchQuery, SearchState, rows_under_the_bar};
+pub use timestamps::VisibleTimestamp;

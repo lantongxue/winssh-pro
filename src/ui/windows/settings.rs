@@ -50,6 +50,7 @@ use crate::terminal::font::{self, TerminalFont};
 use crate::terminal::right_click::{self, RightClickMode};
 use crate::terminal::scheme;
 use crate::terminal::smart_drop;
+use crate::terminal::timestamps;
 use crate::ui::dialogs::{BackupRestoreDialog, UpdateDialog};
 use crate::ui::pickers::scheme_picker::{
     SchemeFontSize, SchemePicker, SchemePickerOptions, scheme_trigger,
@@ -375,6 +376,23 @@ fn persist_terminal_command_blocks(enabled: bool, cx: &mut App) {
             .await
         {
             log::error!("终端命令块模式设置存不下去：{error:#}");
+        }
+    })
+    .detach();
+}
+
+/// 换掉终端默认显示命令执行时间设置：缓存立刻生效、重画所有窗口、落库派到后台。
+fn persist_terminal_command_timestamps(enabled: bool, cx: &mut App) {
+    timestamps::set_global(enabled);
+    for handle in cx.windows() {
+        _ = handle.update(cx, |_, window, _| window.refresh());
+    }
+    cx.background_spawn(async move {
+        if let Err(error) = SettingService::open()
+            .save_terminal_command_timestamps(enabled)
+            .await
+        {
+            log::error!("终端命令执行时间设置存不下去：{error:#}");
         }
     })
     .detach();
@@ -1320,6 +1338,20 @@ impl SettingsWindow {
                         )
                         .description(SharedString::from(t!(
                             "settings.terminal_command_blocks_desc"
+                        ))),
+                    )
+                    .item(
+                        SettingItem::new(
+                            t!("settings.terminal_command_timestamps"),
+                            SettingField::switch(
+                                |_cx: &App| timestamps::global(),
+                                |checked: bool, cx: &mut App| {
+                                    persist_terminal_command_timestamps(checked, cx)
+                                },
+                            ),
+                        )
+                        .description(SharedString::from(t!(
+                            "settings.terminal_command_timestamps_desc"
                         ))),
                     ),
             )

@@ -867,3 +867,117 @@ fn command_fold_frame_cost(cx: &mut gpui_kit::TestAppContext) {
         println!("{stage} {:?}/frame", start.elapsed() / 100);
     }
 }
+
+/// 方案 A 极简时间槽端到端渲染：左槽定位、单击复制且不触发选区、备用屏自动退让、
+/// 以及开启命令块模式后自动融合进块表头时间胶囊（不叠双左槽）。
+#[gpui_kit::test]
+fn plan_a_timestamp_gutter_renders_copies_and_fuses_with_block_mode(cx: &mut gpui_kit::TestAppContext) {
+    let _guard = crate::terminal::timestamps::exclusive_for_test();
+    let (_root, pane, cx) = detached_pane(cx);
+    let emulator = pane.update(cx, |pane, cx| {
+        if pane.block_mode() {
+            pane.toggle_block_mode(cx);
+        }
+        if !pane.command_timestamps() {
+            pane.toggle_command_timestamps(cx);
+        }
+        pane.emulator.clone().unwrap()
+    });
+
+    cx.update(|window, cx| {
+        emulator.update(cx, |em, cx| {
+            em.write_output(b"root@hosu5pdvj03jgv:~# btop -lc", cx);
+            em.input(b"\r".as_slice(), cx);
+            em.write_output(b"\r\nroot@hosu5pdvj03jgv:~# ", cx);
+        });
+        window.draw(cx).clear(cx);
+    });
+
+    let (ts_id, ts_expected, normal_origin_x) = emulator.read_with(cx, |em, _| {
+        let ts = &em.content().timestamps[0];
+        (
+            ts.id,
+            crate::terminal::timestamps::format_date_time(ts.started_at_ms),
+            em.bounds().bounds.origin.x,
+        )
+    });
+    assert!(
+        normal_origin_x >= px(76.),
+        "普通模式开启执行时间时，网格首列应避让方案 A 左侧时间槽，实际 origin.x = {normal_origin_x:?}"
+    );
+
+    let gutter_probe: &'static str =
+        Box::leak(format!("terminal-ts-gutter-{ts_id}").into_boxed_str());
+    let gutter_bounds = cx
+        .debug_bounds(gutter_probe)
+        .expect("普通模式命令行左侧应画出方案 A 时间槽热区");
+    assert!(
+        gutter_bounds.right() < normal_origin_x,
+        "时间槽热区应严格落在网格首列左侧"
+    );
+
+    // 单击时间戳：复制到剪贴板，且绝不启动终端选区。
+    cx.simulate_click(gutter_bounds.center(), gpui_kit::Modifiers::none());
+    assert_eq!(
+        cx.read_from_clipboard()
+            .and_then(|item| item.text())
+            .as_deref(),
+        Some(ts_expected.as_str())
+    );
+    emulator.read_with(cx, |em, _| {
+        assert!(!em.has_selection(), "单击左槽时间戳不应在终端里起选区");
+    });
+
+    // 进入全屏备用屏（btop）：时间槽自动隐藏，把完整宽度还给 TUI。
+    cx.update(|window, cx| {
+        emulator.update(cx, |em, cx| em.write_output(b"\x1b[?1049hbtop", cx));
+        window.draw(cx).clear(cx);
+    });
+    assert!(
+        cx.debug_bounds(gutter_probe).is_none(),
+        "备用屏下时间槽热区应自动隐藏"
+    );
+    let alt_origin_x = emulator.read_with(cx, |em, _| em.bounds().bounds.origin.x);
+    assert!(
+        alt_origin_x <= px(16.),
+        "备用屏下网格首列应退回 8px 留白，实际 origin.x = {alt_origin_x:?}"
+    );
+
+    // 退出备用屏回到主屏：时间槽重新出现。
+    cx.update(|window, cx| {
+        emulator.update(cx, |em, cx| em.write_output(b"\x1b[?1049l", cx));
+        window.draw(cx).clear(cx);
+    });
+    assert!(
+        cx.debug_bounds(gutter_probe).is_some(),
+        "退出备用屏后时间槽应自动恢复"
+    );
+
+    // 切换开启命令块模式：不叠双左槽，无输出命令与带输出命令块都融合为表头/同行右侧胶囊。
+    cx.update(|window, cx| {
+        emulator.update(cx, |em, cx| {
+            em.write_output(b"df -h /", cx);
+            em.input(b"\r".as_slice(), cx);
+            em.write_output(b"\r\n/dev/vda1 100G 58G\r\nroot@hosu5pdvj03jgv:~# ", cx);
+        });
+        pane.update(cx, |pane, cx| pane.toggle_block_mode(cx));
+        window.draw(cx).clear(cx);
+    });
+    let df_ts_id = emulator.read_with(cx, |em, _| em.content().timestamps[1].id);
+    let block_chip_probe: &'static str =
+        Box::leak(format!("terminal-block-ts-{ts_id}").into_boxed_str());
+    let df_chip_probe: &'static str =
+        Box::leak(format!("terminal-block-ts-{df_ts_id}").into_boxed_str());
+    assert!(
+        cx.debug_bounds(gutter_probe).is_none(),
+        "命令块模式下不应再画独立左侧时间槽"
+    );
+    assert!(
+        cx.debug_bounds(block_chip_probe).is_some(),
+        "命令块模式下无输出命令也应保留同行右侧时间胶囊"
+    );
+    assert!(
+        cx.debug_bounds(df_chip_probe).is_some(),
+        "命令块模式下带输出命令应融合到命令块表头时间胶囊中"
+    );
+}

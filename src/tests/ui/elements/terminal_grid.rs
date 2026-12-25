@@ -522,3 +522,24 @@ fn a_cursor_scrolled_off_screen_has_no_caret() {
     assert!(caret_cell(&off, &g).is_none());
     assert!(caret_cell(&Content::default(), &g).is_none());
 }
+
+/// 方案 A 左槽只在普通模式的主屏上展开：命令块模式复用 32px 折叠槽（绝不叠双槽），
+/// 全屏备用屏或关闭开关时退回 8px 留白。
+#[test]
+fn left_inset_uses_timestamp_gutter_only_on_normal_main_screen() {
+    let gutter = px(70.);
+    assert_eq!(left_inset(false, true, gutter), gutter + PADDING_X);
+    assert_eq!(left_inset(false, false, gutter), PADDING_X);
+    assert_eq!(left_inset(true, true, gutter), FOLD_GUTTER);
+    assert_eq!(left_inset(true, false, gutter), FOLD_GUTTER);
+}
+
+#[test]
+fn timestamp_font_size_and_gutter_width_stay_clamped_and_readable() {
+    assert_eq!(timestamp_font_size(px(8.)), px(10.));
+    assert_eq!(timestamp_font_size(px(13.)), px(13. * 0.85));
+    assert_eq!(timestamp_font_size(px(28.)), px(13.));
+
+    assert_eq!(timestamp_gutter_width(px(5.)), TIMESTAMP_GUTTER_MIN_WIDTH);
+    assert_eq!(timestamp_gutter_width(px(7.)), px(78.));
+}

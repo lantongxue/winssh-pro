@@ -372,3 +372,24 @@ fn the_zmodem_config_round_trips_into_its_own_row() {
         assert_eq!(zmodem_config::global(), picked, "缓存也一起换了");
     });
 }
+
+/// 命令执行时间偏好默认开启，读写与进程缓存同步。
+#[test]
+fn terminal_command_timestamps_round_trips_and_syncs_cache() {
+    let _guard = timestamps::exclusive_for_test();
+    db::runtime().block_on(async {
+        let service = SettingService::in_memory().await.unwrap();
+        assert!(
+            service.load_terminal_command_timestamps().await.unwrap(),
+            "没写过时应为出厂默认（开启）"
+        );
+
+        service.save_terminal_command_timestamps(false).await.unwrap();
+        assert!(!service.load_terminal_command_timestamps().await.unwrap());
+        assert!(!timestamps::global());
+
+        service.save_terminal_command_timestamps(true).await.unwrap();
+        assert!(service.load_terminal_command_timestamps().await.unwrap());
+        assert!(timestamps::global());
+    });
+}
