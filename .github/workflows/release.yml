@@ -531,3 +531,33 @@ jobs:
           generate_release_notes: false
           fail_on_unmatched_files: true
 
+  # 正式发版成功后按「满 20 删前 19」滚动清理过时的 release 与 tag：
+  # 仓库采用满 20 进 1 的版本号策略（例如 v0.0.20 → v0.1.0），不清理的话
+  # Releases 页面与 tag 列表会持续堆积；清理永远至少保留最新的 1 个版本，
+  # 下次发版的 git-cliff 仍能找到上一个 tag 生成区间变更日志。
+  #
+  # 拆成独立 job 而不是塞进 release job 的最后一步：
+  # * 清理跑在发版之后，哪怕清理遇到 GitHub API 抖动，release 已经变绿，
+  #   点「Re-run failed jobs」只重跑清理即可，不会重复上传安装包。
+  # * 默认检出本次 workflow 所在提交（`github.sha`）而不是旧 tag：手动
+  #   workflow_dispatch 重发一个早于本脚本合入的 tag 时，仍能拿到脚本。
+  cleanup:
+    name: Clean up outdated releases
+    needs: [plan, release]
+    if: needs.plan.outputs.publish == 'true' && needs.plan.outputs.prerelease != 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out cleanup script
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+          sparse-checkout: scripts/cleanup-releases.py
+          sparse-checkout-cone-mode: false
+
+      - name: Prune outdated releases and tags
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          CURRENT_TAG: ${{ needs.plan.outputs.tag }}
+        run: python3 scripts/cleanup-releases.py --current-tag "${CURRENT_TAG}"
+
