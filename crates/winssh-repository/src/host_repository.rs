@@ -233,23 +233,6 @@ impl HostRepository {
         Ok(result.rows_affected)
     }
 
-    /// 只改一台主机的 shell 集成开关那一列。
-    ///
-    /// 与上面两条同一个道理：调用方（命令历史那扇窗）手上只有这一个布尔值。
-    pub async fn update_host_shell_integration(
-        &self,
-        conn: &impl ConnectionTrait,
-        id: &str,
-        enabled: bool,
-    ) -> Result<u64, DbErr> {
-        let result = host::Entity::update_many()
-            .col_expr(host::Column::ShellIntegration, Expr::value(enabled))
-            .filter(host::Column::Id.eq(id))
-            .exec(conn)
-            .await?;
-        Ok(result.rows_affected)
-    }
-
     /// 只改一台主机的终端配色那一列。
     ///
     /// 与上面几条同一个道理：调用方（会话工具条上那颗配色按钮）手上只有方案

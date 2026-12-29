@@ -13,11 +13,8 @@ pub struct Model {
     pub id: String,
     /// 这条命令跑在哪台主机上，对应 `hosts.id`。
     pub host_id: String,
-    /// 命令原文，从屏幕上刮下来的那一行（见 [`crate::terminal`]）。
+    /// 命令原文，由终端层在用户提交并完成回显后采集（见 [`crate::terminal`]）。
     pub command: String,
-    /// 退出码。**可空**：`OSC 133;D` 不带退出码时就是没拿到，
-    /// 那时候界面上该显示破折号而不是 0。
-    pub exit_code: Option<i32>,
     /// 执行时间，`YYYY-MM-DD HH:MM:SS`。列表按它倒序，最近跑的在最前。
     #[sea_orm(default_value = "")]
     pub created_at: String,

@@ -47,10 +47,9 @@ async fn fixture() -> (CommandHistoryService, HostService, String) {
     (history, hosts, host.id.to_string())
 }
 
-fn run(command: &str, exit_code: Option<i32>) -> CommandRun {
+fn run(command: &str) -> CommandRun {
     CommandRun {
         command: command.to_owned(),
-        exit_code,
     }
 }
 
@@ -59,10 +58,12 @@ fn history_comes_back_newest_first() {
     db::runtime().block_on(async {
         let (history, _hosts, host_id) = fixture().await;
         for command in ["first", "second", "third"] {
-            history
-                .record(&host_id, run(command, Some(0)))
+            let saved = history
+                .record(&host_id, run(command))
                 .await
-                .expect("记录失败");
+                .expect("记录失败")
+                .expect("非空命令应落库");
+            assert_eq!(saved.command.as_ref(), command);
         }
         let rows = history.load_for_host(&host_id).await.expect("读取失败");
         let commands: Vec<_> = rows.iter().map(|r| r.command.as_ref()).collect();
@@ -70,30 +71,25 @@ fn history_comes_back_newest_first() {
     });
 }
 
-/// 没拿到退出码的那一条要原样存成"不知道"，读回来还是"不知道"。
+/// 空命令与控制字符连库都不该进，且 `record` 返回 `None`。
 #[test]
-fn an_unknown_exit_code_survives_the_round_trip() {
+fn an_empty_or_invalid_command_is_not_stored() {
     db::runtime().block_on(async {
         let (history, _hosts, host_id) = fixture().await;
-        history
-            .record(&host_id, run("systemctl status nginx", None))
-            .await
-            .expect("记录失败");
-        let rows = history.load_for_host(&host_id).await.expect("读取失败");
-        assert_eq!(rows[0].exit_code, None);
-        assert_eq!(rows[0].succeeded(), None);
-    });
-}
-
-/// 空命令连库都不该进。
-#[test]
-fn an_empty_command_is_not_stored() {
-    db::runtime().block_on(async {
-        let (history, _hosts, host_id) = fixture().await;
-        history
-            .record(&host_id, run("   ", Some(0)))
-            .await
-            .expect("记录失败");
+        assert!(
+            history
+                .record(&host_id, run("   "))
+                .await
+                .expect("记录失败")
+                .is_none()
+        );
+        assert!(
+            history
+                .record(&host_id, run("ls\x1b[31m"))
+                .await
+                .expect("记录失败")
+                .is_none()
+        );
         assert!(
             history
                 .load_for_host(&host_id)
@@ -112,7 +108,7 @@ fn deleting_a_host_takes_its_history_with_it() {
     db::runtime().block_on(async {
         let (history, hosts, host_id) = fixture().await;
         history
-            .record(&host_id, run("uptime", Some(0)))
+            .record(&host_id, run("uptime"))
             .await
             .expect("记录失败");
 
@@ -136,7 +132,7 @@ fn deleting_one_record_leaves_its_neighbours() {
         let (history, _hosts, host_id) = fixture().await;
         for command in ["first", "second", "third"] {
             history
-                .record(&host_id, run(command, Some(0)))
+                .record(&host_id, run(command))
                 .await
                 .expect("记录失败");
         }
@@ -161,7 +157,7 @@ fn clearing_one_host_leaves_the_others_alone() {
     db::runtime().block_on(async {
         let (history, _hosts, host_id) = fixture().await;
         history
-            .record(&host_id, run("ls", Some(0)))
+            .record(&host_id, run("ls"))
             .await
             .expect("记录失败");
         let cleared = history.clear_host(&host_id).await.expect("清空失败");

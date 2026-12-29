@@ -30,7 +30,6 @@ fn sample_host(name: &str, hostname: &str, tags: Vec<&str>) -> Host {
         forwards: Vec::new(),
         tags: tags.into_iter().map(SharedString::from).collect(),
         proxy: Default::default(),
-        shell_integration: false,
         favorites: Vec::new(),
     }
 }

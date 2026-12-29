@@ -4,41 +4,29 @@
 //! （见 [`crate::command_history`]），所以关掉标签页再连回来，上次那些还在，
 //! 同一台机器开着两条会话时看到的也是同一份。
 //!
-//! 一行一条：跑成了没有、命令本身、什么时候跑的。点一行就把那条命令发回当前
-//! 这条会话的终端里 —— 这一层最常见的用法就是"上次那条长命令是怎么写的"。
-//! 行尾另有一颗删除，悬停才显形：一条历史留不留得住是用户的事，不必为了去掉
-//! 其中一行把一整台机器的历史都清了。
+//! 命令由终端层直接从主屏提示符行的本地提交与回显中采集，不依赖 OSC 协议
+//! 注入，连上即可记录；右侧栏打开时，当前会话新执行的命令会实时追加到列表顶部。
+//!
+//! 一行一条：命令本身、执行时间，行尾有一颗悬停显形的删除按钮。点一行就把那条
+//! 命令发回当前这条会话的终端里 —— 这一层最常见的用法就是"上次那条长命令是怎么写的"。
 //!
 //! 数据是打开这一刻从库里取的一份快照（最多 [`HISTORY_LIMIT`] 条），搜索在这份
-//! 快照上过滤，不回库里查：一台主机的历史就这么多，两百毫秒一次的往返换不来
-//! 什么，而输入框每敲一个字都发一次查询才是真的卡。
-//!
-//! # 底下那个开关
-//!
-//! 记不到命令最常见的原因不是这一层坏了，而是**对端 shell 根本没发标记**。
-//! 所以这扇窗除了"看历史"还担一件事：把那个开关摆在用户发现问题的地方 ——
-//! 打开它，每次连上这台机器就替他往对端装一份 OSC 133 集成
-//! （[`crate::terminal::shell_integration`]）。
-//!
-//! 开关是"扳一下要先点头"的那一类：我们要往用户的服务器上打一行字，所以扳到
-//! 开之前先弹一层，把**那一行原样**摆出来给他看。关的时候不弹 —— 停手不需要
-//! 许可，而且已经装进当前这条 shell 的那一份也收不回来（重连才干净）。
+//! 快照上过滤，不回库里查：一台主机的历史就这么多，输入框每敲一个字都发一次查询
+//! 才是真的卡。
 
-use std::rc::Rc;
+use std::{rc::Rc, time::Duration};
 
 use gpui_kit::component::{
-    ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _, VirtualListScrollHandle,
-    WindowExt as _,
+    ActiveTheme as _, Icon, Sizable as _, StyledExt as _, VirtualListScrollHandle,
     button::{Button, ButtonVariants as _},
-    dialog::DialogButtonProps,
     h_flex,
     input::{Input, InputEvent, InputState},
     scroll::{ScrollableElement as _, ScrollbarAxis},
-    switch::Switch,
+    tooltip::Tooltip,
     v_flex, v_virtual_list,
 };
 use gpui_kit::{
-    AnyElement, App, AppContext as _, ClipboardItem, Context, Entity, InteractiveElement as _,
+    AnyElement, AnyView, App, AppContext as _, Context, Entity, InteractiveElement as _,
     IntoElement, ParentElement as _, Pixels, Render, SharedString, Size,
     StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px, size,
 };
@@ -47,7 +35,6 @@ use crate::{
     command_history::CommandRecord,
     host::Host,
     service::{CommandHistoryService, command_history_service::HISTORY_LIMIT},
-    terminal::shell_integration,
     ui::{
         Workspace,
         theme::{AppIcon, palette},
@@ -60,34 +47,26 @@ use rust_i18n::t;
 /// 光是打开这一层就要把一帧的预算吃光（见 AGENTS.md 的渲染性能那一节）。
 const ROW_HEIGHT: Pixels = px(30.);
 
-/// 退出码那一格的宽度，够放下三位数加一个符号。
-const STATUS_WIDTH: Pixels = px(34.);
-
 const ICON: Pixels = px(14.);
 
-/// 行尾那颗删除的图标大小。比脚注那颗「清空」小一号：一条和一整台不是同一件事，
+/// 行尾那颗删除的图标大小。比标题栏那颗「清空」小一号：一条和一整台不是同一件事，
 /// 分量也该看得出来。
 const ROW_ICON: Pixels = px(12.);
 
 /// 每一行自己是一个悬停组，行尾那颗删除认它显形。
 const ROW_GROUP: &str = "command-history-row";
 
-/// 确认框里那块脚本最多显示多高，超出的部分滚动。
-///
-/// 定高而不是跟着内容长：[`shell_integration::SCRIPT`] 是一整行八百来字，
-/// 换行之后有十来行，让它顶着长会把确认框撑得比屏幕还高，
-/// 而底下那两颗按钮正是这一层要用户按的。
-const SCRIPT_MAX_HEIGHT: Pixels = px(200.);
+/// 悬停命令详情浮层的显示延迟：短于默认 500ms 以便快速预览截断命令，又避免扫过列表时闪烁。
+const DETAIL_TOOLTIP_DELAY: Duration = Duration::from_millis(250);
+
+/// 详情浮层中完整命令文本的字符上限，防止极端超长命令把浮层撑满屏幕。
+const DETAIL_MAX_CHARS: usize = 800;
+
+/// 详情浮层最大宽度，配合自动换行让窄侧边栏里被截断的长命令一览无余。
+const DETAIL_MAX_WIDTH: Pixels = px(380.);
 
 /// 点中一条历史之后把命令交给谁。宿主（终端标签页）拿它送进当前会话。
 pub type HistoryRunHandler = Rc<dyn Fn(String, &mut Window, &mut App)>;
-
-/// 扳动 shell 集成开关之后把新值交给谁。
-///
-/// 宿主（终端标签页）拿它做两件这一层够不着的事：写回主机那一行，
-/// 以及在扳到开的时候立刻往当前这条会话里装一份 —— 用户扳开关是想**现在**
-/// 就开始记，不是下次连上才开始。
-pub type ShellIntegrationHandler = Rc<dyn Fn(bool, &mut Window, &mut App)>;
 
 pub struct CommandHistoryView {
     host_id: SharedString,
@@ -103,13 +82,6 @@ pub struct CommandHistoryView {
     row_sizes: Rc<Vec<Size<Pixels>>>,
     scroll: VirtualListScrollHandle,
     on_run: HistoryRunHandler,
-    /// 这台主机上那个 shell 集成开关现在是开是关。
-    ///
-    /// 界面持有的一份快照，正本在 `hosts` 表那一行上（见
-    /// [`crate::host::Host::shell_integration`]）。扳一下先改这里再落库，
-    /// 和别处一样：用户按下去的那一下该立刻看得见。
-    shell_integration: bool,
-    on_shell_integration: ShellIntegrationHandler,
     /// 还没读完库。读完之前列表是空的，但那不等于"没有历史"，
     /// 空状态那句话得分得清这两者。
     loading: bool,
@@ -125,7 +97,6 @@ impl CommandHistoryView {
         host: Host,
         service: CommandHistoryService,
         on_run: HistoryRunHandler,
-        on_shell_integration: ShellIntegrationHandler,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -148,8 +119,6 @@ impl CommandHistoryView {
             row_sizes: Rc::new(Vec::new()),
             scroll: VirtualListScrollHandle::new(),
             on_run,
-            shell_integration: host.shell_integration,
-            on_shell_integration,
             loading: true,
             _search_sub,
         }
@@ -187,6 +156,30 @@ impl CommandHistoryView {
         }
     }
 
+    /// 实时追加刚落库的命令到列表顶部（`incoming` 按执行先后排列，最新执行的排最前）。
+    ///
+    /// 若快照仍在首次加载中则跳过：随后的 `load` 结果已经覆盖这批记录，避免重复。
+    pub(crate) fn prepend_records(&mut self, incoming: Vec<CommandRecord>, cx: &mut Context<Self>) {
+        if self.loading || incoming.is_empty() {
+            return;
+        }
+        let mut merged = Vec::with_capacity(
+            (incoming.len() + self.records.len()).min(HISTORY_LIMIT as usize),
+        );
+        for record in incoming.into_iter().rev() {
+            if !self.records.iter().any(|existing| existing.id == record.id) {
+                merged.push(record);
+            }
+        }
+        if merged.is_empty() {
+            return;
+        }
+        let keep = (HISTORY_LIMIT as usize).saturating_sub(merged.len());
+        merged.extend(self.records.drain(..self.records.len().min(keep)));
+        self.records = merged;
+        self.apply_filter(cx);
+    }
+
     /// 按搜索框里的字重算一遍还剩哪几条。
     fn apply_filter(&mut self, cx: &mut Context<Self>) {
         let query = self.search.read(cx).value().trim().to_lowercase();
@@ -214,64 +207,6 @@ impl CommandHistoryView {
         };
         let on_run = self.on_run.clone();
         on_run(command, window, cx);
-    }
-
-    /// 用户扳了 shell 集成那个开关。
-    ///
-    /// 两个方向不对称，这是故意的：
-    ///
-    /// - **扳到开**先弹一层确认，把要送出去的那一行原样摆出来。开关这时候
-    ///   **不动** —— 它显示的是"这台主机现在是什么样"，而用户还没点头；
-    ///   提前扳过去等于先斩后奏，取消掉还得再扳回来。
-    /// - **扳到关**立刻生效。停手不需要许可。
-    fn toggle_shell_integration(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
-        if on {
-            self.confirm_shell_integration(window, cx);
-        } else {
-            self.apply_shell_integration(false, window, cx);
-        }
-    }
-
-    /// 把新值记下来，并交给宿主去落库、去装。
-    fn apply_shell_integration(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.shell_integration = on;
-        cx.notify();
-        (self.on_shell_integration.clone())(on, window, cx);
-    }
-
-    /// 开之前那一层：把 [`shell_integration::SCRIPT`] 整段摆出来，用户点头才装。
-    ///
-    /// 这一层不是走过场。我们要做的事是"往对端 shell 里打一行字"，而对端是
-    /// 用户的生产服务器 —— 他有权在这之前看清楚打的是什么，也有权把它复制走
-    /// 自己研究。所以脚本原样显示（不是摘要、不是省略号），还配一颗复制。
-    fn confirm_shell_integration(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let view = cx.entity().downgrade();
-        window.open_alert_dialog(cx, move |alert, _, cx| {
-            let view = view.clone();
-            alert
-                .icon(
-                    Icon::new(AppIcon::Terminal)
-                        .with_size(px(18.))
-                        .text_color(palette::amber()),
-                )
-                .title(t!("shell_integration.confirm_title"))
-                .description(SharedString::from(t!("shell_integration.confirm_body")))
-                .width(px(640.))
-                .child(render_script(cx))
-                .confirm()
-                .button_props(
-                    DialogButtonProps::default()
-                        .ok_text(t!("shell_integration.confirm_ok"))
-                        .cancel_text(t!("shell_integration.confirm_cancel"))
-                        .show_cancel(true),
-                )
-                .on_ok(move |_, window, cx| {
-                    let _ = view.update(cx, |this, cx| {
-                        this.apply_shell_integration(true, window, cx)
-                    });
-                    true
-                })
-        });
     }
 
     /// 删掉一条历史。界面先少一行，落库随后 —— 和「清空」一个规矩：
@@ -319,15 +254,9 @@ impl CommandHistoryView {
         let Some(record) = self.record_at(row) else {
             return div().h(ROW_HEIGHT).into_any_element();
         };
-        // "成了没有"的口径归领域层（[`CommandRecord::succeeded`]），这里只挑字形。
-        let (status, tone) = match (record.succeeded(), record.exit_code) {
-            // 跑成了不必写 0：一个对勾就够，那一列是用来一眼扫过去的。
-            (Some(true), _) => (SharedString::from("✓"), palette::green()),
-            // 失败则写出退出码本身：`1` 和 `127`（命令根本不存在）是两回事。
-            (Some(false), Some(code)) => (SharedString::from(code.to_string()), cx.theme().danger),
-            // 没拿到退出码就照实说不知道，不能画成成功。
-            _ => (SharedString::from("—"), palette::idle(cx)),
-        };
+        let detail_id = SharedString::from(format!("command-history-detail-{}", record.id));
+        let detail_command = record.command.clone();
+        let detail_time = record.executed_at.clone();
 
         h_flex()
             .id(("command-history-row", row))
@@ -341,29 +270,36 @@ impl CommandHistoryView {
             .hover(|this| this.bg(cx.theme().table_hover))
             .on_click(cx.listener(move |this, _, window, cx| this.run(row, window, cx)))
             .child(
-                div()
-                    .w(STATUS_WIDTH)
-                    .flex_shrink_0()
-                    .text_xs()
-                    .font_family(cx.theme().mono_font_family.clone())
-                    .text_color(tone)
-                    .child(status),
-            )
-            .child(
-                div()
+                // 悬停详情挂在左侧主区域（命令 + 时间），与行尾删除按钮的 tooltip 互不重叠；
+                // 使用记录主键作为 ElementId，实时追加新命令或滚动时浮层不会串行显示旧内容。
+                h_flex()
+                    .id(detail_id)
                     .flex_1()
-                    .truncate()
-                    .text_xs()
-                    .font_family(cx.theme().mono_font_family.clone())
-                    .text_color(cx.theme().foreground)
-                    .child(record.command.clone()),
-            )
-            .child(
-                div()
-                    .flex_shrink_0()
-                    .text_xs()
-                    .text_color(palette::idle(cx))
-                    .child(record.executed_at.clone()),
+                    .min_w_0()
+                    .h_full()
+                    .gap_2()
+                    .items_center()
+                    .tooltip(move |window, cx| {
+                        build_command_tooltip(&detail_command, &detail_time, window, cx)
+                    })
+                    .tooltip_show_delay(DETAIL_TOOLTIP_DELAY)
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .text_xs()
+                            .font_family(cx.theme().mono_font_family.clone())
+                            .text_color(cx.theme().foreground)
+                            .child(record.command.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .text_xs()
+                            .text_color(palette::idle(cx))
+                            .child(record.executed_at.clone()),
+                    ),
             )
             .child(self.render_row_delete(row, cx))
             .into_any_element()
@@ -409,111 +345,87 @@ impl CommandHistoryView {
         }
         t!("command_history.no_match").into()
     }
+}
 
-    /// 底下那一块：一句提示，加上 shell 集成那个开关。
-    ///
-    /// 开关摆在这儿而不是主机表单里，是因为**这里才是用户发现问题的地方** ——
-    /// 列表空着、那句空状态说"对端 shell 得自己打标记"，下一眼就该看见
-    /// "那你替我装上"这个开关。
-    fn render_shell_integration(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let on = self.shell_integration;
-        // 开着和关着说的不是同一件事：关着要讲"打开会发生什么"，
-        // 开着要讲"已经在做什么、以及当前这条会话的处境"。
-        let note = if on {
-            t!("shell_integration.note_on")
-        } else {
-            t!("shell_integration.note_off")
-        };
-
-        h_flex()
-            .w_full()
-            .items_center()
-            .justify_between()
-            .gap_3()
-            .p_2p5()
-            .rounded(cx.theme().radius)
-            .bg(palette::surface(cx))
-            .border_1()
-            .border_color(cx.theme().border)
-            .child(
-                v_flex()
-                    .flex_1()
-                    .min_w_0()
-                    .gap(px(2.))
-                    .child(
-                        div()
-                            .text_xs()
-                            .font_semibold()
-                            .text_color(cx.theme().foreground)
-                            .child(SharedString::from(t!("shell_integration.label"))),
-                    )
-                    .child(
-                        div()
-                            .text_xs()
-                            .text_color(palette::idle(cx))
-                            .child(SharedString::from(note)),
-                    ),
-            )
-            .child(
-                Switch::new("command-history-shell-integration")
-                    .checked(on)
-                    .accessibility_label(t!("shell_integration.label"))
-                    .on_change(cx.listener(|this, on: &bool, window, cx| {
-                        this.toggle_shell_integration(*on, window, cx);
-                    })),
-            )
+/// 裁切极端超长的命令文本，按字符边界安全截断并补省略号，确保悬停详情卡片可控。
+fn format_command_detail(raw: &str) -> SharedString {
+    let mut iter = raw.char_indices();
+    match iter.nth(DETAIL_MAX_CHARS) {
+        Some((cut, _)) => SharedString::from(format!("{}…", &raw[..cut])),
+        None => SharedString::from(raw.to_owned()),
     }
 }
 
-/// 确认框里那块脚本：原样一整行，等宽字，能滚，还配一颗复制。
-///
-/// 显示的就是 [`shell_integration::SCRIPT`] 这个常量本身，和送出去的字节
-/// 逐字相同 —— 展示一份、发出去另一份是这一层最不能犯的错。
-fn render_script(cx: &App) -> impl IntoElement {
-    v_flex()
-        .w_full()
-        .gap_1p5()
-        .child(
-            h_flex()
-                .w_full()
-                .items_center()
-                .justify_between()
-                .gap_2()
-                .child(
-                    div()
-                        .text_xs()
-                        .text_color(palette::idle(cx))
-                        .child(SharedString::from(t!("shell_integration.script_caption"))),
-                )
-                .child(
-                    Button::new("shell-integration-copy")
-                        .ghost()
-                        .xsmall()
-                        .icon(IconName::Copy)
-                        .label(t!("shell_integration.copy"))
-                        .on_click(|_, _, cx| {
-                            cx.write_to_clipboard(ClipboardItem::new_string(
-                                shell_integration::SCRIPT.to_owned(),
-                            ));
-                        }),
-                ),
-        )
-        .child(
-            div()
-                .id("shell-integration-script")
-                .w_full()
-                .max_h(SCRIPT_MAX_HEIGHT)
-                .overflow_y_scroll()
-                .p_2()
-                .rounded(cx.theme().radius)
-                .bg(palette::recessed(cx))
-                .border_1()
-                .border_color(cx.theme().border)
-                .text_xs()
-                .font_family(cx.theme().mono_font_family.clone())
-                .text_color(cx.theme().foreground)
-                .child(shell_integration::SCRIPT),
-        )
+/// 悬停命令历史行时弹出的命令详情卡片：标题与执行时间、多行折行完整命令、底部操作提示。
+fn build_command_tooltip(
+    command: &SharedString,
+    executed_at: &SharedString,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyView {
+    let command = format_command_detail(command);
+    let executed_at = executed_at.clone();
+
+    Tooltip::element(move |_, cx| {
+        let fg = cx.theme().foreground;
+        let muted = cx.theme().muted_foreground;
+        let border = cx.theme().border;
+        let mono = cx.theme().mono_font_family.clone();
+
+        div()
+            .py_1()
+            .px_0p5()
+            .min_w(px(220.))
+            .max_w(DETAIL_MAX_WIDTH)
+            .child(
+                h_flex()
+                    .w_full()
+                    .items_center()
+                    .justify_between()
+                    .gap_4()
+                    .pb_1p5()
+                    .mb_1p5()
+                    .border_b_1()
+                    .border_color(border)
+                    .child(
+                        div()
+                            .text_size(px(10.5))
+                            .font_semibold()
+                            .text_color(muted)
+                            .child(SharedString::from(t!("command_history.detail_title"))),
+                    )
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .text_size(px(10.5))
+                            .font_family(mono.clone())
+                            .text_color(muted)
+                            .child(executed_at.clone()),
+                    ),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .p_2()
+                    .rounded(cx.theme().radius)
+                    .bg(palette::recessed(cx))
+                    .border_1()
+                    .border_color(border)
+                    .font_family(mono)
+                    .text_xs()
+                    .text_color(fg)
+                    .whitespace_normal()
+                    .child(command.clone()),
+            )
+            .child(
+                div()
+                    .pt_1p5()
+                    .text_size(px(10.5))
+                    .text_color(muted)
+                    .child(SharedString::from(t!("command_history.detail_click_hint"))),
+            )
+    })
+    .build(window, cx)
 }
 
 impl Render for CommandHistoryView {
@@ -597,8 +509,7 @@ impl Render for CommandHistoryView {
                                 "command_history.hint",
                                 limit => HISTORY_LIMIT,
                             ))),
-                    )
-                    .child(self.render_shell_integration(cx)),
+                    ),
             )
     }
 }

@@ -7,11 +7,12 @@ use alacritty_terminal::{
     term::{Term, TermMode, cell::Flags},
 };
 
+use winssh_domain::command_history::should_record;
+
 use super::{
     cwd::{parse_prompt_directories, split_shell_prompt},
     emulator::EventProxy,
     projection::Projection,
-    shell_integration::should_record,
 };
 
 const MAX_BLOCKS: usize = 500;

@@ -166,7 +166,6 @@ fn test_host() -> Host {
         sftp: Default::default(),
         terminal_scheme: "".into(),
         terminal_font_size: None,
-        shell_integration: false,
         favorites: Vec::new(),
     }
 }
@@ -401,7 +400,6 @@ fn audio_setting_drives_the_playback_flag() {
         sftp: Default::default(),
         terminal_scheme: "".into(),
         terminal_font_size: None,
-        shell_integration: false,
         favorites: Vec::new(),
     };
     let config = connector_config(&host, (800, 600), &host.rdp);

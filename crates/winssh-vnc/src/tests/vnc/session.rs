@@ -494,7 +494,6 @@ fn host_at(addr: SocketAddr) -> Host {
             mode: ProxyMode::Disabled,
             ..Default::default()
         },
-        shell_integration: false,
         favorites: Vec::new(),
     }
 }

@@ -30,7 +30,6 @@ fn missing_host() -> Host {
         proxy: Default::default(),
         vnc: Default::default(),
         rdp: Default::default(),
-        shell_integration: false,
         favorites: Vec::new(),
     }
 }

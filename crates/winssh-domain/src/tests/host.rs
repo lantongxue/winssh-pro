@@ -68,7 +68,6 @@ fn address_omits_the_default_port_of_each_kind() {
         sftp: Default::default(),
         terminal_scheme: "".into(),
         terminal_font_size: None,
-        shell_integration: false,
         favorites: Vec::new(),
     };
     assert_eq!(host.address(), "root@10.0.0.1");
@@ -167,7 +166,6 @@ fn sample_ssh_host(id: &str, name: &str, jump_host_id: Option<&str>) -> Host {
         sftp: Default::default(),
         terminal_scheme: String::new().into(),
         terminal_font_size: None,
-        shell_integration: false,
         favorites: Vec::new(),
     }
 }

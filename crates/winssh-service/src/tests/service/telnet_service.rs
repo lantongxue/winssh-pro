@@ -30,7 +30,6 @@ fn unreachable_host() -> Host {
         forwards: Vec::new(),
         tags: Vec::new(),
         proxy: Default::default(),
-        shell_integration: false,
         favorites: Vec::new(),
     }
 }

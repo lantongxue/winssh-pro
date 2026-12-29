@@ -41,7 +41,6 @@ fn unreachable_host() -> Host {
             mode: crate::proxy::ProxyMode::Disabled,
             ..Default::default()
         },
-        shell_integration: false,
         favorites: Vec::new(),
     }
 }

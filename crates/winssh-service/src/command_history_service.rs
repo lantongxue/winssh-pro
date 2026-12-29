@@ -12,10 +12,9 @@ use anyhow::Result;
 use sea_orm::{ActiveValue::Set, DatabaseConnection};
 
 use crate::{
-    command_history::{CommandRecord, CommandRun},
+    command_history::{CommandRecord, CommandRun, should_record},
     db::{self, entities::command_history},
     repository::CommandHistoryRepository,
-    terminal::shell_integration::should_record,
 };
 
 /// 列表一次最多取多少条。
@@ -58,26 +57,34 @@ impl CommandHistoryService {
             .expect("初始化内存数据库失败")
     }
 
-    /// 记下一条跑完的命令。
+    /// 记下一条提交过的命令，返回落库后的记录供调用方即时刷新界面。
     ///
     /// `host_id` 必须是库里真有的那台主机 —— 外键会挡住不存在的（本机 Shell
-    /// 就是这一档，调用方在上游就不该走到这里）。空命令直接丢掉，不落库。
-    pub async fn record(&self, host_id: &str, run: CommandRun) -> Result<()> {
-        if !should_record(&run.command) {
-            return Ok(());
+    /// 就是这一档，调用方在上游就不该走到这里）。未通过 [`should_record`] 的
+    /// 命令直接丢掉并返回 `Ok(None)`，不落库。
+    pub async fn record(&self, host_id: &str, run: CommandRun) -> Result<Option<CommandRecord>> {
+        let command = run.command.trim();
+        if !should_record(command) {
+            return Ok(None);
         }
         let this = self.clone();
         let host_id = host_id.to_owned();
+        let command = command.to_owned();
         db::run(async move {
+            let id = format!("cmd-{}", nanos());
+            let executed_at = timestamp();
             let model = command_history::ActiveModel {
-                id: Set(format!("cmd-{}", nanos())),
+                id: Set(id.clone()),
                 host_id: Set(host_id),
-                command: Set(run.command),
-                exit_code: Set(run.exit_code),
-                created_at: Set(timestamp()),
+                command: Set(command.clone()),
+                created_at: Set(executed_at.clone()),
             };
             this.repo.insert(&this.db, model).await?;
-            Ok(())
+            Ok(Some(CommandRecord {
+                id: id.into(),
+                command: command.into(),
+                executed_at: executed_at.into(),
+            }))
         })
         .await
     }
@@ -119,7 +126,6 @@ fn hydrate(row: command_history::Model) -> CommandRecord {
     CommandRecord {
         id: row.id.into(),
         command: row.command.into(),
-        exit_code: row.exit_code,
         executed_at: row.created_at.into(),
     }
 }

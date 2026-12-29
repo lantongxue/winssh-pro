@@ -90,6 +90,7 @@ impl MarkScanner {
         self.sink.mark = None;
         self.sink.screen_change = false;
         self.sink.reset = false;
+        self.sink.screen_cleared = false;
         let consumed = self.parser.advance_until_terminated(&mut self.sink, bytes);
         (consumed, self.sink.mark.take())
     }
@@ -97,6 +98,11 @@ impl MarkScanner {
     /// 清除回卷区（CSI 3 J）与终端复位都会使之前的折叠坐标失效。
     pub fn reset(&self) -> bool {
         self.sink.reset
+    }
+
+    /// 擦除整屏（CSI 2 J）时，正在等待回显的命令历史锚点需要立刻结算。
+    pub fn screen_cleared(&self) -> bool {
+        self.sink.screen_cleared
     }
 
     /// 取走本轮扫描中旁路捕到的最新工作目录（`OSC 7` / `OSC 9;9`）。
@@ -115,6 +121,7 @@ struct Sink {
     cwd: Option<String>,
     screen_change: bool,
     reset: bool,
+    screen_cleared: bool,
 }
 
 impl Perform for Sink {
@@ -127,12 +134,12 @@ impl Perform for Sink {
                 .any(|param| matches!(param, [47] | [1047] | [1049]))
         {
             self.screen_change = true;
-        } else if !ignore
-            && intermediates.is_empty()
-            && action == 'J'
-            && params.iter().next() == Some(&[3][..])
-        {
-            self.reset = true;
+        } else if !ignore && intermediates.is_empty() && action == 'J' {
+            match params.iter().next() {
+                Some([3]) => self.reset = true,
+                Some([2]) => self.screen_cleared = true,
+                _ => {}
+            }
         }
     }
 
@@ -153,7 +160,7 @@ impl Perform for Sink {
 
     /// 扫到标记就喊停，好让调用方在这一刻去读屏幕。
     fn terminated(&self) -> bool {
-        self.mark.is_some() || self.screen_change || self.reset
+        self.mark.is_some() || self.screen_change || self.reset || self.screen_cleared
     }
 }
 

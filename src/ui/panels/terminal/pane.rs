@@ -56,7 +56,7 @@ use crate::{
         Emulator, EmulatorEvent, FileLink, GridPoint, LinkMatch, LinkTarget, SearchQuery,
         TerminalBounds, cursor, cwd, font, links,
         right_click::{self, RightClickMode},
-        rows_under_the_bar, shell_integration, smart_drop,
+        rows_under_the_bar, smart_drop,
     },
     ui::{
         dialogs::{HostTrustDialog, TrustDecision, TrustDecisionHandler},
@@ -260,7 +260,7 @@ pub enum TerminalPaneEvent {
     CloseRequested,
     /// 有话要跟用户说，但只有面板那层拿得到弹通知的上下文。
     Notify(SharedString),
-    /// 这条 shell 里跑完了几条命令（shell 自己打的 OSC 133 标记，见
+    /// 这条 shell 里刚提交并完成回显的命令（纯本地采集，见
     /// [`crate::terminal`]）。窗格不知道自己是哪台主机，落库归标签页。
     CommandsRecorded(Vec<CommandRun>),
     /// 用户请求助手分析一个已完成的命令块。命令和输出在窗格这里从终端快照中取出，
@@ -757,9 +757,6 @@ impl TerminalPane {
         self.emulator = Some(emulator);
         self.error = None;
         self.remote_shell = true;
-        if self.host.shell_integration {
-            self.install_shell_integration(cx);
-        }
         cx.notify();
     }
 
@@ -857,9 +854,6 @@ impl TerminalPane {
         self.emulator = Some(emulator);
         self.error = None;
         self.remote_shell = true;
-        if self.host.shell_integration {
-            self.install_shell_integration(cx);
-        }
         cx.notify();
     }
 
@@ -1012,17 +1006,7 @@ impl TerminalPane {
         self.emulator = Some(emulator);
         self.error = None;
         self.remote_shell = true;
-        // 这台主机上开着开关就在这儿装。只有这条路会走到 —— SSH 拨不通时
-        // 错误直接留在占位终端里（见 [`Self::show_ssh_failure`]），不会拿到
-        // 别处机器去自作主张地装集成。
-        //
-        // 读的是**此刻**的 `self.host`：拨号那会儿用户可能刚在命令历史里把
-        // 开关扳开，[`Self::set_shell_integration`] 已经把新值推下来了。
-        if self.host.shell_integration {
-            self.install_shell_integration(cx);
-        }
-        // 容器终端和持久化终端都要在登录 shell 已经装好集成后再发送自己的命令。
-        // 否则 shell 集成脚本可能被送进 tmux 客户端，污染用户正在恢复的会话。
+        // 容器终端和持久化终端在连接建立后发送待执行命令。
         if let Some(cmd) = self.pending_line.take() {
             self.send_line(&cmd, cx);
         }
@@ -1030,26 +1014,11 @@ impl TerminalPane {
         cx.notify();
     }
 
-    /// 这台主机的 shell 集成开关换了档，标签页把新值推下来。
-    ///
-    /// 窗格手上那份 `Host` 是构造时拷的一份快照，不推的话它会一直停在开会话
-    /// 那一刻的样子 —— 正在拨号的这条连上之后，[`Self::adopt`] 读到的还是旧
-    /// 值，用户刚扳的那一下就丢了。
-    ///
-    /// 已经连上的当场装；还没连上的什么都不做，`adopt` 会照着这个新值补上。
-    pub fn set_shell_integration(&mut self, on: bool, cx: &mut Context<Self>) {
-        self.host.shell_integration = on;
-        if on && self.remote_shell && self.connected(cx) {
-            self.install_shell_integration(cx);
-        }
-    }
-
     /// 这台主机的终端配色换了，标签页把新值推下来。
     ///
-    /// 同 [`Self::set_shell_integration`]：窗格手上那份 `Host` 是构造时拷的一份
-    /// 快照，不推的话它会一直画着开会话那一刻的配色。这一格每帧都要读
-    /// （`AnsiPalette::for_host` 与铺底色那一处），所以推完还得通知重画 ——
-    /// 不通知的话满屏格子还是旧色，只有新开的标签页是新配色。
+    /// 窗格手上那份 `Host` 是构造时拷的一份快照，不推的话它会一直画着开会话
+    /// 那一刻的配色。这一格每帧都要读（`AnsiPalette::for_host` 与铺底色那一处），
+    /// 所以推完还得通知重画 —— 不通知的话满屏格子还是旧色，只有新开的标签页是新配色。
     pub fn set_terminal_scheme(&mut self, scheme: SharedString, cx: &mut Context<Self>) {
         if self.host.terminal_scheme == scheme {
             return;
@@ -1085,15 +1054,6 @@ impl TerminalPane {
     #[cfg(test)]
     pub(crate) fn terminal_font_size(&self) -> Option<f32> {
         self.host.terminal_font_size
-    }
-
-    /// 往这条 shell 里装一份 OSC 133 集成。
-    ///
-    /// 就是把 [`shell_integration::SCRIPT`] 当成一条用户敲的命令送进去，所以
-    /// 对端会把它原样回显在屏幕上 —— 那不是噪音，是"我们刚往你的服务器上打了
-    /// 这行字"的证据。装重了也不要紧，那一行自己带门闩。
-    fn install_shell_integration(&mut self, cx: &mut Context<Self>) {
-        self.send_line(shell_integration::SCRIPT, cx);
     }
 
     fn attach_emulator(&self, emulator: &Entity<Emulator>, cx: &mut Context<Self>) {

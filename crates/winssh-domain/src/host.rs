@@ -381,16 +381,9 @@ pub struct Host {
     /// 凡进终端面板的协议（SSH / Telnet / 串口）都用得上；别的协议主机原样存着
     /// 但没人读。
     pub terminal_font_size: Option<f32>,
-    /// 每次连上这台机器，要不要往对端 shell 里装一份 OSC 133 标记。
-    ///
-    /// 不进 [`HostDraft`]：和采集节奏、转发规则一样，它是连上之后在命令历史
-    /// 那扇窗里开的，主机表单不认这一列。开它等于"每次连上都替我往这台服务器
-    /// 上打一行字"，所以出厂是关的，打开之前要用户看过那一行并点头 ——
-    /// 送的是什么见 [`crate::terminal::shell_integration::SCRIPT`]。
-    pub shell_integration: bool,
     /// SFTP 面板"收藏夹"里的那些远端目录，按用户加进去的先后排。
     ///
-    /// 不进 [`HostDraft`]：跟转发规则、shell 集成一个口径 —— 它是连上这台主机
+    /// 不进 [`HostDraft`]：跟转发规则一个口径 —— 它是连上这台主机
     /// 之后在 SFTP 面板里点星星攒出来的，主机表单不该管、也不能顺手抹掉。每次
     /// 都是整份重写，见 [`HostService::update_favorites`]。
     pub favorites: Vec<SharedString>,

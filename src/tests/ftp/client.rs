@@ -41,7 +41,6 @@ fn live_host(security: FtpSecurity) -> crate::host::Host {
         sftp: Default::default(),
         terminal_scheme: "".into(),
         terminal_font_size: None,
-        shell_integration: false,
         favorites: Vec::new(),
     }
 }

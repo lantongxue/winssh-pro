@@ -91,7 +91,7 @@ use crate::{
         theme::{AppIcon, palette},
         views::{
             CommandHistoryView, DockerView, DockerViewEvent, ForwardsHandler, ForwardsView,
-            HistoryRunHandler, SessionTool, ShellIntegrationHandler,
+            HistoryRunHandler, SessionTool,
         },
     },
 };
@@ -132,11 +132,8 @@ pub enum SessionEvent {
     Ended,
     /// 这个标签页改了**主机那一行**（不是会话状态），库里已经是新值。
     ///
-    /// 目前只有 shell 集成那个开关走这条路（[`TerminalPanel::save_shell_integration`]）：
-    /// 它是从会话里扳的，可主机列表手上那份快照是开会话那一刻拷的，不说一声
-    /// 的话它会一直停在旧值 —— 下次从列表里开会话，带过去的还是"没开"，
-    /// 用户扳的那一下就等于没扳（窗格照着手上那份 [`Host`] 决定连上之后
-    /// 装不装，见 [`TerminalPane`] 的 `adopt`）。
+    /// 终端配色/字号、SFTP 收藏夹等在会话里修改后，主机列表手上的快照仍停在
+    /// 开会话那一刻，报这一声让主机列表重新从库里读一份。
     HostChanged,
     /// 用户要"复制会话"：照着同一条主机记录再开一扇标签页、重新拨一条连接。
     ///
@@ -317,7 +314,6 @@ fn display_host(id: String, name: SharedString, platform: SharedString) -> Host 
         sftp: Default::default(),
         terminal_scheme: "".into(),
         terminal_font_size: None,
-        shell_integration: false,
         favorites: Vec::new(),
     }
 }
@@ -939,7 +935,6 @@ impl TerminalPanel {
             sftp: Default::default(),
             terminal_scheme: "".into(),
             terminal_font_size: None,
-            shell_integration: false,
             favorites: Vec::new(),
         };
         Self::build(host, Source::Detached, None, dock_area, window, cx)
@@ -1016,26 +1011,9 @@ impl TerminalPanel {
                     })
                     .ok();
                 });
-                let weak = cx.entity().downgrade();
-                let on_shell_integration: ShellIntegrationHandler =
-                    Rc::new(move |on, window, cx| {
-                        weak.update(cx, |this: &mut Self, cx| {
-                            this.save_shell_integration(on, window, cx)
-                        })
-                        .ok();
-                    });
                 // 读库不在这里起：等右栏真的看这一页时再读（`set_visible`），
                 // 常驻实体平时不碰 I/O。
-                cx.new(|cx| {
-                    CommandHistoryView::new(
-                        host.clone(),
-                        service,
-                        on_run,
-                        on_shell_integration,
-                        window,
-                        cx,
-                    )
-                })
+                cx.new(|cx| CommandHistoryView::new(host.clone(), service, on_run, window, cx))
             });
 
             let mut this = Self {
@@ -1300,25 +1278,37 @@ impl TerminalPanel {
         }
     }
 
-    /// 把刚跑完的这几条记进这台主机的历史。
+    /// 把刚跑完的这几条记进这台主机的历史；若右侧历史栏正打开着，落库后实时追加到顶部。
     ///
     /// 分屏出来的两个窗格记的是同一台主机 —— 历史跟着主机走，不跟着窗格或者
     /// 会话走（见 [`crate::command_history`]），所以这里不必分是哪一半送上来的。
     ///
     /// 落库是异步的，也可能失败（库文件没了、盘满了）。失败只记日志，不弹通知：
     /// 用户正在敲下一条命令，一条历史没记上不值得打断他。
-    fn record_commands(&self, runs: Vec<CommandRun>, _cx: &mut Context<Self>) {
+    fn record_commands(&self, runs: Vec<CommandRun>, cx: &mut Context<Self>) {
         let Some(history) = self.history.clone() else {
             return;
         };
         let host_id = self.host.id.to_string();
-        crate::db::runtime().spawn(async move {
+        let history_view = self.history_view.clone();
+        let refresh_visible = self.shown_tool == Some(SessionTool::History);
+        cx.spawn(async move |_, cx| {
+            let mut saved = Vec::new();
             for run in runs {
-                if let Err(error) = history.record(&host_id, run).await {
-                    log::warn!("命令历史落库失败：{error:#}");
+                match history.record(&host_id, run).await {
+                    Ok(Some(record)) => saved.push(record),
+                    Ok(None) => {}
+                    Err(error) => log::warn!("命令历史落库失败：{error:#}"),
                 }
             }
-        });
+            if !saved.is_empty()
+                && refresh_visible
+                && let Some(view) = history_view
+            {
+                view.update(cx, |view, cx| view.prepend_records(saved, cx));
+            }
+        })
+        .detach();
     }
 
     /// 焦点落在哪一半，哪一半就是活动的。
@@ -1873,8 +1863,7 @@ impl TerminalPanel {
                     // 开 SFTP 栏时面板拿到的那份 —— 不换的话，新一栏启动时读到的
                     // 是开会话那一刻的旧收藏夹，关上再开就像没收藏过。
                     this.host = host.clone();
-                    // 主机列表（HostExplorer）听见这一声也会回库重读一份，
-                    // 跟 shell 集成同一个广播（`save_shell_integration`）。
+                    // 主机列表（HostExplorer）听见这一声也会回库重读一份。
                     cx.emit(SessionEvent::HostChanged);
                     cx.notify();
                 }
@@ -2149,51 +2138,6 @@ impl TerminalPanel {
         self.request_tool(SessionTool::History, window, cx);
     }
 
-    /// 记下这台主机要不要自动装 shell 集成，并在打开时立刻装进当前这条会话。
-    ///
-    /// 顺序和保存转发规则一样：先在本会话里生效，再落库 —— 用户扳开关是想
-    /// **现在**就开始记，不是下次连上才开始。
-    ///
-    /// 新值推给**每一个**窗格，不只是活动的那一半：分屏出来的两条 shell 是各自
-    /// 独立的进程，一条装了另一条照样不发标记，而历史是按主机记的（见
-    /// [`crate::command_history`]）—— 只装一半的话，用户会看到"同一台机器上
-    /// 有时记得下有时记不下"。关掉时也要推，窗格手上那份快照才不会过期。
-    fn save_shell_integration(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.host.shell_integration = on;
-        cx.notify();
-
-        for pane in self.panes.clone() {
-            pane.update(cx, |pane, cx| pane.set_shell_integration(on, cx));
-        }
-        // 不回推右栏那扇历史页：开关正是从它那儿扳的，它自己的快照在
-        // `apply_shell_integration` 里已经先改过了；再 update 它一次会撞上
-        // "already being updated"（这一刻它正被确认框的回调借着）。
-
-        let Some(hosts) = self.hosts.clone() else {
-            // 本机 Shell 没有主机记录。这一档根本走不到（`history_view` 跟着
-            // `hosts` 走），留着是为了万一将来走得到时不会悄悄丢掉。
-            return;
-        };
-        let id = self.host.id.clone();
-        cx.spawn_in(window, async move |this, cx| {
-            let outcome = hosts.update_shell_integration(&id, on).await;
-            this.update_in(cx, |_, window, cx| {
-                match outcome {
-                    // 落库了才报：主机列表听见这一声会回库里重读一份快照
-                    // （[`SessionEvent::HostChanged`]），写失败的话重读出来的
-                    // 还是旧值，报了只是让它白跑一趟。
-                    Ok(()) => cx.emit(SessionEvent::HostChanged),
-                    Err(error) => window.push_notification(
-                        t!("terminal.save_shell_integration_failed", error => format!("{error:#}")),
-                        cx,
-                    ),
-                }
-            })
-            .ok();
-        })
-        .detach();
-    }
-
     /// 打开配色选择器：左栏一列可搜索的方案，右栏一整片真终端预览与字号滑块。
     ///
     /// 只有"确定"会走到这儿：选中与拖动字号本身只换选择器里那片预览，这条会话的
@@ -2232,8 +2176,7 @@ impl TerminalPanel {
     /// 换这条会话的配色与字号覆盖，先在本会话里生效。
     ///
     /// 新值推给**每一个**窗格，不只是活动的那一半：分屏出来的两条 shell 各自
-    /// 画各自的网格，只推一半的话，另一半点亮着的还是旧配色与旧字号（同
-    /// [`Self::save_shell_integration`]）。
+    /// 画各自的网格，只推一半的话，另一半点亮着的还是旧配色与旧字号。
     fn apply_session_appearance(
         &mut self,
         scheme: SharedString,
@@ -2260,7 +2203,7 @@ impl TerminalPanel {
 
     /// 换配色与字号并写回这台主机。
     ///
-    /// 顺序和保存转发规则、保存 shell 集成一样：先在本会话里生效，再落库。
+    /// 顺序和保存转发规则一样：先在本会话里生效，再落库。
     /// 落库失败只报一声 —— 终端已经换好了，用户看得见，那一句说的是"下次连上
     /// 不一定是这一套"。
     fn save_terminal_appearance(
@@ -2285,7 +2228,7 @@ impl TerminalPanel {
                 .await;
             this.update_in(cx, |_, window, cx| match outcome {
                 // 落库了才报：主机列表听见这一声会回库里重读一份快照
-                // （[`SessionEvent::HostChanged`]），跟 shell 集成那一条同理。
+                // （[`SessionEvent::HostChanged`]）。
                 Ok(()) => cx.emit(SessionEvent::HostChanged),
                 Err(error) => window.push_notification(
                     t!("terminal.save_terminal_appearance_failed", error => format!("{error:#}")),

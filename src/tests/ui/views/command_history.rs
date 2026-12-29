@@ -1,4 +1,3 @@
-
 use super::*;
 use crate::host::{AuthMethod, Host, MonitorIntervals};
 use std::cell::RefCell;
@@ -31,24 +30,21 @@ fn host() -> Host {
         forwards: Vec::new(),
         tags: Vec::new(),
         proxy: Default::default(),
-        shell_integration: false,
         favorites: Vec::new(),
     }
 }
 
-/// 三条历史，把那一列的三种样子都占上：成了、败了、不知道。
 fn records() -> Vec<CommandRecord> {
     [
-        ("docker compose up -d", Some(0)),
-        ("cat /etc/nginx/missing.conf", Some(1)),
-        ("tail -f /var/log/syslog", None),
+        "docker compose up -d",
+        "cat /etc/nginx/missing.conf",
+        "tail -f /var/log/syslog",
     ]
     .into_iter()
     .enumerate()
-    .map(|(at, (command, exit_code))| CommandRecord {
+    .map(|(at, command)| CommandRecord {
         id: format!("cmd-{at}").into(),
         command: command.into(),
-        exit_code,
         executed_at: "2026-09-12 10:24:31".into(),
     })
     .collect()
@@ -66,10 +62,6 @@ impl Render for Harness {
 
 /// 把视图挂进窗口画一帧。
 ///
-/// 外面套一层 [`Root`]：shell 集成那个确认框（`open_alert_dialog`）要窗口
-/// 第一层是 `Root`，不然直接 panic。标题行现在在视图自己的 [`Render`] 里，
-/// 单画这一个实体就覆盖得到。
-///
 /// 快照是**直接塞进去**的，不走 `load` —— 那一步要跨到数据层的 tokio
 /// runtime 上，而 gpui 的测试调度器会把任何来自别的线程的唤醒判成不确定。
 /// 这里要验的是"这份数据画不画得出来"，读库归服务层那几个用例。
@@ -77,16 +69,6 @@ fn draw(
     cx: &mut gpui_kit::TestAppContext,
     records: Vec<CommandRecord>,
     on_run: HistoryRunHandler,
-) -> (Entity<CommandHistoryView>, &mut gpui_kit::VisualTestContext) {
-    draw_with(cx, records, on_run, Rc::new(|_, _, _| {}))
-}
-
-/// 同上，但连 shell 集成那个开关的回调也接出来。
-fn draw_with(
-    cx: &mut gpui_kit::TestAppContext,
-    records: Vec<CommandRecord>,
-    on_run: HistoryRunHandler,
-    on_shell_integration: ShellIntegrationHandler,
 ) -> (Entity<CommandHistoryView>, &mut gpui_kit::VisualTestContext) {
     use gpui_kit::component::Root;
 
@@ -96,8 +78,7 @@ fn draw_with(
     cx.update(gpui_kit::init);
     let (root, cx) = cx.add_window_view(|window, cx| {
         let dialog = cx.new(|cx| {
-            let mut this =
-                CommandHistoryView::new(host(), service, on_run, on_shell_integration, window, cx);
+            let mut this = CommandHistoryView::new(host(), service, on_run, window, cx);
             this.records = records;
             this.loading = false;
             this.apply_filter(cx);
@@ -124,14 +105,12 @@ fn the_dialog_draws_all_the_way_through(cx: &mut gpui_kit::TestAppContext) {
     cx.update(|window, cx| window.draw(cx).clear(cx));
 }
 
-/// 一条都没有时画的是另一条分支（空状态那句话），它同样要画得出来。
+/// 一条都没有时画的是空状态分支，它同样要画得出来。
 #[gpui_kit::test]
 fn an_empty_history_draws_its_empty_state(cx: &mut gpui_kit::TestAppContext) {
     let (dialog, cx) = draw(cx, Vec::new(), Rc::new(|_, _, _| {}));
     cx.update(|window, cx| window.draw(cx).clear(cx));
     dialog.read_with(cx, |this, _| {
-        // 读完库、确实一条没有 —— 这句话要点破"对端 shell 得打标记"，
-        // 不然用户只会以为功能坏了。
         assert_eq!(
             this.empty_note(),
             SharedString::from(t!("command_history.empty"))
@@ -197,111 +176,116 @@ fn clicking_a_row_sends_that_command_back(cx: &mut gpui_kit::TestAppContext) {
     assert_eq!(sent.borrow().as_deref(), Some("docker compose up -d"));
 }
 
-/// 扳到**开**不算数：先弹一层把那一行摆出来，用户没点头之前什么都不做。
-///
-/// 这一条钉的是这个功能里最要紧的一句承诺 —— 我们要往用户的服务器上打字，
-/// 那一下必须是他亲手点的。开关自己也不许提前扳过去：它显示的是这台主机
-/// 现在的样子，不是我们打算把它变成的样子。
+/// 实时追加的新命令应当倒序插在最前面（最新在前），并遵守当前筛选词与容量上限。
 #[gpui_kit::test]
-fn turning_it_on_asks_before_typing_anything(cx: &mut gpui_kit::TestAppContext) {
-    let reported: Rc<RefCell<Option<bool>>> = Rc::new(RefCell::new(None));
-    let recorder = reported.clone();
-    let (dialog, cx) = draw_with(
-        cx,
-        records(),
-        Rc::new(|_, _, _| {}),
-        Rc::new(move |on, _, _| *recorder.borrow_mut() = Some(on)),
-    );
-
-    cx.update(|window, cx| {
-        dialog.update(cx, |this, cx| {
-            this.toggle_shell_integration(true, window, cx)
-        });
-    });
-    // 确认框连同里头那块脚本都要画得出来 —— 用户看不到那一行就没法点头。
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-
-    assert!(
-        cx.update(|window, cx| window.has_active_dialog(cx)),
-        "扳到开应当先弹一层确认"
-    );
-    assert_eq!(*reported.borrow(), None, "还没点头就报上去了");
-    dialog.read_with(cx, |this, _| {
-        assert!(!this.shell_integration, "开关不该抢在确认之前扳过去");
-    });
-}
-
-/// 点了"装上"才真的算数：开关跟着扳过去，新值也报给宿主。
-#[gpui_kit::test]
-fn confirming_flips_the_switch_and_reports_it(cx: &mut gpui_kit::TestAppContext) {
-    let reported: Rc<RefCell<Option<bool>>> = Rc::new(RefCell::new(None));
-    let recorder = reported.clone();
-    let (dialog, cx) = draw_with(
-        cx,
-        records(),
-        Rc::new(|_, _, _| {}),
-        Rc::new(move |on, _, _| *recorder.borrow_mut() = Some(on)),
-    );
-
-    // 确认框那颗 OK 走的就是这一句。
-    cx.update(|window, cx| {
-        dialog.update(cx, |this, cx| {
-            this.apply_shell_integration(true, window, cx)
-        });
-    });
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-
-    assert_eq!(*reported.borrow(), Some(true));
-    dialog.read_with(cx, |this, _| assert!(this.shell_integration));
-}
-
-/// 扳到**关**不弹框：停手不需要许可。
-#[gpui_kit::test]
-fn turning_it_off_takes_effect_at_once(cx: &mut gpui_kit::TestAppContext) {
-    let reported: Rc<RefCell<Option<bool>>> = Rc::new(RefCell::new(None));
-    let recorder = reported.clone();
-    let (dialog, cx) = draw_with(
-        cx,
-        records(),
-        Rc::new(|_, _, _| {}),
-        Rc::new(move |on, _, _| *recorder.borrow_mut() = Some(on)),
-    );
-    cx.update(|_, cx| {
-        dialog.update(cx, |this, _| this.shell_integration = true);
-    });
-
-    cx.update(|window, cx| {
-        dialog.update(cx, |this, cx| {
-            this.toggle_shell_integration(false, window, cx)
-        });
-    });
-    cx.update(|window, cx| window.draw(cx).clear(cx));
-
-    assert_eq!(*reported.borrow(), Some(false));
-    assert!(
-        !cx.update(|window, cx| window.has_active_dialog(cx)),
-        "关掉不该弹任何东西"
-    );
-    dialog.read_with(cx, |this, _| assert!(!this.shell_integration));
-}
-
-/// 开关开着时画的是另一条分支（说明文字换了一句），它同样要画得出来。
-#[gpui_kit::test]
-fn the_switch_draws_in_both_positions(cx: &mut gpui_kit::TestAppContext) {
+fn prepending_live_records_places_newest_first_and_respects_filter(
+    cx: &mut gpui_kit::TestAppContext,
+) {
     let (dialog, cx) = draw(cx, records(), Rc::new(|_, _, _| {}));
-    cx.update(|_, cx| {
-        dialog.update(cx, |this, cx| {
-            this.shell_integration = true;
-            cx.notify();
-        });
+
+    dialog.update(cx, |this, cx| {
+        this.prepend_records(
+            vec![
+                CommandRecord {
+                    id: "cmd-new-1".into(),
+                    command: "systemctl reload nginx".into(),
+                    executed_at: "2026-09-12 10:25:01".into(),
+                },
+                CommandRecord {
+                    id: "cmd-new-2".into(),
+                    command: "uptime".into(),
+                    executed_at: "2026-09-12 10:25:02".into(),
+                },
+            ],
+            cx,
+        );
+    });
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+
+    dialog.read_with(cx, |this, _| {
+        assert_eq!(
+            this.record_at(0).map(|r| r.command.as_ref()),
+            Some("uptime")
+        );
+        assert_eq!(
+            this.record_at(1).map(|r| r.command.as_ref()),
+            Some("systemctl reload nginx")
+        );
+        assert_eq!(this.visible.len(), 5);
+        assert_eq!(this.row_sizes.len(), 5);
+    });
+
+    // 搜索框有过滤词时，实时追加仍维持过滤口径。
+    dialog.update_in(cx, |this, window, cx| {
+        this.search
+            .update(cx, |input, cx| input.set_value("nginx", window, cx));
+        this.apply_filter(cx);
+        this.prepend_records(
+            vec![
+                CommandRecord {
+                    id: "cmd-new-3".into(),
+                    command: "whoami".into(),
+                    executed_at: "2026-09-12 10:25:03".into(),
+                },
+                CommandRecord {
+                    id: "cmd-new-4".into(),
+                    command: "nginx -t".into(),
+                    executed_at: "2026-09-12 10:25:04".into(),
+                },
+            ],
+            cx,
+        );
+    });
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+
+    dialog.read_with(cx, |this, _| {
+        let visible: Vec<&str> = (0..this.visible.len())
+            .filter_map(|i| this.record_at(i).map(|r| r.command.as_ref()))
+            .collect();
+        assert_eq!(
+            visible,
+            vec![
+                "nginx -t",
+                "systemctl reload nginx",
+                "cat /etc/nginx/missing.conf"
+            ]
+        );
+    });
+}
+
+#[test]
+fn format_command_detail_keeps_short_text_and_truncates_utf8_safely() {
+    let short = "php think achievement:recalc --env=prod";
+    assert_eq!(format_command_detail(short).as_ref(), short);
+
+    let exact = "中".repeat(DETAIL_MAX_CHARS);
+    assert_eq!(format_command_detail(&exact).as_ref(), exact);
+
+    let oversized = "中".repeat(DETAIL_MAX_CHARS + 25);
+    let formatted = format_command_detail(&oversized);
+    assert!(formatted.ends_with('…'));
+    assert_eq!(formatted.chars().count(), DETAIL_MAX_CHARS + 1);
+}
+
+/// 悬停命令详情浮层在长命令下能完整构造并走完渲染，不发生越界或 panic。
+#[gpui_kit::test]
+fn command_detail_tooltip_builds_and_draws_for_long_command(cx: &mut gpui_kit::TestAppContext) {
+    struct TipHarness(AnyView);
+    impl Render for TipHarness {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().child(self.0.clone())
+        }
+    }
+
+    let long = SharedString::from(format!(
+        "php think achievement:recalc --path=/www/ali-intl.5/app/service --ids={}",
+        "10086,".repeat(40)
+    ));
+    let executed_at = SharedString::from("2026-12-29 14:51:10");
+
+    cx.update(gpui_kit::init);
+    let (_view, cx) = cx.add_window_view(|window, cx| {
+        TipHarness(build_command_tooltip(&long, &executed_at, window, cx))
     });
     cx.update(|window, cx| window.draw(cx).clear(cx));
 }
-
-// 「清空」和行尾那颗「删除」都没有界面层的用例：
-// [`CommandHistoryView::clear`] 与 [`CommandHistoryView::delete`] 都会派
-// 一次落库到数据层的 tokio runtime 上，而 gpui 的测试调度器一看到来自别的
-// 线程的唤醒就判这个测试不确定（整个测试进程 abort，不只是这一条挂）。
-// 这两件事本身归服务层那两条用例
-// （`CommandHistoryService::tests::clearing_one_host_leaves_the_others_alone`、
-// `…::deleting_one_record_leaves_its_neighbours`）。

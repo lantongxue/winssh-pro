@@ -142,10 +142,6 @@ impl HostService {
                         terminal_font_size: Set(crate::terminal::font::normalize_host_size(
                             draft.terminal_font_size,
                         )),
-                        // shell 集成同理不在表单里，新主机一律不装 ——
-                        // 往对端打字这件事只能由用户自己在命令历史那扇窗里开
-                        // （[`Self::update_shell_integration`]）。
-                        shell_integration: Set(false),
                         // 收藏夹同理不在表单里，新主机是空的；它由 SFTP 面板右侧
                         // 那一颗 ⭐/📌 在用户连上以后自己攒（[`Self::update_favorites`]）。
                         favorites: Set(String::new()),
@@ -183,7 +179,6 @@ impl HostService {
                 terminal_font_size: crate::terminal::font::normalize_host_size(
                     draft.terminal_font_size,
                 ),
-                shell_integration: false,
                 favorites: Vec::new(),
             })
         })
@@ -223,14 +218,12 @@ impl HostService {
                         key_content: Set(draft.key_content.clone()),
                         key_passphrase: Set(draft.key_passphrase.clone()),
                         jump_host_id: Set(jump_host_id),
-                        // 表单不认这五列，别把用户在监控面板里调好的节奏、
-                        // 在端口转发对话框里加的规则、在命令历史里开的 shell
-                        // 集成、在 SFTP 面板里攒的收藏夹顺手抹掉。`NotSet` 的列
-                        // 不会进 UPDATE 语句。
+                        // 表单不认这四列，别把用户在监控面板里调好的节奏、
+                        // 在端口转发对话框里加的规则、在 SFTP 面板里攒的收藏夹
+                        // 顺手抹掉。`NotSet` 的列不会进 UPDATE 语句。
                         monitor_interval_secs: ActiveValue::NotSet,
                         status_interval_secs: ActiveValue::NotSet,
                         forwards: ActiveValue::NotSet,
-                        shell_integration: ActiveValue::NotSet,
                         favorites: ActiveValue::NotSet,
                         tags: Set(crate::host::encode_tags(&draft.tags)),
                         proxy: Set(crate::proxy::encode(&draft.proxy)),
@@ -352,7 +345,6 @@ impl HostService {
                         sftp_settings: Set(source.sftp_settings.clone()),
                         terminal_scheme: Set(source.terminal_scheme.clone()),
                         terminal_font_size: Set(source.terminal_font_size),
-                        shell_integration: Set(source.shell_integration),
                         favorites: Set(source.favorites.clone()),
                     },
                 )
@@ -435,7 +427,7 @@ impl HostService {
 
     /// 把这台主机的 SFTP 收藏夹整份写回去。
     ///
-    /// 与 `update_forwards`、`update_shell_integration` 同一个套路：表单不认
+    /// 与 `update_forwards` 同一个套路：表单不认
     /// 这一列，收藏夹是连上以后在 SFTP 面板里点那种星加出来的。整份重写
     /// 而不是按条增删 —— 每次实际上是从面板内存里新算出来的整份列表。
     pub async fn update_favorites(&self, id: &str, favorites: &[SharedString]) -> Result<()> {
@@ -457,33 +449,9 @@ impl HostService {
         .await
     }
 
-    /// 记下这台主机要不要自动装 shell 集成。
-    ///
-    /// 和采集节奏、转发规则一样独立于 [`Self::update_host`]：主机表单不认这一列
-    /// （见 [`Host::shell_integration`]）。这一列的意思是"下次连上它就替我往这台
-    /// 服务器上打一行字"，所以写进来的只能是用户在界面上亲手扳过的那一下 ——
-    /// 装的是什么见 [`crate::terminal::shell_integration::SCRIPT`]。
-    pub async fn update_shell_integration(&self, id: &str, enabled: bool) -> Result<()> {
-        let this = self.clone();
-        let id = id.to_owned();
-        db::run(async move {
-            let affected = this
-                .repo
-                .update_host_shell_integration(&this.db, &id, enabled)
-                .await?;
-            ensure!(
-                affected == 1,
-                "{}",
-                t!("host_service.host_missing", id => id)
-            );
-            Ok(())
-        })
-        .await
-    }
-
     /// 记下这台主机的终端配色。
     ///
-    /// 和 shell 集成开关那一条同一个来路：会话工具条上那颗配色按钮手上只有
+    /// 与转发规则同一个来路：会话工具条上那颗配色按钮手上只有
     /// 方案 id，而主机表单整行重写那条路它走不了（十几格它都不知道）。空串是
     /// 合法的值 —— 意思正是"跟随全局"，跟库里放着的出厂档是同一个词。
     pub async fn update_terminal_scheme(&self, id: &str, scheme: &str) -> Result<()> {
@@ -673,7 +641,6 @@ fn hydrate_host(host: host::Model) -> Host {
         sftp: winssh_domain::settings::sftp::decode(&host.sftp_settings),
         terminal_scheme: host.terminal_scheme.into(),
         terminal_font_size: crate::terminal::font::normalize_host_size(host.terminal_font_size),
-        shell_integration: host.shell_integration,
         favorites: crate::host::decode_favorites(&host.favorites),
     }
 }

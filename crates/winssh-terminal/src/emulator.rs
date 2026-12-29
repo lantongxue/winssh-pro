@@ -42,6 +42,7 @@ use polling::{Event as PollEvent, PollMode, Poller};
 
 use super::{
     blocks::{BlockTracker, CommandFold, RunningFold},
+    history::CommandHistoryTracker,
     keys::to_esc_str,
     local_shell::{default_shell, default_working_directory},
     projection::Projection,
@@ -50,10 +51,9 @@ use super::{
     timestamps::{TimestampTracker, VisibleTimestamp},
 };
 
-use super::shell_integration::should_record;
 use russh::{Channel, client::Handle, client::Msg as ClientMsg};
 use rust_i18n::t;
-use winssh_domain::command_history::CommandRun;
+use winssh_domain::command_history::{CommandRun, should_record};
 use winssh_serial::SerialConnection;
 use winssh_ssh::{SshHandler, spawn_bridge};
 use winssh_telnet::TelnetConnection;
@@ -491,11 +491,13 @@ pub struct Emulator {
     /// 上一次报给对端的鼠标格子。移动与拖动只在**跨过格子边界**时才报一次，
     /// 不然一次划过屏幕就是几百条报文，对端（btop、vim）会被淹掉。
     last_mouse_cell: Option<(usize, usize)>,
-    /// OSC 133 标记的旁路解析（见 [`super::semantic`]）。和 `parser` 一样有
-    /// 跨调用的状态，一条序列可能被切在两次写入之间。
+    /// OSC 133 / OSC 7 / 清屏切屏的旁路解析（见 [`super::semantic`]）。和 `parser`
+    /// 一样有跨调用的状态，一条序列可能被切在两次写入之间。
     marks: MarkScanner,
-    /// 命令识别走到哪一步了。
+    /// 原生 OSC 133 状态机（仅用于增强终端左侧执行时间槽的精确退出码与耗时）。
     command: CommandState,
+    /// 纯本地命令历史追踪器（零注入、不依赖 OSC 133）。
+    history_tracker: CommandHistoryTracker,
     /// 命令块模式的状态与已完成区块列表。
     blocks: BlockTracker,
     /// 命令执行时间追踪器（与命令块并行，未开显示时也在后台轻量记录）。
@@ -601,6 +603,7 @@ impl Emulator {
                 parser: Processor::new(),
                 marks: MarkScanner::default(),
                 command: CommandState::Idle,
+                history_tracker: CommandHistoryTracker::default(),
                 blocks: BlockTracker::default(),
                 timestamps: TimestampTracker::default(),
                 recorded: Vec::new(),
@@ -658,6 +661,7 @@ impl Emulator {
                 parser: Processor::new(),
                 marks: MarkScanner::default(),
                 command: CommandState::Idle,
+                history_tracker: CommandHistoryTracker::default(),
                 blocks: BlockTracker::default(),
                 timestamps: TimestampTracker::default(),
                 recorded: Vec::new(),
@@ -718,6 +722,7 @@ impl Emulator {
                 parser: Processor::new(),
                 marks: MarkScanner::default(),
                 command: CommandState::Idle,
+                history_tracker: CommandHistoryTracker::default(),
                 blocks: BlockTracker::default(),
                 timestamps: TimestampTracker::default(),
                 recorded: Vec::new(),
@@ -780,6 +785,7 @@ impl Emulator {
                 parser: Processor::new(),
                 marks: MarkScanner::default(),
                 command: CommandState::Idle,
+                history_tracker: CommandHistoryTracker::default(),
                 blocks: BlockTracker::default(),
                 timestamps: TimestampTracker::default(),
                 recorded: Vec::new(),
@@ -829,6 +835,7 @@ impl Emulator {
                 parser: Processor::new(),
                 marks: MarkScanner::default(),
                 command: CommandState::Idle,
+                history_tracker: CommandHistoryTracker::default(),
                 blocks: BlockTracker::default(),
                 timestamps: TimestampTracker::default(),
                 recorded: Vec::new(),
@@ -1049,10 +1056,17 @@ impl Emulator {
             return;
         }
         self.exited = true;
-        // 断开连接时只结算对端明确标记过的命令，同时结束时间槽中的运行态命令。
+        // 断开连接时结算时间槽中的运行态命令与待定命令历史（如 `exit` / `reboot`）。
         self.timestamps.finish_on_exit();
-        if let Some(run) = self.command.finish(None) {
-            self.recorded.push(run);
+        self.command = CommandState::Idle;
+        let recorded = {
+            let term = self.term.lock();
+            let before = self.recorded.len();
+            self.history_tracker
+                .finish_on_exit(&term, &mut self.recorded);
+            self.recorded.len() != before
+        };
+        if recorded {
             cx.emit(EmulatorEvent::CommandRecorded);
         }
         cx.emit(EmulatorEvent::Exited);
@@ -1088,14 +1102,20 @@ impl Emulator {
                     > SCROLL_HISTORY_LINES;
             let block_reflow = self.blocks.enabled && geometry_changed;
             let ts_reflow = self.timestamps.has_records() && geometry_changed;
+            let history_reflow = self.history_tracker.has_pending() && geometry_changed;
             let block_starts = block_reflow.then(|| self.blocks.logical_starts(&term));
             let ts_starts = ts_reflow.then(|| self.timestamps.logical_starts(&term));
+            let history_starts = history_reflow.then(|| self.history_tracker.logical_starts(&term));
             term.resize(bounds);
             if let Some(starts) = block_starts {
                 self.blocks.reflow(&term, &starts);
             }
             if let Some(starts) = ts_starts {
                 self.timestamps.reflow(&term, &starts);
+            }
+            if let Some(starts) = history_starts {
+                self.history_tracker
+                    .reflow(&term, &starts, &mut self.recorded);
             }
         }
         match &self.transport {
@@ -1161,6 +1181,7 @@ impl Emulator {
             &mut self.parser,
             &mut self.marks,
             &mut self.command,
+            &mut self.history_tracker,
             &mut self.blocks,
             &mut self.timestamps,
             &mut self.recorded,
@@ -1205,8 +1226,14 @@ impl Emulator {
                         .or_else(|| super::cwd::parse_title_directory(self.title.as_deref()?))
                 });
             }
+            let history_recorded = self
+                .history_tracker
+                .on_input(&term, &bytes, &mut self.recorded);
             let started = self.timestamps.on_input(&term, &bytes);
             drop(term);
+            if history_recorded {
+                cx.emit(EmulatorEvent::CommandRecorded);
+            }
             if started {
                 self.refresh(cx);
             }
@@ -1953,8 +1980,14 @@ impl Emulator {
         }
         term.scroll_display(Scroll::Bottom);
         drop(term);
+        let before = self.recorded.len();
+        self.history_tracker.on_reset(&mut self.recorded);
+        let recorded = self.recorded.len() != before;
         self.blocks.clear();
         self.timestamps.clear();
+        if recorded {
+            cx.emit(EmulatorEvent::CommandRecorded);
+        }
         self.refresh(cx);
     }
 
@@ -2264,7 +2297,7 @@ fn last_lines(text: &str, count: usize) -> String {
     lines[end.saturating_sub(count)..end].join("\n")
 }
 
-/// 屏幕和 OSC 历史解析器共用原始字节。折叠与命令时间只读取解析完成的主屏网格。
+/// 屏幕和旁路扫描器共用原始字节。折叠、纯本地命令历史与命令时间读取解析完成的主屏网格。
 #[allow(clippy::too_many_arguments)]
 fn feed(
     bytes: &[u8],
@@ -2272,6 +2305,7 @@ fn feed(
     parser: &mut Processor,
     marks: &mut MarkScanner,
     state: &mut CommandState,
+    history_tracker: &mut CommandHistoryTracker,
     tracker: &mut BlockTracker,
     timestamps: &mut TimestampTracker,
     recorded: &mut Vec<CommandRun>,
@@ -2284,7 +2318,8 @@ fn feed(
     const RESERVE: usize = 512;
     while !rest.is_empty() {
         let on_main = !term.mode().contains(TermMode::ALT_SCREEN);
-        let tracking = on_main && (tracker.enabled || timestamps.has_records());
+        let tracking =
+            on_main && (tracker.enabled || timestamps.has_records() || history_tracker.has_pending());
         let limit = if tracking {
             // 普通 LF 最多每字节滚动一行，分段避免高速输出反复触发全量重建。
             term.grid_mut()
@@ -2299,6 +2334,7 @@ fn feed(
         debug_assert!(consumed > 0, "OSC 扫描器没有前进");
         let (head, tail) = rest.split_at(if consumed == 0 { rest.len() } else { consumed });
         parser.advance(&mut *term, head);
+        let screen_cleared = marks.screen_cleared();
         if !term.mode().contains(TermMode::ALT_SCREEN) {
             let evicted = term.history_size().saturating_sub(SCROLL_HISTORY_LINES);
             if tracking {
@@ -2318,7 +2354,15 @@ fn feed(
                     timestamps.evict(evicted as i32);
                 }
             }
+            if history_tracker.has_pending() {
+                if marks.reset() || evicted >= RESERVE {
+                    history_tracker.on_reset(recorded);
+                } else {
+                    history_tracker.on_evict(evicted as i32, recorded);
+                }
+            }
         }
+        history_tracker.sync(&term, screen_cleared, recorded);
         if !term.mode().contains(TermMode::ALT_SCREEN)
             && let Some(mark) = mark
         {
@@ -2326,14 +2370,7 @@ fn feed(
                 MarkOutcome::Started { command, start_row } => {
                     timestamps.on_osc133_start(&term, start_row, &command);
                 }
-                MarkOutcome::Finished(run) => {
-                    timestamps.on_osc133_end(run.exit_code);
-                    recorded.push(run);
-                }
-                MarkOutcome::PromptStart => {
-                    timestamps.on_osc133_end(None);
-                }
-                MarkOutcome::EndedWithoutCommand(code) => {
+                MarkOutcome::Ended(code) => {
                     timestamps.on_osc133_end(code);
                 }
                 MarkOutcome::None => {}
@@ -2349,36 +2386,27 @@ fn feed(
 enum MarkOutcome {
     None,
     Started { command: String, start_row: i32 },
-    Finished(CommandRun),
-    PromptStart,
-    EndedWithoutCommand(Option<i32>),
+    Ended(Option<i32>),
 }
 
-/// 持久命令历史只接受 Shell 自己发出的语义标记，不使用本地折叠的推断结果。
+/// 原生 OSC 133 状态机：仅供终端左侧执行时间槽在收到对端原生标记时升级精确退出码与耗时。
 enum CommandState {
     Idle,
     Prompt { column: usize },
-    Running { command: String },
+    Running,
 }
 
 impl CommandState {
-    fn finish(&mut self, exit_code: Option<i32>) -> Option<CommandRun> {
-        let Self::Running { command } = std::mem::replace(self, Self::Idle) else {
-            return None;
-        };
-        Some(CommandRun { command, exit_code })
-    }
-
     fn apply(&mut self, mark: Mark, term: &Term<EventProxy>) -> MarkOutcome {
         match mark {
-            Mark::PromptStart => match self.finish(None) {
-                Some(run) => MarkOutcome::Finished(run),
-                None => MarkOutcome::PromptStart,
-            },
-            Mark::CommandEnd(code) => match self.finish(code) {
-                Some(run) => MarkOutcome::Finished(run),
-                None => MarkOutcome::EndedWithoutCommand(code),
-            },
+            Mark::PromptStart => {
+                *self = Self::Idle;
+                MarkOutcome::Ended(None)
+            }
+            Mark::CommandEnd(code) => {
+                *self = Self::Idle;
+                MarkOutcome::Ended(code)
+            }
             Mark::PromptEnd => {
                 *self = Self::Prompt {
                     column: term.grid().cursor.point.column.0,
@@ -2389,9 +2417,7 @@ impl CommandState {
                 if let Self::Prompt { column } = *self {
                     match read_command(term, column) {
                         Some((command, start_row)) => {
-                            *self = Self::Running {
-                                command: command.clone(),
-                            };
+                            *self = Self::Running;
                             return MarkOutcome::Started { command, start_row };
                         }
                         None => *self = Self::Idle,
@@ -2863,7 +2889,7 @@ fn wheel_route(mode: TermMode, shift: bool, up: bool) -> WheelRoute {
 /// alacritty 那一头的事件出口。它在 PTY 线程上被调用，所以只做一件事：
 /// 把事件塞进 channel。
 #[derive(Clone)]
-pub(super) struct EventProxy(mpsc::UnboundedSender<AlacEvent>);
+pub(super) struct EventProxy(pub(super) mpsc::UnboundedSender<AlacEvent>);
 
 impl EventListener for EventProxy {
     fn send_event(&self, event: AlacEvent) {

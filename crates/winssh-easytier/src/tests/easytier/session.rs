@@ -71,7 +71,6 @@ fn node(id: &str, ipv4: &str, socks5_port: u16, settings: EasyTierSettings) -> H
             socks5_port,
             ..settings
         },
-        shell_integration: false,
         favorites: Vec::new(),
     }
 }

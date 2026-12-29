@@ -65,7 +65,6 @@ const SCHEMA: [&str; 15] = [
         s3_settings TEXT NOT NULL DEFAULT '',
         ftp_settings TEXT NOT NULL DEFAULT '',
         webdav_settings TEXT NOT NULL DEFAULT '',
-        shell_integration INTEGER NOT NULL DEFAULT 0,
         favorites    TEXT    NOT NULL DEFAULT '',
         sftp_settings TEXT   NOT NULL DEFAULT '',
         terminal_scheme TEXT NOT NULL DEFAULT '',
@@ -167,15 +166,12 @@ const SCHEMA: [&str; 15] = [
     // "在这台机器上跑过这条命令"，换一台机器就不是同一件事了。所以外键指向
     // `hosts`，删掉一台主机，它的历史跟着一起走（见 `crate::command_history`）。
     //
-    // 字段只有五个，每一个都得自己挣来：`exit_code` 可空（`133;D` 不带退出码
-    // 时就是不知道，写 0 是句假话），`created_at` 与别处同格式，字典序即时间序。
-    // 会话 id、耗时、工作目录、输出内容都**没有** —— 历史跟着主机走，不跟会话走；
-    // 剩下那几样现在没人读，真要加时 `MIGRATIONS` 里一条 `ADD COLUMN` 的事。
+    // 字段只有四个，老库里残留的 `exit_code` 列保持可空不动（同 `hosts.key_path`）。
+    // `created_at` 与别处同格式，字典序即时间序。
     "CREATE TABLE IF NOT EXISTS command_history (
         id         TEXT    PRIMARY KEY,
         host_id    TEXT    NOT NULL REFERENCES hosts(id) ON DELETE CASCADE,
         command    TEXT    NOT NULL,
-        exit_code  INTEGER,
         created_at TEXT    NOT NULL DEFAULT ''
     )",
     // 库里唯一一张会一直长的表：别的表都是用户一条条建出来的（几十行到头），
@@ -234,7 +230,7 @@ const SCHEMA: [&str; 15] = [
 
 /// 针对已存在的库文件的增量迁移。每条都是 `ADD COLUMN`，已存在时 SQLite
 /// 会报 `duplicate column name`，那是幂等的成功，不算错误。
-const MIGRATIONS: [&str; 38] = [
+const MIGRATIONS: [&str; 37] = [
     // 连接类型（见 [`crate::host::HostKind`]）。老库补出来的是 `ssh` ——
     // 这一列出现之前存的每一台主机都是 SSH，出厂值不改变任何人的行为。
     "ALTER TABLE hosts ADD COLUMN kind TEXT NOT NULL DEFAULT 'ssh'",
@@ -265,11 +261,8 @@ const MIGRATIONS: [&str; 38] = [
     // 真彩、自动编码、30fps、共享、3.8，这一列出现之前根本没有"画质"可言，
     // 老库补出来不改变任何一台主机现在的连法。
     "ALTER TABLE hosts ADD COLUMN vnc_settings TEXT NOT NULL DEFAULT ''",
-    // 连上之后要不要往对端 shell 里装 OSC 133 标记（见
-    // `crate::terminal::shell_integration`）。老库补出来的是 0，也就是"不装"
-    // —— 往用户的服务器上打字这件事只能由他自己开，绝不能因为升级了一版就
-    // 默默开始做。
-    "ALTER TABLE hosts ADD COLUMN shell_integration INTEGER NOT NULL DEFAULT 0",
+    // 老库里可能还有一列 `shell_integration`（早先 OSC 133 注入开关），现已废弃
+    // 且不再读取，与 `key_path` 同理不跑 DROP COLUMN。
     // RDP 连接配置（见 [`crate::rdp::RdpSettings`]）。空串就是出厂档 ——
     // TLS+NLA 自动协商、真彩、平衡性能档、剪贴板开、压缩开，这一列出现之前
     // 根本没有 RDP 主机，老库补出来不影响任何一台主机现在的连法。

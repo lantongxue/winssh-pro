@@ -1,5 +1,5 @@
 use super::*;
-use crate::{Emulator, TerminalBounds, shell_integration};
+use crate::{Emulator, TerminalBounds};
 use gpui_kit::{Entity, TestAppContext, px};
 
 fn terminal(cx: &mut TestAppContext) -> Entity<Emulator> {
@@ -124,15 +124,12 @@ fn local_echo_tracks_command_start_and_finishes_on_next_prompt(cx: &mut TestAppC
 }
 
 #[gpui_kit::test]
-fn empty_enter_and_shell_integration_guard_are_not_timestamped(cx: &mut TestAppContext) {
+fn empty_enter_is_not_timestamped(cx: &mut TestAppContext) {
     let _guard = exclusive_for_test();
     terminal(cx).update(cx, |em, cx| {
         em.write_output(b"root@box:~# ", cx);
         em.input(b"\r".as_slice(), cx);
         em.write_output(b"\r\nroot@box:~# ", cx);
-        // 内部注入脚本含 `WINSSH_OSC133` 门闩，不应记成用户命令。
-        let inject = format!("{}\n", shell_integration::SCRIPT);
-        em.input(inject.into_bytes(), cx);
         em.snapshot();
         assert!(em.content().timestamps.is_empty());
     });

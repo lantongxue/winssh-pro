@@ -9,6 +9,7 @@ struct Offline {
     parser: Processor,
     marks: MarkScanner,
     state: CommandState,
+    history_tracker: CommandHistoryTracker,
     blocks: BlockTracker,
     timestamps: TimestampTracker,
     cwd: Option<String>,
@@ -24,8 +25,9 @@ impl Offline {
             parser: Processor::new(),
             marks: MarkScanner::default(),
             state: CommandState::Idle,
+            history_tracker: CommandHistoryTracker::default(),
             blocks: BlockTracker::default(),
-            timestamps: TimestampTracker::default(),
+            timestamps: TimestampTracker::new(true),
             cwd: None,
             recorded: Vec::new(),
         }
@@ -39,6 +41,7 @@ impl Offline {
             &mut self.parser,
             &mut self.marks,
             &mut self.state,
+            &mut self.history_tracker,
             &mut self.blocks,
             &mut self.timestamps,
             &mut self.recorded,
@@ -57,10 +60,14 @@ impl Offline {
         self
     }
 
-    fn commands(&self) -> Vec<(&str, Option<i32>)> {
-        self.recorded
-            .iter()
-            .map(|run| (run.command.as_str(), run.exit_code))
+    /// 原生 OSC 133 标记驱动时间槽记下的 `(命令, 退出码)`。
+    fn osc133_timestamps(&self) -> Vec<(String, Option<i32>)> {
+        let term = self.term.lock();
+        let view = self.blocks.projection(&term, false);
+        let mut out = Vec::new();
+        self.timestamps.visible(&term, &view, &mut out);
+        out.into_iter()
+            .map(|ts| (ts.command.to_string(), ts.exit_code))
             .collect()
     }
 }
@@ -72,40 +79,44 @@ const SESSION: &[u8] =
         b"\x1b]133;A\x1b\\$ \x1b]133;B\x1b\\ls -al\r\n\x1b]133;C\x1b\\total 0\r\n\x1b]133;D;0\x1b\\\x1b]133;A\x1b\\$ \x1b]133;B\x1b\\";
 
 #[test]
-fn a_marked_shell_yields_the_command_and_its_exit_code() {
+fn a_marked_shell_updates_timestamps_without_injecting_into_command_history() {
     let mut term = Offline::new();
     term.write(SESSION);
-    assert_eq!(term.commands(), vec![("ls -al", Some(0))]);
+    assert_eq!(term.osc133_timestamps(), vec![("ls -al".into(), Some(0))]);
+    // 纯输出里的 OSC 133 标记不再直接写命令历史；历史由用户本地提交驱动。
+    assert!(term.recorded.is_empty());
 }
 
-/// 同一段字节被切成一个个字节送进来，结果必须一模一样。
+/// 同一段字节被切成一个个字节送进来，时间槽解析结果必须一模一样。
 /// 远端的分包是任意的，这一条是整套做法能不能立住的前提。
 #[test]
-fn the_same_stream_split_byte_by_byte_gives_the_same_command() {
+fn the_same_stream_split_byte_by_byte_gives_the_same_timestamps() {
     let mut whole = Offline::new();
     let mut pieces = Offline::new();
     whole.write(SESSION);
     pieces.write_in_pieces(SESSION);
-    assert_eq!(whole.commands(), pieces.commands());
+    assert_eq!(whole.osc133_timestamps(), pieces.osc133_timestamps());
 }
 
-/// 没有标记的 shell 一条也记不到 —— 明面上的取舍：只记 shell 自己讲出来的。
+/// 纯输出（无用户提交且无 OSC 133 标记）不会凭空产生时间槽或命令历史。
 #[test]
-fn a_shell_without_marks_records_nothing() {
+fn plain_output_without_input_or_marks_records_nothing() {
     let mut term = Offline::new();
     term.write(b"$ ls -al\r\ntotal 0\r\n$ ");
-    assert!(term.commands().is_empty());
+    assert!(term.osc133_timestamps().is_empty());
+    assert!(term.recorded.is_empty());
 }
 
-/// 命令长到换行：刮回来的要是接起来的那一整条，不是屏幕上的最后一行。
+/// 命令长到换行：OSC 133 时间槽摘要仍能完整拼回并安全截断。
 #[test]
-fn a_command_that_wraps_comes_back_whole() {
+fn a_command_that_wraps_is_tracked_by_osc133_timestamps() {
     let long = "echo ".to_owned() + &"x".repeat(100);
     let mut term = Offline::new();
     term.write(b"\x1b]133;A\x1b\\$ \x1b]133;B\x1b\\")
         .write(long.as_bytes())
         .write(b"\r\n\x1b]133;C\x1b\\\x1b]133;D;0\x1b\\");
-    assert_eq!(term.commands(), vec![(long.as_str(), Some(0))]);
+    let expected = crate::timestamps::compact_command_preview(&long).to_string();
+    assert_eq!(term.osc133_timestamps(), vec![(expected, Some(0))]);
 }
 
 /// 提示符里有颜色（真实的 PS1 都有）：转义序列不占格子，刮出来不该带上它们。
@@ -114,17 +125,16 @@ fn colour_codes_in_the_prompt_do_not_leak_into_the_command() {
     let mut term = Offline::new();
     term.write(b"\x1b]133;A\x1b\\\x1b[32mroot@web-01\x1b[0m:\x1b[34m~\x1b[0m$ \x1b]133;B\x1b\\")
         .write(b"uptime\r\n\x1b]133;C\x1b\\\x1b]133;D;0\x1b\\");
-    assert_eq!(term.commands(), vec![("uptime", Some(0))]);
+    assert_eq!(term.osc133_timestamps(), vec![("uptime".into(), Some(0))]);
 }
 
-/// 有的集成只打前三个点，不报退出码。那条命令确实跑过，照记 ——
-/// 退出码记成"不知道"，界面上那一格显示破折号。
+/// 有的集成只打前三个点，不报退出码：时间槽退出码记为 None。
 #[test]
-fn a_command_without_a_closing_mark_is_still_recorded_as_unknown() {
+fn a_command_without_a_closing_mark_has_unknown_exit_code() {
     let mut term = Offline::new();
     term.write(b"\x1b]133;A\x1b\\$ \x1b]133;B\x1b\\make\r\n\x1b]133;C\x1b\\")
         .write(b"done\r\n\x1b]133;A\x1b\\$ \x1b]133;B\x1b\\");
-    assert_eq!(term.commands(), vec![("make", None)]);
+    assert_eq!(term.osc133_timestamps(), vec![("make".into(), None)]);
 }
 
 /// 提示符上直接按回车不是一条命令。
@@ -132,15 +142,15 @@ fn a_command_without_a_closing_mark_is_still_recorded_as_unknown() {
 fn a_bare_newline_at_the_prompt_is_not_a_command() {
     let mut term = Offline::new();
     term.write(b"\x1b]133;A\x1b\\$ \x1b]133;B\x1b\\\r\n\x1b]133;C\x1b\\\x1b]133;D;0\x1b\\");
-    assert!(term.commands().is_empty());
+    assert!(term.osc133_timestamps().is_empty());
 }
 
-/// 失败的命令要带着它的退出码回来 —— 这正是 OSC 133 比刮屏多出来的那一样。
+/// 失败的命令在原生 OSC 133 时间槽里保留退出码。
 #[test]
-fn a_failing_command_keeps_its_exit_code() {
+fn a_failing_command_keeps_its_exit_code_in_timestamps() {
     let mut term = Offline::new();
     term.write(b"\x1b]133;A\x1b\\$ \x1b]133;B\x1b\\false\r\n\x1b]133;C\x1b\\\x1b]133;D;1\x1b\\");
-    assert_eq!(term.commands(), vec![("false", Some(1))]);
+    assert_eq!(term.osc133_timestamps(), vec![("false".into(), Some(1))]);
 }
 
 /// 连着跑几条：每一条各自成行，不会互相粘连。
@@ -154,17 +164,16 @@ fn several_commands_in_a_row_stay_separate() {
             .write(format!("\x1b]133;D;{code}\x1b\\").as_bytes());
     }
     assert_eq!(
-        term.commands(),
+        term.osc133_timestamps(),
         vec![
-            ("pwd", Some(0)),
-            ("whoami", Some(0)),
-            ("cat missing", Some(1))
+            ("pwd".into(), Some(0)),
+            ("whoami".into(), Some(0)),
+            ("cat missing".into(), Some(1))
         ]
     );
 }
 
-/// 屏幕滚动之后仍然认得准：`B` 记的是列，行号是从 `C` 那一刻的光标往回推的
-/// —— 记行号的话，这一条就会错位（从 `B` 到 `C` 之间屏幕多半滚过）。
+/// 屏幕滚动之后仍然认得准：`B` 记的是列，行号是从 `C` 那一刻的光标往回推的。
 #[test]
 fn a_prompt_at_the_bottom_of_a_scrolled_screen_is_still_read_correctly() {
     let mut term = Offline::new();
@@ -174,7 +183,10 @@ fn a_prompt_at_the_bottom_of_a_scrolled_screen_is_still_read_correctly() {
     }
     term.write(b"\x1b]133;A\x1b\\$ \x1b]133;B\x1b\\systemctl restart nginx\r\n")
         .write(b"\x1b]133;C\x1b\\\x1b]133;D;0\x1b\\");
-    assert_eq!(term.commands(), vec![("systemctl restart nginx", Some(0))]);
+    assert_eq!(
+        term.osc133_timestamps(),
+        vec![("systemctl restart nginx".into(), Some(0))]
+    );
 }
 
 /// 屏幕那一路必须一个字节都没变：标记是旁路认的，不该在屏幕上留下任何痕迹，
@@ -854,7 +866,7 @@ fn fullscreen_output_preserves_adjacent_primary_text_and_ignores_nested_marks() 
         } else {
             term.write(stream);
         }
-        assert_eq!(term.commands(), vec![("vim", Some(0))]);
+        assert_eq!(term.osc133_timestamps(), vec![("vim".into(), Some(0))]);
         let grid = term.term.lock();
         let text = grid.bounds_to_string(
             AlacPoint::new(Line(0), Column(0)),
@@ -865,9 +877,11 @@ fn fullscreen_output_preserves_adjacent_primary_text_and_ignores_nested_marks() 
 }
 
 #[gpui_kit::test]
-fn native_marks_record_once_even_when_folding_is_toggled(cx: &mut gpui_kit::TestAppContext) {
+fn local_command_records_once_even_when_folding_is_toggled(cx: &mut gpui_kit::TestAppContext) {
     emulator_for_test(cx).update(cx, |em, cx| {
-        em.write_output(SESSION, cx);
+        em.write_output(b"$ ls -al", cx);
+        em.input(b"\r".as_slice(), cx);
+        em.write_output(b"\r\ntotal 0\r\n$ ", cx);
         em.set_block_mode(true, cx);
         em.snapshot();
         assert_eq!(em.content().folds.len(), 1);
@@ -876,22 +890,18 @@ fn native_marks_record_once_even_when_folding_is_toggled(cx: &mut gpui_kit::Test
         let runs = em.take_commands();
         assert_eq!(runs.len(), 1);
         assert_eq!(runs[0].command, "ls -al");
-        assert_eq!(runs[0].exit_code, Some(0));
     });
 }
 
 #[gpui_kit::test]
-fn channel_end_settles_only_marked_history_once(cx: &mut gpui_kit::TestAppContext) {
+fn channel_end_settles_pending_local_command_once(cx: &mut gpui_kit::TestAppContext) {
     emulator_for_test(cx).update(cx, |em, cx| {
-        em.write_output(
-            b"\x1b]133;A\x07$ \x1b]133;B\x07exit\r\n\x1b]133;C\x07bye",
-            cx,
-        );
+        em.write_output(b"$ exit", cx);
+        em.input(b"\r".as_slice(), cx);
         em.mark_exited(cx);
         em.mark_exited(cx);
         let runs = em.take_commands();
         assert_eq!(runs.len(), 1);
         assert_eq!(runs[0].command, "exit");
-        assert_eq!(runs[0].exit_code, None);
     });
 }

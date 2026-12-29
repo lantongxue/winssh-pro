@@ -30,10 +30,9 @@ use alacritty_terminal::{
 use chrono::{Local, TimeZone as _};
 use gpui_kit::SharedString;
 
-use super::{
-    cwd::split_shell_prompt, emulator::EventProxy, projection::Projection,
-    shell_integration::should_record,
-};
+use winssh_domain::command_history::should_record;
+
+use super::{cwd::split_shell_prompt, emulator::EventProxy, projection::Projection};
 
 const MAX_ENTRIES: usize = 500;
 const MAX_COMMAND_ROWS: i32 = 32;

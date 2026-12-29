@@ -36,7 +36,6 @@ fn test_host(id: &str, name: &str, hostname: &str) -> Host {
         sftp: SftpSettings::default(),
         terminal_scheme: "".into(),
         terminal_font_size: None,
-        shell_integration: false,
         favorites: Vec::new(),
     }
 }

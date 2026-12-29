@@ -643,35 +643,6 @@ fn an_incomplete_rule_never_reaches_the_db() {
     });
 }
 
-/// shell 集成那个开关存得住、读得回，而且新主机是**关着**的。
-///
-/// 出厂值这一条要钉死：开着的意思是"每次连上这台机器都替我往它上面打一行
-/// 字"，那种事只能由用户自己开。
-#[test]
-fn the_shell_integration_switch_round_trips_and_ships_off() {
-    db::runtime().block_on(async {
-        let service = service().await;
-        let host = service.insert_host("分组", draft("web-01")).await.unwrap();
-        assert!(!host.shell_integration, "新主机不该自动往对端打字");
-
-        service
-            .update_shell_integration(&host.id, true)
-            .await
-            .unwrap();
-
-        let groups = service.load_groups().await.unwrap();
-        assert!(groups[0].hosts[0].shell_integration);
-
-        // 关得回去 —— 停手这条路不能只有单程。
-        service
-            .update_shell_integration(&host.id, false)
-            .await
-            .unwrap();
-        let groups = service.load_groups().await.unwrap();
-        assert!(!groups[0].hosts[0].shell_integration);
-    });
-}
-
 /// 会话里换的配色存得住、读得回，空串也写得进去。
 ///
 /// 空串那一条要钉死：它是"跟随全局"这个词本身，不是"没值"。真写不进去的
@@ -751,57 +722,6 @@ fn terminal_appearance_round_trips_scheme_and_font_size() {
                 .await
                 .is_err(),
             "主机不存在时应当报错"
-        );
-    });
-}
-
-/// 主机表单不认这一列，改一次连接配置不该把开关抹掉 ——
-/// 和采集节奏、转发规则是同一条边界。
-#[test]
-fn editing_a_host_keeps_its_shell_integration() {
-    db::runtime().block_on(async {
-        let service = service().await;
-        let host = service.insert_host("分组", draft("web-01")).await.unwrap();
-        service
-            .update_shell_integration(&host.id, true)
-            .await
-            .unwrap();
-
-        service
-            .update_host(&host.id, "分组", draft("web-01-renamed"))
-            .await
-            .unwrap();
-
-        let groups = service.load_groups().await.unwrap();
-        assert!(groups[0].hosts[0].shell_integration, "开关被表单抹掉了");
-    });
-}
-
-/// 副本是同一台机器的另一份配置，这个开关一并照抄。
-#[test]
-fn a_duplicate_copies_the_shell_integration() {
-    db::runtime().block_on(async {
-        let service = service().await;
-        let host = service.insert_host("分组", draft("web-01")).await.unwrap();
-        service
-            .update_shell_integration(&host.id, true)
-            .await
-            .unwrap();
-
-        let copy = service.duplicate_host(&host.id).await.unwrap();
-        assert!(copy.shell_integration);
-    });
-}
-
-#[test]
-fn shell_integration_for_a_missing_host_fails() {
-    db::runtime().block_on(async {
-        let service = service().await;
-        assert!(
-            service
-                .update_shell_integration("nope", true)
-                .await
-                .is_err()
         );
     });
 }

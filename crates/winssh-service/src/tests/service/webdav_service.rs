@@ -127,7 +127,6 @@ fn host(endpoint: &str, root: &str) -> crate::host::Host {
         sftp: Default::default(),
         terminal_scheme: "".into(),
         terminal_font_size: None,
-        shell_integration: false,
         favorites: Vec::new(),
     }
 }

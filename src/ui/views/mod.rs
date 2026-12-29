@@ -20,7 +20,7 @@ mod probe;
 mod snippet_vault;
 
 pub use clash::{ClashView, ClashViewEvent};
-pub use command_history::{CommandHistoryView, HistoryRunHandler, ShellIntegrationHandler};
+pub use command_history::{CommandHistoryView, HistoryRunHandler};
 pub use credential_vault::{CredentialVaultEvent, CredentialVaultView, VaultFilter};
 pub use docker::{DockerView, DockerViewEvent};
 pub use forwards::{ForwardsHandler, ForwardsView};

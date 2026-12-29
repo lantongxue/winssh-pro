@@ -36,7 +36,6 @@ fn host(id: &str, auth_method: AuthMethod, password: &str, sftp: SftpSettings) -
         forwards: Vec::new(),
         tags: Vec::new(),
         proxy: Default::default(),
-        shell_integration: false,
         favorites: Vec::new(),
     }
 }

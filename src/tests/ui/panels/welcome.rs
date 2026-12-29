@@ -29,7 +29,6 @@ fn host_of(name: &str, kind: HostKind, user: &str, hostname: &str, port: u16) ->
         forwards: Vec::new(),
         tags: Vec::new(),
         proxy: Default::default(),
-        shell_integration: false,
         favorites: Vec::new(),
     }
 }

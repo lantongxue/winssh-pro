@@ -379,7 +379,7 @@ fn prompt_marker(line: &str) -> Option<(usize, char)> {
 }
 
 /// 从已合并软换行的网格文本中借出提示符（含分隔符）与回显命令。
-/// 空命令也是有效边界。仅用于本地折叠，不能凭这个猜测记历史或发送输入。
+/// 空命令也是有效边界。本地折叠、时间槽与纯本地命令历史共用此口径。
 pub(crate) fn split_shell_prompt(line: &str) -> Option<(&str, &str)> {
     let line = line.trim();
     // cmd.exe 在盘符路径与命令间只留一个 >，后面没有空格。
@@ -388,13 +388,24 @@ pub(crate) fn split_shell_prompt(line: &str) -> Option<(&str, &str)> {
         return Some((&line[..end], line[end..].trim_start()));
     }
 
+    // Oh My Zsh 默认 robbyrussell 主题：`➜  ~ cmd`、`➜  proj git:(main) [✗ ]cmd`。
+    // 仅在出现明确的 `git:(` 段或独立 `~` 时前移提示符边界，避免把裸 `➜` 提示符后
+    // 直接输入的绝对路径程序（如 `➜ /usr/bin/env`）误当成目录剥掉。
+    if let Some((prompt, command)) = split_robbyrussell_prompt(line) {
+        return Some((prompt, command));
+    }
+
     let (idx, marker) = prompt_marker(line)?;
     let prefix = &line[..idx];
-    // 保留原样的提示符返回，判断时略过 Python 虚拟环境名。
-    let shell = prefix
+    // 保留原样的提示符返回，判断时略过前导虚拟环境名（支持多层 `(base) (venv) `）。
+    let mut shell = prefix;
+    while let Some(rest) = shell
         .strip_prefix('(')
         .and_then(|s| s.split_once(") "))
-        .map_or(prefix, |(_, rest)| rest.trim_start());
+        .map(|(_, rest)| rest.trim_start())
+    {
+        shell = rest;
+    }
     let context = shell.trim_end();
     let identity = context.split([' ', ':', ']']).next()?;
     let plausible = if context.is_empty() {
@@ -405,22 +416,90 @@ pub(crate) fn split_shell_prompt(line: &str) -> Option<(&str, &str)> {
     } else if identity.contains('@') {
         // user@host:~/work$、[root@host ~]#、user@host ~>（fish）。
         looks_like_host_prefix(identity) && !identity.contains('\'') && !context.ends_with(':')
+    } else if matches!(marker, '$' | '#' | '%') && looks_like_macos_bash_prompt(context) {
+        // macOS 默认 bash 提示符：`MacBook-Pro:~ alice$`、`host:/var/log user$`。
+        true
     } else {
+        let normalized_shell = shell.trim_start_matches('-');
         is_plausible_dir_path(context)
             || matches!(marker, '❯' | '➜')
             || matches!(marker, '$' | '#')
                 && (context == "└─"
                     || shell == context
-                        && shell.starts_with(char::is_alphabetic)
-                        && looks_like_host_prefix(shell)
-                        && (shell.contains('@')
-                            || shell.starts_with("bash")
-                            || shell.starts_with("zsh")
-                            || shell.starts_with("fish")
-                            || shell.starts_with("ksh")))
+                        && normalized_shell.starts_with(char::is_alphabetic)
+                        && looks_like_host_prefix(normalized_shell)
+                        && (normalized_shell.contains('@')
+                            || normalized_shell == "sh"
+                            || normalized_shell.starts_with("sh-")
+                            || normalized_shell.starts_with("ash")
+                            || normalized_shell.starts_with("dash")
+                            || normalized_shell.starts_with("bash")
+                            || normalized_shell.starts_with("zsh")
+                            || normalized_shell.starts_with("fish")
+                            || normalized_shell.starts_with("ksh")
+                            || normalized_shell.starts_with("csh")
+                            || normalized_shell.starts_with("tcsh")))
     };
     let (prompt, command) = line.split_at(idx + marker.len_utf8());
     plausible.then_some((prompt, command.trim_start()))
+}
+
+/// 识别 macOS 默认 bash 风格的 `<host>:<dir> <user>` 提示符上下文。
+fn looks_like_macos_bash_prompt(context: &str) -> bool {
+    let Some((host, rest)) = context.split_once(':') else {
+        return false;
+    };
+    let Some((dir, user)) = rest.rsplit_once(' ') else {
+        return false;
+    };
+    looks_like_host_prefix(host)
+        && is_plausible_dir_path(dir.trim())
+        && !user.is_empty()
+        && !user.contains('@')
+        && looks_like_host_prefix(user)
+}
+
+/// 识别 Oh My Zsh 默认 `robbyrussell` 提示符：
+/// - `➜  proj git:(main) [✗ ]<cmd>`
+/// - `➜  ~ <cmd>` / `➜  ~`
+fn split_robbyrussell_prompt(line: &str) -> Option<(&str, &str)> {
+    let after_arrow = line.strip_prefix('➜')?;
+    if !after_arrow.starts_with(' ') {
+        return None;
+    }
+    let body_offset = line.len() - after_arrow.trim_start().len();
+    let body = &line[body_offset..];
+    if body.is_empty() {
+        return None;
+    }
+    let (dir_token, rest_after_dir) = match body.find(' ') {
+        Some(pos) => (&body[..pos], &body[pos..]),
+        None => (body, ""),
+    };
+    let after_dir_trimmed = rest_after_dir.trim_start();
+    // 形态 1：`➜  <dir> git:(<branch>) [✗ ]<cmd>`
+    if let Some(git_body) = after_dir_trimmed.strip_prefix("git:(")
+        && let Some(close_rel) = git_body.find(')')
+    {
+        let mut prompt_end = line.len() - git_body.len() + close_rel + 1;
+        let tail = &line[prompt_end..];
+        let tail_trimmed = tail.trim_start();
+        for mark in ['✗', '✘'] {
+            if let Some(after_mark) = tail_trimmed.strip_prefix(mark)
+                && (after_mark.is_empty() || after_mark.starts_with(' '))
+            {
+                prompt_end = line.len() - after_mark.len();
+                break;
+            }
+        }
+        return Some((&line[..prompt_end], line[prompt_end..].trim_start()));
+    }
+    // 形态 2：`➜  ~ <cmd>` 或空提示符 `➜  ~`
+    if dir_token == "~" {
+        let prompt_end = body_offset + dir_token.len();
+        return Some((&line[..prompt_end], line[prompt_end..].trim_start()));
+    }
+    None
 }
 
 fn push_unique(out: &mut Vec<String>, candidate: String) {
