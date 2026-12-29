@@ -13,6 +13,7 @@ mod backup_restore;
 mod cert_trust;
 mod clash_form;
 mod clash_tun_settings;
+mod close_confirm;
 mod command_palette;
 mod credential_form;
 mod docker_confirm;
@@ -44,6 +45,7 @@ pub use cert_trust::CertTrustDialog;
 pub use clash_form::{ClashFormDialog, ClashSavedHandler};
 #[allow(unused_imports)]
 pub use clash_tun_settings::{ClashTunSavedHandler, ClashTunSettingsDialog};
+pub use close_confirm::{CloseChoice, CloseConfirmDialog, CloseDecision};
 pub use command_palette::{CommandPaletteDialog, CommandPaletteEvent};
 pub use credential_form::{CredentialFormDialog, CredentialSavedHandler};
 pub use docker_confirm::DockerConfirmDialog;

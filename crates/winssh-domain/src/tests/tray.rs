@@ -1,60 +1,63 @@
-//! 关窗缩托盘这个开关的读写。
+//! 关闭主窗口行为偏好的编解码与进程缓存测试。
 //!
-//! 测的是 [`crate::tray::settings`] 里的纯函数与进程缓存 —— 托盘图标本身
-//! 建不出来也不该让测试挂掉（无头环境里没有托盘区），所以那部分不在这里测。
+//! 测的是 [`crate::tray`] 里的纯函数与进程缓存 —— 托盘图标本身建不出来也不该让
+//! 测试挂掉（无头环境里没有托盘区），所以那部分不在这里测。
 
 use super::*;
 
-/// 出厂档是开。这一条守着的是产品决定，不是实现细节：托盘图标既然已经摆在
-/// 那儿了，点关闭就该缩进去；哪天要改成出厂关，那是有意改的，改的人得先
-/// 把这条测试改掉。
+/// 全新安装出厂档是"每次询问"，首次关闭主窗口时会提示用户选择最小化到托盘或直接退出。
 #[test]
-fn a_fresh_install_closes_to_tray() {
-    assert!(decode(""));
+fn a_fresh_install_asks_on_close() {
+    assert_eq!(decode(""), CloseAction::Ask);
 }
 
 #[test]
-fn the_switch_round_trips_through_its_row() {
-    assert!(decode(&encode(true)));
-    assert!(!decode(&encode(false)));
+fn every_close_action_round_trips_through_its_row() {
+    for action in [
+        CloseAction::Ask,
+        CloseAction::MinimizeToTray,
+        CloseAction::Quit,
+    ] {
+        assert_eq!(decode(&encode(action)), action);
+    }
 }
 
-/// 认不出来的值当开着（出厂档）。库里的值可能是手改过、或者是早先版本
-/// 写下的，那种情况下宁可缩到托盘也不要突然变成"点关闭就退出"。
+/// 兼容早先版本的布尔值（`true` / `false`）以及带前后空白的行。
 #[test]
-fn an_unreadable_value_falls_back_to_the_factory_default() {
-    assert!(decode("yes"));
-    assert!(decode("1"));
-    assert!(decode("  "));
+fn legacy_boolean_values_remain_compatible() {
+    assert_eq!(decode("true"), CloseAction::MinimizeToTray);
+    assert_eq!(decode(" true\n"), CloseAction::MinimizeToTray);
+    assert_eq!(decode("false"), CloseAction::Quit);
+    assert_eq!(decode(" false\n"), CloseAction::Quit);
 }
 
-/// 只有写着 `false` 才是关。前后空白要认（列里存的是 `bool::to_string`，
-/// 但手改过的那份可能带换行）。
+/// 认不出来的值回退到出厂档 `Ask`，避免悄悄改变用户退出预期。
 #[test]
-fn only_an_explicit_false_turns_it_off() {
-    assert!(!decode("false"));
-    assert!(!decode("false\n"));
-    assert!(!decode(" false "));
+fn an_unreadable_value_falls_back_to_ask() {
+    assert_eq!(decode("yes"), CloseAction::Ask);
+    assert_eq!(decode("1"), CloseAction::Ask);
+    assert_eq!(decode("  "), CloseAction::Ask);
 }
 
 #[test]
 fn the_global_cache_follows_the_last_write() {
     let _guard = exclusive_for_test();
 
-    set_global(false);
-    assert!(!global());
-    set_global(true);
-    assert!(global());
+    set_global(CloseAction::Quit);
+    assert_eq!(global(), CloseAction::Quit);
+    set_global(CloseAction::MinimizeToTray);
+    assert_eq!(global(), CloseAction::MinimizeToTray);
+    set_global(CloseAction::Ask);
+    assert_eq!(global(), CloseAction::Ask);
 }
 
-/// 守卫掉地之后全局要回到出厂档，否则同一条线程上后面的测试会看见别人留下的
-/// 值 —— 这个开关是进程级的，测试之间共享。
+/// 守卫掉地之后全局要回到出厂档，否则同一条线程上后面的测试会看见别人留下的值。
 #[test]
 fn the_guard_restores_the_factory_default() {
     {
         let _guard = exclusive_for_test();
-        set_global(false);
-        assert!(!global());
+        set_global(CloseAction::Quit);
+        assert_eq!(global(), CloseAction::Quit);
     }
-    assert!(global());
+    assert_eq!(global(), CloseAction::Ask);
 }

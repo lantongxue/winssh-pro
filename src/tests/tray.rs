@@ -21,15 +21,43 @@ fn color_tray_icons_have_distinct_32px_artwork() {
 }
 
 #[test]
-fn close_hides_only_when_preference_platform_and_tray_are_all_ready() {
-    assert!(should_hide_on_close(true, true, true));
+fn close_behavior_respects_preference_platform_and_tray() {
+    assert_eq!(
+        resolve_close_behavior(CloseAction::Ask, true, true),
+        CloseBehavior::Prompt
+    );
+    assert_eq!(
+        resolve_close_behavior(CloseAction::MinimizeToTray, true, true),
+        CloseBehavior::HideToTray
+    );
+    assert_eq!(
+        resolve_close_behavior(CloseAction::Quit, true, true),
+        CloseBehavior::Quit
+    );
 
-    // 用户关闭了"关窗缩托盘"：直接退出。
-    assert!(!should_hide_on_close(false, true, true));
-    // 平台不支持隐藏窗口（如 Headless）：直接退出。
-    assert!(!should_hide_on_close(true, false, true));
-    // 托盘图标安装失败（例如无 D-Bus 会话总线）：绝不能藏起窗口让人无处召回。
-    assert!(!should_hide_on_close(true, true, false));
+    // 平台不支持隐藏窗口（如 Headless）：无论偏好如何均直接退出。
+    for action in [
+        CloseAction::Ask,
+        CloseAction::MinimizeToTray,
+        CloseAction::Quit,
+    ] {
+        assert_eq!(
+            resolve_close_behavior(action, false, true),
+            CloseBehavior::Quit
+        );
+    }
+
+    // 托盘图标安装失败（例如无 D-Bus 会话总线）：绝不能藏起窗口或弹出无处召回的最小化提示。
+    for action in [
+        CloseAction::Ask,
+        CloseAction::MinimizeToTray,
+        CloseAction::Quit,
+    ] {
+        assert_eq!(
+            resolve_close_behavior(action, true, false),
+            CloseBehavior::Quit
+        );
+    }
 }
 
 #[test]

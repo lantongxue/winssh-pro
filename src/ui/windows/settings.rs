@@ -1161,16 +1161,37 @@ impl SettingsWindow {
                     ))
                     .item(
                         SettingItem::new(
-                            t!("settings.close_to_tray"),
-                            SettingField::switch(
-                                |_: &App| crate::tray::close_to_tray(),
-                                |checked: bool, cx: &mut App| {
-                                    crate::tray::set_global(checked);
+                            t!("settings.close_action"),
+                            SettingField::dropdown(
+                                vec![
+                                    (
+                                        SharedString::from(
+                                            crate::tray::CloseAction::Ask.as_str(),
+                                        ),
+                                        SharedString::from(t!("settings.close_action_ask")),
+                                    ),
+                                    (
+                                        SharedString::from(
+                                            crate::tray::CloseAction::MinimizeToTray.as_str(),
+                                        ),
+                                        SharedString::from(t!("settings.close_action_minimize")),
+                                    ),
+                                    (
+                                        SharedString::from(
+                                            crate::tray::CloseAction::Quit.as_str(),
+                                        ),
+                                        SharedString::from(t!("settings.close_action_quit")),
+                                    ),
+                                ],
+                                |_: &App| SharedString::from(crate::tray::close_action().as_str()),
+                                |value: SharedString, cx: &mut App| {
+                                    let action = winssh_domain::tray::decode(value.as_ref());
+                                    crate::tray::set_close_action(action);
                                     cx.spawn(async move |_| {
                                         if let Err(error) =
-                                            SettingService::open().save_close_to_tray(checked).await
+                                            SettingService::open().save_close_action(action).await
                                         {
-                                            log::error!("关窗缩托盘的开关存不下去：{error:#}");
+                                            log::error!("关闭主窗口行为存不下去：{error:#}");
                                         }
                                     })
                                     .detach();
@@ -1178,10 +1199,10 @@ impl SettingsWindow {
                             ),
                         )
                         // 藏不了窗口的平台（如 Headless）禁掉这一条：摆一个
-                        // 按下去什么也不发生的开关，只会让人以为它坏了。
+                        // 选了也不生效的选项，只会让人以为它坏了。
                         .disabled(!cx.supports_window_hiding())
                         .description(if cx.supports_window_hiding() {
-                            String::new()
+                            t!("settings.close_action_desc").to_string()
                         } else {
                             t!("settings.close_to_tray_unsupported").to_string()
                         }),

@@ -1063,12 +1063,54 @@ settings.performance:
 settings.fps_monitor:
   en: FPS monitor
   zh-CN: FPS 监控
-settings.close_to_tray:
-  en: Close to tray
-  zh-CN: 关闭时最小化到托盘
+settings.close_action:
+  en: When closing main window
+  zh-CN: 关闭主窗口时
+settings.close_action_desc:
+  en: Choose whether to ask, minimize to tray, or quit when closing the main window.
+  zh-CN: 选择点击主窗口关闭按钮时的默认行为。
+settings.close_action_ask:
+  en: Ask every time
+  zh-CN: 每次询问
+settings.close_action_minimize:
+  en: Minimize to tray
+  zh-CN: 默认最小化到托盘
+settings.close_action_quit:
+  en: Quit directly
+  zh-CN: 直接退出
 settings.close_to_tray_unsupported:
   en: This desktop can't hide windows, so closing always quits.
   zh-CN: 当前桌面环境不支持隐藏窗口，关闭窗口即退出。
+close_confirm.title:
+  en: Close WinSSH Pro
+  zh-CN: 关闭主窗口
+close_confirm.subtitle:
+  en: You can change this behavior anytime in Settings.
+  zh-CN: 可随时在「设置 → 常规」中更改默认行为
+close_confirm.option_tray_title:
+  en: Minimize to system tray
+  zh-CN: 最小化到系统托盘
+close_confirm.option_tray_desc:
+  en: Hide the main window while keeping active sessions running in the background.
+  zh-CN: 隐藏主窗口并保持后台连接运行，点击托盘图标可随时恢复。
+close_confirm.option_quit_title:
+  en: Quit directly
+  zh-CN: 直接退出
+close_confirm.option_quit_desc:
+  en: Close all windows and disconnect every active session.
+  zh-CN: 关闭所有窗口并断开当前全部连接会话。
+close_confirm.remember:
+  en: Don't ask again, set as default
+  zh-CN: 不再提示，设为默认操作
+close_confirm.cancel:
+  en: Cancel
+  zh-CN: 取消
+close_confirm.confirm_tray:
+  en: Minimize to Tray
+  zh-CN: 最小化到托盘
+close_confirm.confirm_quit:
+  en: Quit
+  zh-CN: 直接退出
 settings.terminal_appearance:
   en: Appearance
   zh-CN: 外观

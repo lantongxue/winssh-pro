@@ -34,13 +34,14 @@
 //! 它自己的工作线程上。菜单与图标事件因此可能来自别的线程，一律经 channel
 //! 送回前台任务处理，不在原生回调里碰 `App`。
 
-// 关窗缩托盘这个开关的配置缓存与编解码已下沉到 `winssh-domain`（见
-// `winssh_domain::tray`）；服务层直接用那边。这里再导出托盘 UI 自己要用的两个
-// （读开关、改开关），保持 `crate::tray::{close_to_tray, set_global}` 旧路径不变；
-// `encode`/`decode`（落库用的编解码）归服务层直接从领域层取，不在这里再导。
-pub use winssh_domain::tray::{global as close_to_tray, set_global};
+// 关闭主窗口行为偏好的配置缓存与编解码已下沉到 `winssh-domain`（见
+// `winssh_domain::tray`）；服务层直接用那边。这里再导出托盘 UI 与设置页
+// 要用的类型和缓存读写，不在这里重复导出落库编解码。
+pub use winssh_domain::tray::{
+    CloseAction, global as close_action, set_global as set_close_action,
+};
 
-use std::sync::OnceLock;
+use std::{rc::Rc, sync::OnceLock};
 
 use futures::StreamExt as _;
 use futures::channel::mpsc::{self, UnboundedSender};
@@ -50,7 +51,11 @@ use rust_i18n::t;
 use tray_icon::TrayIcon;
 use tray_icon::menu::{Menu, MenuEvent, MenuItem};
 
-use crate::{assets, service::ui_logo};
+use crate::{
+    assets,
+    service::{SettingService, ui_logo},
+    ui::{CloseChoice, CloseConfirmDialog, CloseDecision},
+};
 
 /// 菜单项 id。存 ascii 词而不是界面上那行字 —— 那行字会跟着语言变。
 const MENU_SHOW: &str = "tray.show-window";
@@ -120,36 +125,116 @@ pub fn show_main_window(main_window: AnyWindowHandle, cx: &mut App) {
     });
 }
 
-/// 关窗时是否应当改为隐藏到托盘（纯决策逻辑，便于单测）。
-///
-/// 三个前提缺一不可：用户开着"关窗缩托盘"、当前平台支持隐藏窗口、托盘图标
-/// 本身已经成功装上。任意一项不成立都必须放行关闭，否则会变成"关不掉或藏了
-/// 唤不回来的窗口"。
-fn should_hide_on_close(
-    close_to_tray: bool,
-    supports_window_hiding: bool,
-    tray_installed: bool,
-) -> bool {
-    close_to_tray && supports_window_hiding && tray_installed
+/// 关窗时应当采取的动作（纯决策逻辑，便于单测）。
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CloseBehavior {
+    /// 弹出确认提示框让用户选择最小化到托盘或直接退出。
+    Prompt,
+    /// 直接隐藏主窗口到系统托盘。
+    HideToTray,
+    /// 放行关闭并退出程序。
+    Quit,
 }
 
-/// 关闭请求到了：该缩到托盘就藏起来并返回 `false`（**不要**关窗口），否则返回
-/// `true`（照常关）。
+/// 综合用户偏好、平台藏窗能力与托盘就绪状态，算出关窗行为。
+///
+/// 只要平台不支持隐藏窗口或托盘图标没建起来，一律直接退出 —— 绝不能弹
+/// “最小化到托盘”或把窗口藏进没有入口召回的黑洞。
+fn resolve_close_behavior(
+    action: CloseAction,
+    supports_window_hiding: bool,
+    tray_installed: bool,
+) -> CloseBehavior {
+    if !supports_window_hiding || !tray_installed {
+        return CloseBehavior::Quit;
+    }
+    match action {
+        CloseAction::Ask => CloseBehavior::Prompt,
+        CloseAction::MinimizeToTray => CloseBehavior::HideToTray,
+        CloseAction::Quit => CloseBehavior::Quit,
+    }
+}
+
+/// 彻底退出应用：收掉 Clash/mihomo 后台与系统代理再退出进程。
+fn quit_app(cx: &mut App) {
+    crate::clash::runtime::shutdown();
+    cx.quit();
+}
+
+/// 执行用户在关闭确认弹窗里做出的决定。
+fn apply_close_decision(decision: CloseDecision, window: &mut Window, cx: &mut App) {
+    match decision.choice {
+        CloseChoice::MinimizeToTray => {
+            if decision.remember {
+                let default_action = decision.choice.to_default_action();
+                set_close_action(default_action);
+                for handle in cx.windows() {
+                    let _ = handle.update(cx, |_, window, _| window.refresh());
+                }
+                cx.spawn(async move |_| {
+                    if let Err(error) = SettingService::open()
+                        .save_close_action(default_action)
+                        .await
+                    {
+                        log::error!("保存默认关闭行为失败：{error:#}");
+                    }
+                })
+                .detach();
+            }
+            // 等弹窗关闭帧落完再隐藏窗口，避免下次从托盘唤回时残留半帧弹窗。
+            window.defer(cx, |window, _| window.hide_window());
+        }
+        CloseChoice::Quit => {
+            if decision.remember {
+                let default_action = decision.choice.to_default_action();
+                set_close_action(default_action);
+                // 进程马上要退出：必须等这一行 SQLite 落盘完成后再 quit，
+                // 否则异步任务会被直接打断导致下次启动仍弹出提示。
+                cx.spawn(async move |cx| {
+                    if let Err(error) = SettingService::open()
+                        .save_close_action(default_action)
+                        .await
+                    {
+                        log::error!("保存默认关闭行为失败：{error:#}");
+                    }
+                    let _ = cx.update(quit_app);
+                })
+                .detach();
+            } else {
+                quit_app(cx);
+            }
+        }
+    }
+}
+
+/// 关闭请求到了：按配置缩到托盘、弹出确认提示或放行关闭。
+///
+/// 返回 `false` 表示已拦截（缩托盘或弹窗等待用户选择），返回 `true` 表示照常关。
 ///
 /// 两个地方都走这一个判断：[`crate::ui::workspace`] 标题栏那个 × （Linux 上
 /// 它是自绘的，直接调 `window.remove_window()`，不经平台的关闭请求），以及
 /// `src/main.rs` 挂在窗口上的 `on_window_should_close`（Windows、macOS 以及
 /// Linux 上系统/Alt+F4 关闭走的就是它）。两条路各写一遍迟早会走岔。
 pub fn handle_close_request(window: &mut Window, cx: &mut App) -> bool {
-    if !should_hide_on_close(
-        close_to_tray(),
+    match resolve_close_behavior(
+        close_action(),
         cx.supports_window_hiding(),
         cx.try_global::<TrayIconHandle>().is_some(),
     ) {
-        return true;
+        CloseBehavior::Quit => true,
+        CloseBehavior::HideToTray => {
+            window.hide_window();
+            false
+        }
+        CloseBehavior::Prompt => {
+            // 延后到当前事件轮次结束后再开窗，避免在标题栏点击或平台关闭回调栈中
+            // 触发 GPUI 实体重入。
+            window.defer(cx, |window, cx| {
+                CloseConfirmDialog::open(Rc::new(apply_close_decision), window, cx);
+            });
+            false
+        }
     }
-    window.hide_window();
-    false
 }
 
 /// 建图标。**不**拿"能否隐藏窗口"当前提 —— 那管的是关窗缩托盘那一档
@@ -221,12 +306,7 @@ pub fn install(cx: &mut App, main_window: WindowHandle<Root>) {
                         cx.update(|cx| show_main_window(main_window, cx));
                     }
                 }
-                Action::Quit => cx.update(|cx| {
-                    // 托盘直接退出不经过主窗口的 `on_release`，这里同样先把
-                    // mihomo 与系统代理收干净。
-                    crate::clash::runtime::shutdown();
-                    cx.quit();
-                }),
+                Action::Quit => cx.update(quit_app),
             }
         }
     })

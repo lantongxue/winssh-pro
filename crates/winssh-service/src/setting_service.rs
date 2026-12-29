@@ -64,7 +64,8 @@ const TERMINAL_SMART_DROP_KEY: &str = "terminal.smart_drop";
 const TERMINAL_COMMAND_BLOCKS_KEY: &str = "terminal.command_blocks";
 /// 终端默认显示命令执行时间在 `settings` 表里的键。存的是 "true" 或 "false"。
 const TERMINAL_COMMAND_TIMESTAMPS_KEY: &str = "terminal.command_timestamps";
-/// 关窗缩托盘在 `settings` 表里的键。存的是 "true" 或 "false"。
+/// 关闭主窗口行为偏好在 `settings` 表里的键。存的是 `"ask"` / `"minimize"` / `"quit"`
+/// （兼容早先的 `"true"` / `"false"`）。
 const CLOSE_TO_TRAY_KEY: &str = "tray.close_to_tray";
 /// 数据备份同步配置在 `settings` 表里的键。存的是一份 JSON。
 const BACKUP_CONFIG_KEY: &str = "backup.config";
@@ -126,7 +127,7 @@ impl SettingService {
                 this.load_backup_config().await,
                 this.load_zmodem_config().await,
                 this.load_tun_settings().await,
-                this.load_close_to_tray().await,
+                this.load_close_action().await,
                 this.load_update_preferences().await,
                 this.load_terminal_right_click().await,
                 this.load_ui_font().await,
@@ -170,8 +171,8 @@ impl SettingService {
             Err(error) => log::warn!("Clash TUN 偏好读不出来，这次运行按出厂档处理：{error:#}"),
         }
         match loaded.8 {
-            Ok(close_to_tray) => crate::tray::set_global(close_to_tray),
-            Err(error) => log::warn!("关窗缩托盘的开关读不出来，这次运行按出厂档处理：{error:#}"),
+            Ok(action) => crate::tray::set_global(action),
+            Err(error) => log::warn!("关窗行为偏好读不出来，这次运行按出厂档处理：{error:#}"),
         }
         match loaded.9 {
             Ok(preferences) => crate::update::set_global(preferences),
@@ -528,8 +529,8 @@ impl SettingService {
         .await
     }
 
-    /// 库里那份关窗缩托盘的开关。没写过就是出厂档（开）。
-    pub async fn load_close_to_tray(&self) -> Result<bool> {
+    /// 库里那份关闭主窗口行为偏好。没写过就是出厂档（每次询问）。
+    pub async fn load_close_action(&self) -> Result<crate::tray::CloseAction> {
         let this = self.clone();
         db::run(async move {
             let raw = this.repo.get(&this.db, CLOSE_TO_TRAY_KEY).await?;
@@ -538,13 +539,14 @@ impl SettingService {
         .await
     }
 
-    /// 写回关窗缩托盘的开关，并同时换掉进程里那份缓存。
+    /// 写回关闭主窗口行为偏好，并同时换掉进程里那份缓存。
     ///
-    /// 缓存先换：用户下一次点关闭可能就在这一帧之后，落库那条路慢一拍不要紧。
-    pub async fn save_close_to_tray(&self, close_to_tray: bool) -> Result<()> {
-        crate::tray::set_global(close_to_tray);
+    /// 缓存先换：用户下一次点关闭可能就在这一帧之后，落库那条路慢一拍不要紧
+    /// （若紧接着就要退出进程，调用方应 `await` 本方法后再退出）。
+    pub async fn save_close_action(&self, action: crate::tray::CloseAction) -> Result<()> {
+        crate::tray::set_global(action);
         let this = self.clone();
-        let encoded = crate::tray::encode(close_to_tray);
+        let encoded = crate::tray::encode(action);
         db::run(async move {
             this.repo
                 .set(&this.db, CLOSE_TO_TRAY_KEY, &encoded)

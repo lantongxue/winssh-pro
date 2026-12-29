@@ -393,3 +393,27 @@ fn terminal_command_timestamps_round_trips_and_syncs_cache() {
         assert!(timestamps::global());
     });
 }
+
+/// 关闭主窗口行为默认每次询问，三档均可正常读写并同步进程缓存。
+#[test]
+fn close_action_round_trips_and_syncs_cache() {
+    let _guard = crate::tray::exclusive_for_test();
+    db::runtime().block_on(async {
+        let service = SettingService::in_memory().await.unwrap();
+        assert_eq!(
+            service.load_close_action().await.unwrap(),
+            crate::tray::CloseAction::Ask,
+            "没写过时应为出厂默认（每次询问）"
+        );
+
+        for action in [
+            crate::tray::CloseAction::MinimizeToTray,
+            crate::tray::CloseAction::Quit,
+            crate::tray::CloseAction::Ask,
+        ] {
+            service.save_close_action(action).await.unwrap();
+            assert_eq!(service.load_close_action().await.unwrap(), action);
+            assert_eq!(crate::tray::global(), action);
+        }
+    });
+}

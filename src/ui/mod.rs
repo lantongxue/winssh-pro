@@ -38,7 +38,7 @@ mod views;
 mod windows;
 mod workspace;
 
-pub use dialogs::UpdateDialog;
+pub use dialogs::{CloseChoice, CloseConfirmDialog, CloseDecision, UpdateDialog};
 pub use theme::appearance::observe as observe_appearance;
 pub use theme::font::apply_saved as apply_font_preference;
 #[cfg(target_os = "macos")]
