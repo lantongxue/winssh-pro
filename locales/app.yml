@@ -909,6 +909,12 @@ command_history.no_match:
 command_history.hint:
   en: Click a command to send it to this session · newest %{limit} kept
   zh-CN: 点击命令发送至当前会话 · 仅保留最近 %{limit} 条
+command_history.copy:
+  en: Copy command
+  zh-CN: 复制命令
+command_history.copied:
+  en: Copied
+  zh-CN: 已复制
 command_history.delete:
   en: Delete this command
   zh-CN: 删除这条命令

@@ -17,7 +17,7 @@
 use std::{rc::Rc, time::Duration};
 
 use gpui_kit::component::{
-    ActiveTheme as _, Icon, Sizable as _, StyledExt as _, VirtualListScrollHandle,
+    ActiveTheme as _, Icon, IconName, Sizable as _, StyledExt as _, VirtualListScrollHandle,
     button::{Button, ButtonVariants as _},
     h_flex,
     input::{Input, InputEvent, InputState},
@@ -26,9 +26,10 @@ use gpui_kit::component::{
     v_flex, v_virtual_list,
 };
 use gpui_kit::{
-    AnyElement, AnyView, App, AppContext as _, Context, Entity, InteractiveElement as _,
-    IntoElement, ParentElement as _, Pixels, Render, SharedString, Size,
-    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div, px, size,
+    AnyElement, AnyView, App, AppContext as _, ClipboardItem, Context, Entity,
+    InteractiveElement as _, IntoElement, ParentElement as _, Pixels, Render, SharedString, Size,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, div,
+    prelude::FluentBuilder as _, px, size,
 };
 
 use crate::{
@@ -65,6 +66,9 @@ const DETAIL_MAX_CHARS: usize = 800;
 /// 详情浮层最大宽度，配合自动换行让窄侧边栏里被截断的长命令一览无余。
 const DETAIL_MAX_WIDTH: Pixels = px(380.);
 
+/// 点击复制按钮后绿色对勾反馈的持续时长。
+const COPY_FEEDBACK_DURATION: Duration = Duration::from_millis(1100);
+
 /// 点中一条历史之后把命令交给谁。宿主（终端标签页）拿它送进当前会话。
 pub type HistoryRunHandler = Rc<dyn Fn(String, &mut Window, &mut App)>;
 
@@ -85,6 +89,9 @@ pub struct CommandHistoryView {
     /// 还没读完库。读完之前列表是空的，但那不等于"没有历史"，
     /// 空状态那句话得分得清这两者。
     loading: bool,
+    /// 最近刚复制成功的那条记录主键，用来在按钮上短暂亮出绿色对勾反馈。
+    copied_id: Option<SharedString>,
+    copied_epoch: u64,
     _search_sub: Subscription,
 }
 
@@ -120,6 +127,8 @@ impl CommandHistoryView {
             scroll: VirtualListScrollHandle::new(),
             on_run,
             loading: true,
+            copied_id: None,
+            copied_epoch: 0,
             _search_sub,
         }
     }
@@ -209,6 +218,32 @@ impl CommandHistoryView {
         on_run(command, window, cx);
     }
 
+    /// 复制某一条完整命令到系统剪贴板，并在行尾按钮上短暂显示绿色对勾反馈。
+    fn copy(&mut self, row: usize, cx: &mut Context<Self>) {
+        let Some((id, command)) = self
+            .record_at(row)
+            .map(|record| (record.id.clone(), record.command.to_string()))
+        else {
+            return;
+        };
+        cx.write_to_clipboard(ClipboardItem::new_string(command));
+        self.copied_id = Some(id);
+        self.copied_epoch = self.copied_epoch.wrapping_add(1);
+        let epoch = self.copied_epoch;
+        cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(COPY_FEEDBACK_DURATION).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.copied_epoch == epoch {
+                    this.copied_id = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     /// 删掉一条历史。界面先少一行，落库随后 —— 和「清空」一个规矩：
     /// 用户按下去的那一下该立刻看得见。
     ///
@@ -257,26 +292,28 @@ impl CommandHistoryView {
         let detail_id = SharedString::from(format!("command-history-detail-{}", record.id));
         let detail_command = record.command.clone();
         let detail_time = record.executed_at.clone();
+        let copied = self.copied_id.as_ref() == Some(&record.id);
 
         h_flex()
             .id(("command-history-row", row))
             .h(ROW_HEIGHT)
             .w_full()
             .px_2()
-            .gap_2()
+            .gap_1()
             .items_center()
             .cursor_pointer()
             .group(ROW_GROUP)
             .hover(|this| this.bg(cx.theme().table_hover))
             .on_click(cx.listener(move |this, _, window, cx| this.run(row, window, cx)))
             .child(
-                // 悬停详情挂在左侧主区域（命令 + 时间），与行尾删除按钮的 tooltip 互不重叠；
+                // 悬停详情挂在左侧主区域（命令 + 时间），与行尾操作按钮的 tooltip 互不重叠；
                 // 使用记录主键作为 ElementId，实时追加新命令或滚动时浮层不会串行显示旧内容。
                 h_flex()
                     .id(detail_id)
                     .flex_1()
                     .min_w_0()
                     .h_full()
+                    .pr_1()
                     .gap_2()
                     .items_center()
                     .tooltip(move |window, cx| {
@@ -301,8 +338,40 @@ impl CommandHistoryView {
                             .child(record.executed_at.clone()),
                     ),
             )
+            .child(self.render_row_copy(row, copied, cx))
             .child(self.render_row_delete(row, cx))
             .into_any_element()
+    }
+
+    /// 行尾复制按钮：悬停在这一行上才显形（刚复制完反馈期内保持可见），平时隐着但占着位。
+    fn render_row_copy(&self, row: usize, copied: bool, cx: &mut Context<Self>) -> impl IntoElement {
+        let icon = if copied {
+            Icon::new(IconName::Check)
+                .with_size(ROW_ICON)
+                .text_color(palette::green())
+        } else {
+            Icon::new(IconName::Copy).with_size(ROW_ICON)
+        };
+        let tip = if copied {
+            t!("command_history.copied")
+        } else {
+            t!("command_history.copy")
+        };
+
+        Button::new(("command-history-copy", row))
+            .ghost()
+            .xsmall()
+            .icon(icon)
+            .tooltip(tip.clone())
+            .accessibility_id(tip)
+            .when(!copied, |btn| {
+                btn.invisible().group_hover(ROW_GROUP, |style| style.visible())
+            })
+            .on_click(cx.listener(move |this, _, _, cx| {
+                // 这一击只复制这一条，不再冒泡成"把它发进会话"。
+                cx.stop_propagation();
+                this.copy(row, cx);
+            }))
     }
 
     /// 行尾那颗删除：悬停在这一行上才显形，平时隐着但占着位。
@@ -373,8 +442,8 @@ fn build_command_tooltip(
         let mono = cx.theme().mono_font_family.clone();
 
         div()
-            .py_1()
-            .px_0p5()
+            .py_1p5()
+            .px_1()
             .min_w(px(220.))
             .max_w(DETAIL_MAX_WIDTH)
             .child(
@@ -420,7 +489,9 @@ fn build_command_tooltip(
             .child(
                 div()
                     .pt_1p5()
-                    .text_size(px(10.5))
+                    .pb_0p5()
+                    .text_size(px(11.))
+                    .line_height(px(16.))
                     .text_color(muted)
                     .child(SharedString::from(t!("command_history.detail_click_hint"))),
             )

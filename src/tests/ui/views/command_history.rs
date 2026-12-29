@@ -176,6 +176,32 @@ fn clicking_a_row_sends_that_command_back(cx: &mut gpui_kit::TestAppContext) {
     assert_eq!(sent.borrow().as_deref(), Some("docker compose up -d"));
 }
 
+/// 点复制按钮将完整命令写入剪贴板、不触发发送，并亮起复制反馈态。
+#[gpui_kit::test]
+fn clicking_copy_writes_command_to_clipboard_without_running(cx: &mut gpui_kit::TestAppContext) {
+    let sent: Rc<RefCell<Option<String>>> = Rc::new(RefCell::new(None));
+    let recorder = sent.clone();
+    let (dialog, cx) = draw(
+        cx,
+        records(),
+        Rc::new(move |command, _, _| *recorder.borrow_mut() = Some(command)),
+    );
+
+    dialog.update(cx, |this, cx| this.copy(1, cx));
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+
+    assert_eq!(*sent.borrow(), None, "复制命令不应触发执行");
+    let clipboard = cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(
+        clipboard.as_deref(),
+        Some("cat /etc/nginx/missing.conf"),
+        "应将完整命令写入剪贴板"
+    );
+    dialog.read_with(cx, |this, _| {
+        assert_eq!(this.copied_id.as_deref(), Some("cmd-1"));
+    });
+}
+
 /// 实时追加的新命令应当倒序插在最前面（最新在前），并遵守当前筛选词与容量上限。
 #[gpui_kit::test]
 fn prepending_live_records_places_newest_first_and_respects_filter(
